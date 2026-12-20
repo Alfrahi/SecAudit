@@ -1943,6 +1943,16 @@
             "confidence": "confirmed",
             "security-severity": "9.0",
             "precision": "very-high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2020,6 +2030,16 @@
             "confidence": "confirmed",
             "security-severity": "9.0",
             "precision": "very-high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2068,6 +2088,16 @@
             "confidence": "confirmed",
             "security-severity": "9.0",
             "precision": "very-high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -2116,6 +2146,16 @@
             "confidence": "likely",
             "security-severity": "9.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2193,6 +2233,16 @@
             "confidence": "likely",
             "security-severity": "9.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2240,6 +2290,16 @@
             "confidence": "confirmed",
             "security-severity": "7.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -2285,6 +2345,16 @@
             "confidence": "confirmed",
             "security-severity": "7.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -2327,6 +2397,16 @@
             "confidence": "confirmed",
             "security-severity": "7.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -2371,6 +2451,16 @@
             "confidence": "confirmed",
             "security-severity": "7.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -2415,6 +2505,16 @@
             "confidence": "confirmed",
             "security-severity": "7.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -2463,6 +2563,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2540,6 +2650,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2588,6 +2708,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2665,6 +2795,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2742,6 +2882,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2819,6 +2969,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2869,6 +3029,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2919,6 +3089,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -2969,6 +3149,16 @@
             "confidence": "likely",
             "security-severity": "7.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -3016,6 +3206,16 @@
             "confidence": "confirmed",
             "security-severity": "4.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -3058,6 +3258,16 @@
             "confidence": "confirmed",
             "security-severity": "4.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -3102,6 +3312,16 @@
             "confidence": "confirmed",
             "security-severity": "4.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -3146,6 +3366,16 @@
             "confidence": "confirmed",
             "security-severity": "4.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -3193,6 +3423,16 @@
             "confidence": "confirmed",
             "security-severity": "4.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sources": [
               "static"
             ],
@@ -3240,6 +3480,16 @@
             "confidence": "likely",
             "security-severity": "4.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -3282,6 +3532,16 @@
             "confidence": "likely",
             "security-severity": "4.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sources": [
               "static"
             ],
@@ -3329,6 +3589,16 @@
             "confidence": "likely",
             "security-severity": "4.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -3406,6 +3676,16 @@
             "confidence": "likely",
             "security-severity": "4.0",
             "precision": "high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "java",
             "sources": [
               "static"
@@ -3451,6 +3731,16 @@
             "confidence": "confirmed",
             "security-severity": "2.0",
             "precision": "very-high",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -3493,6 +3783,17 @@
             "confidence": "confirmed",
             "security-severity": "2.0",
             "precision": "very-high",
+            "findingKind": "observation",
+            "verificationState": "static_observed",
+            "exploitability": "not_applicable",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -3537,6 +3838,16 @@
             "confidence": "confirmed",
             "security-severity": "2.0",
             "precision": "very-high",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sources": [
               "static"
             ],
@@ -3667,6 +3978,16 @@
             "confidence": "potential",
             "security-severity": "9.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -3772,6 +4093,16 @@
             "confidence": "potential",
             "security-severity": "7.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -3821,6 +4152,16 @@
             "confidence": "potential",
             "security-severity": "7.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -3870,6 +4211,16 @@
             "confidence": "potential",
             "security-severity": "7.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -3919,6 +4270,16 @@
             "confidence": "potential",
             "security-severity": "7.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "json",
             "sources": [
@@ -3968,6 +4329,16 @@
             "confidence": "potential",
             "security-severity": "7.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4017,6 +4388,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4095,6 +4476,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4173,6 +4564,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4216,6 +4617,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sources": [
               "static"
@@ -4258,6 +4669,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sources": [
               "static"
@@ -4300,6 +4721,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sources": [
               "static"
@@ -4342,6 +4773,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sources": [
               "static"
@@ -4390,6 +4831,16 @@
             "confidence": "potential",
             "security-severity": "4.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4439,6 +4890,16 @@
             "confidence": "potential",
             "security-severity": "2.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4519,6 +4980,16 @@
             "confidence": "potential",
             "security-severity": "2.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [
@@ -4565,6 +5036,16 @@
             "confidence": "potential",
             "security-severity": "2.0",
             "precision": "medium",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "xml",
             "sources": [
@@ -4611,6 +5092,16 @@
             "confidence": "potential",
             "security-severity": "2.0",
             "precision": "medium",
+            "findingKind": "configuration_issue",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "xml",
             "sources": [

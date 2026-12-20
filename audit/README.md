@@ -122,7 +122,8 @@ audit/
                    ghidra/scripts/; BENCHMARK.md only for the gated plugins
                    that were measured)
   schemas/         vendored JSON schemas: cyclonedx-1.5, spdx-2.3 (SBOM
-                   validation) + finding-v1, baseline-v2, sarif-2.1.0
+                   validation) + finding-v1, finding-v1.1, baseline-v2,
+                   sarif-2.1.0
   frida/           Android hooks: _util.js + 01_crypto .. 16_analytics
   frida/ios/       iOS hooks: _util_ios.js + 01_keychain, 02_network_ios,
                    03_ssl_ios, 04_auth_ios, 05_webview_ios, 06_privacy_ios
@@ -2633,12 +2634,58 @@ Per-app report anatomy:
 | 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage (per-stage *Raw items* counts entries in each stage's result file before cross-engine dedupe and §1 partitioning — they can legitimately exceed §1's totals), §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
 | 3 | Positive controls | controls observed in the app (`CertificatePinner`, encrypted DataStore, …) |
-| 4 | Findings | numbered blocks: rule, severity, confidence, CWE, evidence, impact, remediation, verify |
+| 4 | Findings | numbered blocks: rule, severity, confidence, kind, verification, evidence quality, CWE, evidence, impact, remediation, verify |
 | 5 | Methodology | what ran and how |
 | 6 | Limitations | plus the framework coverage statement when applicable |
 | 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
 | — | Software Bill of Materials (SBOM) | always rendered: bundled library inventory from `sca.json` when SCA ran, or a note that SCA was not run |
 | App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and kept out of `--fail-on` — unless `--fail-on-confidence potential` is selected, or `--include-potential` folds them into the primary population (weight 1.0, itemised in §4, `--fail-on`-eligible subject to an explicit stricter `--fail-on-confidence`); a new lead trips `--fail-on-regression` in either mode; plus optional experimental AI triage hypotheses when explicitly enabled |
+
+**Finding semantics metadata (optional, additive).** Every canonical finding
+carries three classification fields that severity and confidence do not
+capture, declared by the `audit/schemas/finding-v1.1.schema.json` superset of
+`finding-v1` (the v1 document ships unchanged, `schema_version` stays `"1.0"`,
+and findings without the metadata remain valid v1 — the loader derives the
+fields for them, and plugin producers may supply or omit them freely):
+
+- `finding_kind` — what the finding is: `vulnerability`, `weakness`
+  (the default for code/runtime defect rules), `configuration_issue`
+  (`MANIFEST-*` and the static iOS Info.plist/entitlement/Mach-O hardening
+  rules), `indicator` (proxy alerts and artifact-fingerprint scanners:
+  `ZAP-`, `MITM-`, `APKID-`, `EXODUS-`, `CAPA-`), `observation`
+  (fingerprints, component inventories, runtime OBS events, SBOM component
+  records), `dependency_advisory` (SCA/`SCA-*`), `positive_control`, or
+  `coverage_gap` (hook failures, uninstrumented surfaces, truncated or
+  corrupt scan results). An unrecognised rule stays `weakness` — kind never
+  escalates or demotes on its own.
+- `verification_state` — how the evidence has been checked:
+  `runtime_refuted` (arbitration refuted it) > `needs_review` (conflicting
+  or ambiguous correlation) > `runtime_corroborated` (arbitration
+  corroborated it, or a runtime/proxy source reported or joined it) >
+  a producer-recorded value (kept where no runtime evidence supersedes it)
+  > `unverified` for advisories and coverage gaps > `static_observed` for
+  artifact/code-inspection engines > `unverified` for unknown engines.
+  `manually_validated` is never synthesized; it is honored only when a
+  producer records it, and runtime evidence still supersedes it.
+- `evidence_quality` — a derived summary of engine provenance:
+  `{engines, engine_count, level, summary}` where `level` is
+  `runtime_observed`, `database_match`, `multi_engine_static`,
+  `single_engine_static`, or `unknown`. Always recomputed from the finding's
+  own source records.
+- `exploitability` — **never inferred**: not from confidence, not from
+  occurrence or merge counts, not from a runtime "API present" observation.
+  It appears only when a producer records `proven`/`likely`/`unknown`, plus
+  the `not_applicable` default for kinds where the question cannot apply
+  (positive controls, coverage gaps, observations). Absence means "not
+  assessed".
+
+The metadata is rendered additively — Markdown/HTML finding blocks gain
+`Kind`/`Verification`/`Evidence Quality` (and `Exploitability` when
+recorded) bullets after `Confidence`, the JSON report carries the fields on
+every finding, and SARIF results carry `properties.findingKind`,
+`properties.verificationState`, `properties.evidenceQuality` and
+`properties.exploitability` — and it never moves the risk score, any gate,
+the finding partition, baseline matching, or `finding_id`.
 
 SARIF 2.1.0 outputs emit `MASVS-*` / `CWE-*` rule `helpUri` links when mapped
 and read tool `informationUri` (and unmapped rule `#rules` fallback) from
@@ -3492,7 +3539,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2460 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2497 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

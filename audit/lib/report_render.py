@@ -909,6 +909,29 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
     note_line = f"\n- **Note:** {_clean_prose(f.get('note'))}" if f.get("note") else ""
     alias_line = (f"\n- **Also Reported As:** {', '.join(map(_clean_prose, f['also_reported_as']))}"
                   if f.get("also_reported_as") else "")
+    # Optional finding-v1.1 semantics metadata: fixed-vocabulary values plus a
+    # tool-derived evidence summary, all prose-cleaned like every other
+    # app/tool-derived field.  Exploitability is shown only when recorded —
+    # the toolkit never synthesizes a claim for it.
+    semantics_lines = ""
+    kind_val = _prose_code(f.get("finding_kind"))
+    if kind_val:
+        semantics_lines += f"\n- **Kind:** {_CODE_SPAN}{kind_val}{_CODE_SPAN}"
+    state_val = _prose_code(f.get("verification_state"))
+    if state_val:
+        semantics_lines += f"\n- **Verification:** {_CODE_SPAN}{state_val}{_CODE_SPAN}"
+    eq = f.get("evidence_quality") if isinstance(f.get("evidence_quality"), dict) else {}
+    if eq:
+        eq_level = _prose_code(eq.get("level"))
+        eq_summary = _clean_prose(eq.get("summary"))
+        eq_line = f"\n- **Evidence Quality:** {_CODE_SPAN}{eq_level}{_CODE_SPAN}" if eq_level \
+            else "\n- **Evidence Quality:**"
+        if eq_summary:
+            eq_line += f" — {eq_summary}"
+        semantics_lines += eq_line
+    expl_val = _prose_code(f.get("exploitability"))
+    if expl_val:
+        semantics_lines += f"\n- **Exploitability:** {_CODE_SPAN}{expl_val}{_CODE_SPAN}"
     occ = _occurrence_count(f)
     occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
     source_line = _format_source(f)
@@ -919,7 +942,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
 - **ID:** {rid}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
 - **MASVS:** {_clean_cell(f.get('masvs')) if str(f.get('masvs') or '').strip() else '—'}
-- **Confidence:** {f.get('confidence', 'potential')}
+- **Confidence:** {f.get('confidence', 'potential')}{semantics_lines}
 - **Source:** {source_line}
 - **Location:** `{loc}`{occ_line}
 - **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}
@@ -1711,6 +1734,22 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             "security-severity": _SARIF_SECURITY_SEVERITY.get(sev, "2.0"),
             "precision": _SARIF_PRECISION.get(conf, "medium"),
         }
+        # Optional finding-v1.1 semantics metadata, exposed additively so a
+        # SARIF consumer can filter defect/indicator/control/coverage rows
+        # exactly like the JSON finding fields.  Exploitability appears only
+        # when a producer recorded it.
+        kind_prop = str(f.get("finding_kind") or "").strip()
+        vstate_prop = str(f.get("verification_state") or "").strip()
+        expl_prop = str(f.get("exploitability") or "").strip()
+        eq_prop = f.get("evidence_quality") if isinstance(f.get("evidence_quality"), dict) else {}
+        if kind_prop:
+            props["findingKind"] = kind_prop
+        if vstate_prop:
+            props["verificationState"] = vstate_prop
+        if expl_prop:
+            props["exploitability"] = expl_prop
+        if eq_prop:
+            props["evidenceQuality"] = eq_prop
         if is_lead:
             props["lead"] = True
         # Bucket flags for the appended SDK / refuted populations (and for any

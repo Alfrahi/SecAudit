@@ -148,6 +148,9 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Severity:** Critical
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:90`
 - **Occurrences:** 3
@@ -169,6 +172,9 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 - **Severity:** Critical
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:17`
 - **Occurrences:** 2
@@ -189,6 +195,9 @@ public static final String API_SECRET_TOKEN = "[REDACTED]";
 - **Severity:** Critical
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `res/values/strings.xml:3`
 - **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource
@@ -206,6 +215,9 @@ public static final String API_SECRET_TOKEN = "[REDACTED]";
 - **Severity:** Critical
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:52`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: badTrustManager]
@@ -224,6 +236,9 @@ public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str)
 - **Severity:** Critical
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:21`
 - **Occurrences:** 2
@@ -245,6 +260,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** android:usesCleartextTraffic="true"
@@ -260,6 +278,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Severity:** High
 - **MASVS:** MASVS-RESILIENCE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** android:debuggable="true"
@@ -275,6 +296,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.v1only.SyncService]
@@ -291,6 +315,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.v1only.LeakyProvider]
@@ -307,6 +334,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `apktool/res/xml/network_security_config.xml`
 - **Evidence:** base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)
@@ -322,6 +352,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Severity:** High
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:89`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptEcb]
@@ -340,6 +373,9 @@ Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 - **Severity:** High
 - **MASVS:** MASVS-RESILIENCE-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:16`
 - **Occurrences:** 2
@@ -361,6 +397,9 @@ import dalvik.system.DexClassLoader;
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:28`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.KotlinSample]
@@ -379,6 +418,9 @@ public final Object fetchExternalData(Continuation<? super String> continuation)
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:29`
 - **Occurrences:** 2
@@ -399,6 +441,9 @@ URL url = new URL("http://api.insecure.org/feed");
 - **Severity:** High
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:31`
 - **Occurrences:** 2
@@ -419,6 +464,9 @@ public static final String AUTH_TOKEN = "[REDACTED]";
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:77`
 - **Occurrences:** 2
@@ -440,6 +488,9 @@ settings.setAllowFileAccessFromFileURLs(true);
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:79`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
@@ -460,6 +511,9 @@ webView.addJavascriptInterface(new Bridge(), "nativeBridge");
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:19`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.KotlinSample]
@@ -479,6 +533,9 @@ private final WebViewClient client = new WebViewClient() { // from class: com.se
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:78`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
@@ -498,6 +555,9 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Severity:** Medium
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** android:allowBackup="true"
@@ -513,6 +573,9 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-3
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** .MainActivity <- secureaudit://login
@@ -529,6 +592,9 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** activity .SecretActivity is exported and declares no android:permission [static class: com.secaudit.fixture.v1only.SecretActivity]
@@ -545,6 +611,9 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** receiver .BootReceiver is exported and declares no android:permission [static class: com.secaudit.fixture.v1only.BootReceiver]
@@ -561,6 +630,9 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Severity:** Medium
 - **MASVS:** MASVS-RESILIENCE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `APK signature`
 - **Evidence:** APK is signed with legacy v1 JAR scheme only; missing v2/v3 signature schemes (schemes: v1 scheme (JAR signing))
@@ -576,6 +648,9 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Severity:** Medium
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:121`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: legacyDigest]
@@ -594,6 +669,9 @@ return MessageDigest.getInstance("MD5").digest(str.getBytes());
 - **Severity:** Medium
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `lib/arm64-v8a/libnative-test.so`
 - **Evidence:** 1 literal(s) in 1 library(ies); impact: Plain HTTP inside a native library exposes traffic to interception on hostile networks.
@@ -612,6 +690,9 @@ http://192.168.1.50:8080/data
 - **Severity:** Medium
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:156`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage]
@@ -630,6 +711,9 @@ new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) +
 - **Severity:** Medium
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:148`
 - **Occurrences:** 4
@@ -651,6 +735,9 @@ context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTE
 - **Severity:** Low
 - **MASVS:** MASVS-CODE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** targetSdkVersion=29
@@ -666,6 +753,10 @@ context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTE
 - **Severity:** Informational
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `observation`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
+- **Exploitability:** `not_applicable`
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider
@@ -682,6 +773,9 @@ context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTE
 - **Severity:** Informational
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `lib/arm64-v8a/libnative-test.so`
 - **Evidence:** 1 literal(s) in 1 library(ies); impact: Informational: Android KeyStore or hardware-backed keystore integration referenced in native library.
@@ -756,6 +850,9 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Severity:** Critical
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:17`
 - **Occurrences:** 4
@@ -778,6 +875,9 @@ public static final String API_SECRET_TOKEN = "[REDACTED]";
 - **Severity:** High
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:90`
 - **Occurrences:** 3
@@ -799,6 +899,9 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 - **Severity:** High
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:104`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptStaticIv]
@@ -818,6 +921,9 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParamete
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:142`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: runRootCheck]
@@ -836,6 +942,9 @@ Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 - **Severity:** High
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `assets/config.json:3`
 - **Evidence:** Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key 'client_secret'); surface: resource
@@ -854,6 +963,9 @@ Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 - **Severity:** High
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:15`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.KotlinSample]
@@ -873,6 +985,9 @@ public final class KotlinSample {
 - **Severity:** Medium
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/KotlinSample.java:18`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.KotlinSample]
@@ -891,6 +1006,9 @@ private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-3
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:111`
 - **Occurrences:** 2
@@ -911,6 +1029,9 @@ String stringExtra = intent.getStringExtra("callback");
 - **Severity:** Medium
 - **MASVS:** MASVS-PRIVACY-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:129`
 - **Occurrences:** 2
@@ -932,6 +1053,9 @@ Log.d("Session", "token=" + str);
 - **Severity:** Medium
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `lib/arm64-v8a/libnative-test.so`
 - **Evidence:** 1 literal(s) in 1 library(ies); impact: Hardcoded cleartext IP endpoint identified in native library strings.
@@ -950,6 +1074,9 @@ http://192.168.1.50:8080/data
 - **Severity:** Medium
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `lib/arm64-v8a/libnative-test.so`
 - **Evidence:** 1 literal(s) in 1 library(ies); impact: ECB mode pattern identified in native library strings; ECB mode lacks semantic security.
@@ -968,6 +1095,9 @@ EVP_aes_128_ecb
 - **Severity:** Medium
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `lib/arm64-v8a/libnative-test.so`
 - **Evidence:** 1 literal(s) in 1 library(ies); impact: Hardcoded initialization vector pattern identified in native library strings.
@@ -986,6 +1116,9 @@ static_iv=0123456789abcdef
 - **Severity:** Medium
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `lib/arm64-v8a/libnative-test.so`
 - **Evidence:** 1 literal(s) in 1 library(ies); impact: Deprecated or weak cryptographic primitive identified in native library strings.
@@ -1004,6 +1137,9 @@ DES_ecb_encrypt
 - **Severity:** Medium
 - **MASVS:** MASVS-PRIVACY-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:67`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: broadcastToken]
@@ -1022,6 +1158,9 @@ context.sendBroadcast(intent);
 - **Severity:** Low
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:76`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
@@ -1041,6 +1180,9 @@ settings.setJavaScriptEnabled(true);
 - **Severity:** Informational
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:95`
 - **Occurrences:** 2
@@ -1060,6 +1202,9 @@ Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
 - **Severity:** Informational
 - **MASVS:** MASVS-PRIVACY-1
 - **Confidence:** potential
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity
@@ -1075,6 +1220,9 @@ Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
 - **Severity:** Informational
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** potential
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** no pin-set in network_security_config and no CertificatePinner in code

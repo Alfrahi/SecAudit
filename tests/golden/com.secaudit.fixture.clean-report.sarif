@@ -307,6 +307,17 @@
             "confidence": "confirmed",
             "security-severity": "2.0",
             "precision": "very-high",
+            "findingKind": "observation",
+            "verificationState": "static_observed",
+            "exploitability": "not_applicable",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "sourceLanguage": "xml",
             "sources": [
               "static"
@@ -357,6 +368,16 @@
             "confidence": "potential",
             "security-severity": "2.0",
             "precision": "medium",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
             "lead": true,
             "sourceLanguage": "java",
             "sources": [

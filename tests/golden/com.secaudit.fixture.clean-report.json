@@ -84,7 +84,7 @@
     "zap_scope": "**observed hosts** \u2014 every host contacted by the app under test on the authorised device/emulator, not a pre-declared target list",
     "framework": "",
     "framework_limit": "",
-    "findings": "### 1. Exported component inventory\n\n- **ID:** MANIFEST-EXPORTED-COMPONENTS\n- **Severity:** Informational\n- **MASVS:** MASVS-PLATFORM-2\n- **Confidence:** confirmed\n- **Source:** static\n- **Location:** `AndroidManifest.xml`\n- **Evidence:** activity:.MainActivity(launcher-exempt)\n- **CWE:** CWE-926\n- **Description:** Full inventory of exported components and whether they are permission-guarded or launcher-exempt.\n- **Impact:** Inventory finding for triage of the dynamic component-probing stage.\n- **Remediation:** Review each entry and confirm it is intentional.\n- **Verification:** Decoded AndroidManifest.xml export analysis.\n- **Reachability:** `launcher` \u2014 (1 internal, 1 launcher; 0 unresolved edge(s))\n",
+    "findings": "### 1. Exported component inventory\n\n- **ID:** MANIFEST-EXPORTED-COMPONENTS\n- **Severity:** Informational\n- **MASVS:** MASVS-PLATFORM-2\n- **Confidence:** confirmed\n- **Kind:** `observation`\n- **Verification:** `static_observed`\n- **Evidence Quality:** `single_engine_static` \u2014 single static engine (static)\n- **Exploitability:** `not_applicable`\n- **Source:** static\n- **Location:** `AndroidManifest.xml`\n- **Evidence:** activity:.MainActivity(launcher-exempt)\n- **CWE:** CWE-926\n- **Description:** Full inventory of exported components and whether they are permission-guarded or launcher-exempt.\n- **Impact:** Inventory finding for triage of the dynamic component-probing stage.\n- **Remediation:** Review each entry and confirm it is intentional.\n- **Verification:** Decoded AndroidManifest.xml export analysis.\n- **Reachability:** `launcher` \u2014 (1 internal, 1 launcher; 0 unresolved edge(s))\n",
     "third_party": "",
     "third_party_limit": "",
     "static_limit": "",
@@ -92,7 +92,7 @@
     "arbitration_section": "",
     "sbom_section": "\n## Software Bill of Materials (SBOM)\n\nSCA stage was not run; bundled library inventory not assessed.\n",
     "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression).",
-    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._\n\n### B1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n"
+    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._\n\n### B1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Kind:** `weakness`\n- **Verification:** `static_observed`\n- **Evidence Quality:** `single_engine_static` \u2014 single static engine (static)\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n"
   },
   "findings": [
     {
@@ -106,6 +106,17 @@
       "snippet": "",
       "cwe": "CWE-926",
       "source": "static",
+      "finding_kind": "observation",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt.",
       "impact": "Inventory finding for triage of the dynamic component-probing stage.",
       "remediation": "Review each entry and confirm it is intentional.",
@@ -224,6 +235,16 @@
       "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");",
       "cwe": "CWE-329",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/clean/MainActivity.java",
@@ -317,6 +338,17 @@
       "snippet": "",
       "cwe": "CWE-295",
       "source": "static",
+      "finding_kind": "positive_control",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "positive": true,
       "description": "At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.",
       "impact": "Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.",
@@ -390,6 +422,17 @@
       "snippet": "",
       "cwe": "CWE-345",
       "source": "static",
+      "finding_kind": "positive_control",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "positive": true,
       "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
       "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
@@ -467,6 +510,17 @@
       "snippet": "getWindow().setFlags(8192, 8192);",
       "cwe": "CWE-200",
       "source": "static",
+      "finding_kind": "positive_control",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "positive": true,
       "locations": [
         {
@@ -552,6 +606,17 @@
       "snippet": "<string name=\"google_api_key\">[REDACTED]</string>",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "positive_control",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "positive": true,
       "description": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
       "impact": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",

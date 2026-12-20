@@ -26,10 +26,16 @@ except ImportError as _js_exc:
     jsonschema = None
 
 from . import common as C
+from . import finding_semantics as FS
 from . import masvs_taxonomy as MT
 
 SCHEMA_VERSION = "1.0"
-SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schemas" / "finding-v1.schema.json"
+# The canonical validator enforces finding-v1.1: a strict superset of v1 that
+# declares the optional finding-kind/verification/evidence metadata while
+# still accepting every v1 finding (schema_version "1.0" stays valid, and the
+# v1 schema document itself ships unchanged for readers that enforce it).
+SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schemas" / "finding-v1.1.schema.json"
+LEGACY_SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schemas" / "finding-v1.schema.json"
 
 VALID_SEVERITIES = frozenset({"critical", "high", "medium", "low", "info"})
 VALID_CONFIDENCES = frozenset({"confirmed", "likely", "potential"})
@@ -387,10 +393,17 @@ class Finding:
     correlation: dict[str, Any] | None = None
     suppression: dict[str, Any] | None = None
     positive: bool = False
+    # Optional finding-v1.1 semantics metadata (see lib.finding_semantics):
+    # empty values are omitted from every serialization, so a finding that
+    # predates the vocabulary serializes exactly like a v1 document.
+    finding_kind: str = ""
+    verification_state: str = ""
+    exploitability: str = ""
+    evidence_quality: dict[str, Any] = field(default_factory=dict)
     extra: dict[str, Any] = field(default_factory=dict, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        """Serialize to canonical JSON-ready dict matching finding-v1.schema.json."""
+        """Serialize to canonical JSON-ready dict matching finding-v1.1.schema.json."""
         doc: dict[str, Any] = {
             "schema_version": self.schema_version,
             "finding_id": self.finding_id,
@@ -413,6 +426,14 @@ class Finding:
             "suppression": copy.deepcopy(self.suppression),
             "positive": bool(self.positive),
         }
+        if self.finding_kind:
+            doc["finding_kind"] = self.finding_kind
+        if self.verification_state:
+            doc["verification_state"] = self.verification_state
+        if self.exploitability:
+            doc["exploitability"] = self.exploitability
+        if self.evidence_quality:
+            doc["evidence_quality"] = copy.deepcopy(self.evidence_quality)
         for key in _PRESERVED_V2_OPTIONAL_KEYS:
             val = self.extra.get(key)
             if val not in (None, "", [], {}):
@@ -500,6 +521,13 @@ class Finding:
             correlation=copy.deepcopy(data.get("correlation")) if isinstance(data.get("correlation"), dict) else None,
             suppression=copy.deepcopy(data.get("suppression")),
             positive=bool(data.get("positive", False)),
+            finding_kind=FS.normalize_kind(data.get("finding_kind")),
+            verification_state=FS.normalize_verification_state(data.get("verification_state")),
+            exploitability=FS.normalize_exploitability(data.get("exploitability")),
+            evidence_quality=(
+                copy.deepcopy(dict(data["evidence_quality"]))
+                if isinstance(data.get("evidence_quality"), dict) else {}
+            ),
             extra=extra_out,
         )
 
@@ -529,6 +557,17 @@ class Finding:
         }
         if len(source_names) > 1:
             out["sources"] = source_names
+        # Optional finding-v1.1 semantics metadata, emitted only when
+        # populated so a finding that predates the vocabulary keeps its
+        # exact v1 key set.
+        if self.finding_kind:
+            out["finding_kind"] = self.finding_kind
+        if self.verification_state:
+            out["verification_state"] = self.verification_state
+        if self.exploitability:
+            out["exploitability"] = self.exploitability
+        if self.evidence_quality:
+            out["evidence_quality"] = copy.deepcopy(self.evidence_quality)
         if self.also_reported_as:
             out["also_reported_as"] = list(self.also_reported_as)
         if self.positive:
@@ -1009,6 +1048,7 @@ _KNOWN_HANDLED_KEYS = frozenset({
     "occurrences", "origin", "sdk_package", "reachability", "cve",
     "cvss", "dependency", "version", "arbitration", "verification",
     "runtime_join_key", "correlation", "needs_review",
+    "finding_kind", "verification_state", "exploitability", "evidence_quality",
     "suppressed", "suppression",
     "suppressed_reason", "suppressed_by", "suppressed_date", "suppressed_package",
     "suppressed_expires", "suppressed_scope", "suppressed_scope_type",
@@ -1187,6 +1227,14 @@ def _adapt_common(
         preserved_extra["_v1_confidence"] = "info"
     preserved_extra = C.redact_data(preserved_extra)
 
+    positive_flag = bool(raw.get("positive") or extra_dict.get("positive", False))
+    semantics = FS.derive_semantics(
+        raw,
+        engine=engine,
+        positive=positive_flag,
+        engines=sorted({s.engine for s in sources if s.engine}),
+    )
+
     finding = Finding(
         schema_version=SCHEMA_VERSION,
         finding_id=finding_id,
@@ -1214,7 +1262,11 @@ def _adapt_common(
         runtime_join_key=runtime_join_key,
         correlation=correlation,
         suppression=suppression,
-        positive=bool(raw.get("positive") or extra_dict.get("positive", False)),
+        positive=positive_flag,
+        finding_kind=semantics["finding_kind"],
+        verification_state=semantics["verification_state"],
+        exploitability=semantics["exploitability"],
+        evidence_quality=semantics["evidence_quality"],
         extra=preserved_extra,
     )
     assert_valid_finding(finding)

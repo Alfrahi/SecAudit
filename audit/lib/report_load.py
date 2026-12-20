@@ -21,6 +21,7 @@ from . import artifact_health as AH
 from . import assessment_context as AC
 from . import common as C
 from . import correlate as CORR
+from . import finding_semantics as FS
 from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
@@ -552,6 +553,14 @@ def load_findings_with_diagnostics(
         apply_arbitration(uniq, obs_list, cfg=c)
     apply_taint_corroboration(uniq, cfg=c)
     _corroborate_webview_trust(uniq)
+    # Semantics metadata describes the post-correlation, post-arbitration
+    # population: a runtime source joined by correlation, or a runtime
+    # verdict, must be reflected in the verification state and the engine
+    # provenance summary, not the pre-merge values derived at adaptation.
+    for f in uniq:
+        engines = sorted(CORR.engine_sources(f))
+        FS.refresh_verification_state(f, engines)
+        FS.refresh_evidence_quality(f, engines)
     return sorted(uniq, key=C.finding_sort_key), doc
 
 

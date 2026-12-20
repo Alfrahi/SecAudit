@@ -146,6 +146,9 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Severity:** Critical
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:147`
 - **Occurrences:** 3
@@ -176,6 +179,9 @@ const-string v2, "sk_live_9f2a7c41"
 - **Severity:** Critical
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `res/values/strings.xml:3`
 - **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource
@@ -193,6 +199,9 @@ const-string v2, "sk_live_9f2a7c41"
 - **Severity:** Critical
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** confirmed
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/SecretActivity.smali:22`
 - **Occurrences:** 2
@@ -213,6 +222,9 @@ const-string v0, "sk_live_9f2a[REDACTED]"
 - **Severity:** Critical
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp$2.smali:6`
 - **Evidence:** 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2]
@@ -243,6 +255,9 @@ const-string v0, "sk_live_9f2a[REDACTED]"
 - **Severity:** Critical
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp$1.smali:47`
 - **Occurrences:** 3
@@ -264,6 +279,9 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** android:usesCleartextTraffic="true"
@@ -279,6 +297,9 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Severity:** High
 - **MASVS:** MASVS-RESILIENCE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** android:debuggable="true"
@@ -294,6 +315,9 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SyncService]
@@ -310,6 +334,9 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.LeakyProvider]
@@ -326,6 +353,9 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `apktool/res/xml/network_security_config.xml`
 - **Evidence:** base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)
@@ -341,6 +371,9 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Severity:** High
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:138`
 - **Evidence:** 1 occurrence(s) in smali [static call site: encryptEcb]
@@ -359,6 +392,9 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Severity:** High
 - **MASVS:** MASVS-RESILIENCE-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:399`
 - **Occurrences:** 2
@@ -379,6 +415,9 @@ new-instance v0, Ldalvik/system/DexClassLoader;
 - **Severity:** High
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:81`
 - **Evidence:** 1 occurrence(s) in smali [static call site: callApi]
@@ -397,6 +436,9 @@ const-string v1, "http://api.sec-fixture.test/v1/balance"
 - **Severity:** High
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/BootReceiver.smali:26`
 - **Occurrences:** 5
@@ -419,6 +461,9 @@ const-string v0, "[REDACTED_JWT]"
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
 - **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
@@ -444,6 +489,9 @@ const/4 v1, 0x1
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:117`
 - **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
@@ -462,6 +510,9 @@ invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Lj
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
 - **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
@@ -490,6 +541,9 @@ const/4 v1, 0x1
 - **Severity:** Medium
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** android:allowBackup="true"
@@ -505,6 +559,9 @@ const/4 v1, 0x1
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-3
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** .MainActivity <- secureaudit://login
@@ -521,6 +578,9 @@ const/4 v1, 0x1
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** activity .SecretActivity is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SecretActivity]
@@ -537,6 +597,9 @@ const/4 v1, 0x1
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** receiver .BootReceiver is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.BootReceiver]
@@ -553,6 +616,9 @@ const/4 v1, 0x1
 - **Severity:** Medium
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:377`
 - **Evidence:** 1 occurrence(s) in smali [static call site: legacyDigest]
@@ -571,6 +637,9 @@ const-string v0, "MD5"
 - **Severity:** Medium
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:568`
 - **Evidence:** 1 occurrence(s) in smali [static call site: storeExternalImage]
@@ -589,6 +658,9 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Severity:** Medium
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:510`
 - **Occurrences:** 3
@@ -614,6 +686,9 @@ const-string v0, "auth_token"
 - **Severity:** Low
 - **MASVS:** MASVS-CODE-1
 - **Confidence:** confirmed
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** targetSdkVersion=30
@@ -629,6 +704,9 @@ const-string v0, "auth_token"
 - **Severity:** Low
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
 - **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
@@ -650,6 +728,10 @@ const/4 v1, 0x1
 - **Severity:** Informational
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `observation`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
+- **Exploitability:** `not_applicable`
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider
@@ -714,6 +796,9 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Severity:** High
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:155`
 - **Occurrences:** 3
@@ -735,6 +820,9 @@ invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/la
 - **Severity:** High
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:204`
 - **Occurrences:** 2
@@ -766,6 +854,9 @@ const-string v3, "sk_live_9f2a7c41"
 - **Severity:** High
 - **MASVS:** MASVS-PLATFORM-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:485`
 - **Evidence:** 1 occurrence(s) in smali [static call site: runRootCheck]
@@ -784,6 +875,9 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **Severity:** High
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:15`
 - **Occurrences:** 5
@@ -806,6 +900,9 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **Severity:** Medium
 - **MASVS:** MASVS-PLATFORM-3
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:328`
 - **Occurrences:** 2
@@ -826,6 +923,9 @@ invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/Str
 - **Severity:** Medium
 - **MASVS:** MASVS-PRIVACY-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:414`
 - **Evidence:** 1 occurrence(s) in smali [static call site: logSession]
@@ -851,6 +951,9 @@ const-string v1, "token="
 - **Severity:** Medium
 - **MASVS:** MASVS-PRIVACY-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:65`
 - **Evidence:** 1 occurrence(s) in smali [static call site: broadcastToken]
@@ -869,6 +972,9 @@ invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/conte
 - **Severity:** Informational
 - **MASVS:** MASVS-PRIVACY-1
 - **Confidence:** potential
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity
@@ -884,6 +990,9 @@ invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/conte
 - **Severity:** Informational
 - **MASVS:** MASVS-NETWORK-2
 - **Confidence:** potential
+- **Kind:** `configuration_issue`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
 - **Evidence:** no pin-set in network_security_config and no CertificatePinner in code

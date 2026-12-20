@@ -221,6 +221,16 @@
       "snippet": "",
       "cwe": "CWE-489",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.",
       "impact": "Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.",
       "remediation": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.",
@@ -292,6 +302,16 @@
       "snippet": "",
       "cwe": "CWE-530",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Backup-enabled apps can have their private data exported by a malicious backup transport on the device.",
       "impact": "Extraction of tokens/sessions from app storage without root.",
       "remediation": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.",
@@ -363,6 +383,16 @@
       "snippet": "",
       "cwe": "CWE-319",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.",
       "impact": "Session cookies, tokens and PII readable on hostile networks; credential capture.",
       "remediation": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.",
@@ -437,6 +467,16 @@
       "snippet": "",
       "cwe": "CWE-926",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
@@ -520,6 +560,16 @@
       "snippet": "",
       "cwe": "CWE-926",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
@@ -603,6 +653,16 @@
       "snippet": "",
       "cwe": "CWE-926",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
@@ -688,6 +748,16 @@
       "snippet": "",
       "cwe": "CWE-926",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
@@ -773,6 +843,17 @@
       "snippet": "",
       "cwe": "CWE-926",
       "source": "static",
+      "finding_kind": "observation",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt.",
       "impact": "Inventory finding for triage of the dynamic component-probing stage.",
       "remediation": "Review each entry and confirm it is intentional.",
@@ -1003,6 +1084,16 @@
       "snippet": "",
       "cwe": "CWE-939",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "URL schemes handled by exported components are attacker-reachable from a browser or another app.",
       "impact": "Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.",
       "remediation": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.",
@@ -1098,6 +1189,16 @@
       "snippet": "",
       "cwe": "CWE-16",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.",
       "impact": "Some or all traffic remains interceptable despite a modern TLS configuration.",
       "remediation": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.",
@@ -1174,6 +1275,16 @@
       "snippet": "",
       "cwe": "CWE-295",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "No pin-set / CertificatePinner evidence found in config or code.",
       "impact": "TLS interception with any CA cert would succeed where the client trusts it.",
       "remediation": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.",
@@ -1246,6 +1357,16 @@
       "snippet": "",
       "cwe": "CWE-1104",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "minSdk/targetSdk levels that leave the app on outdated platform hardening.",
       "impact": "Legacy permission model, cleartext defaults, and unpatched platform behaviors.",
       "remediation": "Raise targetSdk to a current level and retire support for legacy Android versions.",
@@ -1317,6 +1438,16 @@
       "snippet": "",
       "cwe": "CWE-200",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "No window FLAG_SECURE usage found in code.",
       "impact": "Screenshots and screen-recording of sensitive screens are possible.",
       "remediation": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.",
@@ -1392,6 +1523,16 @@
       "snippet": "",
       "cwe": "CWE-345",
       "source": "static",
+      "finding_kind": "configuration_issue",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "The APK is signed only with the legacy v1 JAR signing scheme without APK Signature Scheme v2/v3 protection. v1 signatures do not protect ZIP metadata and are vulnerable to Janus (CVE-2017-13156) and APK tampering.",
       "impact": "An attacker can modify APK archive contents or exploit Janus vulnerability to execute code without invalidating the v1 signature on older platforms.",
       "remediation": "Sign release builds with apksigner using both v2 and v3 signing schemes (--v2-signing-enabled true --v3-signing-enabled true).",
@@ -1467,6 +1608,16 @@
       "snippet": "URL url = new URL(\"http://api.insecure.org/feed\");",
       "cwe": "CWE-319",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -1563,6 +1714,16 @@
       "snippet": "public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {",
       "cwe": "CWE-295",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -1660,6 +1821,16 @@
       "snippet": "public static final String API_SECRET_TOKEN = \"[REDACTED]\";",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -1769,6 +1940,16 @@
       "snippet": "public static final String API_SECRET_TOKEN = \"[REDACTED]\";",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -1861,6 +2042,16 @@
       "snippet": "private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};",
       "cwe": "CWE-1204",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -1946,6 +2137,16 @@
       "snippet": "private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1",
       "cwe": "CWE-295",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -2035,6 +2236,16 @@
       "snippet": "public final Object fetchExternalData(Continuation<? super String> continuation) {",
       "cwe": "CWE-319",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -2123,6 +2334,16 @@
       "snippet": "public final class KotlinSample {",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
@@ -2209,6 +2430,16 @@
       "snippet": "Cipher cipher = Cipher.getInstance(\"AES/ECB/PKCS5Padding\");",
       "cwe": "CWE-327",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2299,6 +2530,16 @@
       "snippet": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");",
       "cwe": "CWE-329",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2397,6 +2638,16 @@
       "snippet": "return MessageDigest.getInstance(\"MD5\").digest(str.getBytes());",
       "cwe": "CWE-327",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2482,6 +2733,16 @@
       "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));",
       "cwe": "CWE-1204",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2569,6 +2830,16 @@
       "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));",
       "cwe": "CWE-922",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2676,6 +2947,16 @@
       "snippet": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {",
       "cwe": "CWE-295",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2765,6 +3046,16 @@
       "snippet": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();",
       "cwe": "CWE-312",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2883,6 +3174,16 @@
       "snippet": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);",
       "cwe": "CWE-312",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2979,6 +3280,16 @@
       "snippet": "Log.d(\"Session\", \"token=\" + str);",
       "cwe": "CWE-532",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3075,6 +3386,16 @@
       "snippet": "webView.addJavascriptInterface(new Bridge(), \"nativeBridge\");",
       "cwe": "CWE-749",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3160,6 +3481,16 @@
       "snippet": "settings.setJavaScriptEnabled(true);",
       "cwe": "CWE-749",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3249,6 +3580,16 @@
       "snippet": "settings.setAllowFileAccessFromFileURLs(true);",
       "cwe": "CWE-79",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3349,6 +3690,16 @@
       "snippet": "Runtime.getRuntime().exec(new String[]{\"su\", \"-c\", \"id\"});",
       "cwe": "CWE-78",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3436,6 +3787,16 @@
       "snippet": "String stringExtra = intent.getStringExtra(\"callback\");",
       "cwe": "CWE-20",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3528,6 +3889,16 @@
       "snippet": "import dalvik.system.DexClassLoader;",
       "cwe": "CWE-470",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3619,6 +3990,16 @@
       "snippet": "context.sendBroadcast(intent);",
       "cwe": "CWE-927",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3706,6 +4087,16 @@
       "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));",
       "cwe": "CWE-321",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3809,6 +4200,16 @@
       "snippet": "public static final String AUTH_TOKEN = \"[REDACTED]\";",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3905,6 +4306,16 @@
       "snippet": "settings.setAllowUniversalAccessFromFileURLs(true);",
       "cwe": "CWE-79",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3996,6 +4407,16 @@
       "snippet": "EVP_aes_128_ecb",
       "cwe": "CWE-327",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
@@ -4083,6 +4504,16 @@
       "snippet": "DES_ecb_encrypt",
       "cwe": "CWE-327",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
@@ -4170,6 +4601,16 @@
       "snippet": "static_iv=0123456789abcdef",
       "cwe": "CWE-1204",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
@@ -4253,6 +4694,16 @@
       "snippet": "http://192.168.1.50:8080/data",
       "cwe": "CWE-319",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
@@ -4339,6 +4790,16 @@
       "snippet": "http://192.168.1.50:8080/data",
       "cwe": "CWE-319",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
@@ -4425,6 +4886,17 @@
       "snippet": "cert_pinner",
       "cwe": "CWE-295",
       "source": "static",
+      "finding_kind": "positive_control",
+      "verification_state": "static_observed",
+      "exploitability": "not_applicable",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "positive": true,
       "locations": [
         {
@@ -4509,6 +4981,16 @@
       "snippet": "AndroidKeyStore",
       "cwe": "CWE-922",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
@@ -4595,6 +5077,16 @@
       "snippet": "<string name=\"api_key\">[REDACTED]</string>",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Stripe live secret key grants full access to merchant payment processing and customer records.",
       "impact": "Stripe live secret key grants full access to merchant payment processing and customer records.",
       "remediation": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.",
@@ -4670,6 +5162,16 @@
       "snippet": "\"client_secret\": \"[REDACTED]\"",
       "cwe": "CWE-798",
       "source": "static",
+      "finding_kind": "weakness",
+      "verification_state": "static_observed",
+      "evidence_quality": {
+        "engines": [
+          "static"
+        ],
+        "engine_count": 1,
+        "level": "single_engine_static",
+        "summary": "single static engine (static)"
+      },
       "description": "Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.",
       "impact": "Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.",
       "remediation": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.",

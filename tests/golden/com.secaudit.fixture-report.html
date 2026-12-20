@@ -151,6 +151,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:90</code></li>
 <li><strong>Occurrences:</strong> 3</li>
@@ -172,6 +175,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:30</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]</li>
@@ -190,6 +196,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>res/values/strings.xml:3</code></li>
 <li><strong>Evidence:</strong> Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource</li>
@@ -205,6 +214,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:52</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: badTrustManager]</li>
@@ -223,6 +235,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:82</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
@@ -242,6 +257,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> android:usesCleartextTraffic=&quot;true&quot;</li>
@@ -257,6 +275,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> android:debuggable=&quot;true&quot;</li>
@@ -272,6 +293,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.SyncService]</li>
@@ -288,6 +312,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.LeakyProvider]</li>
@@ -304,6 +331,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>apktool/res/xml/network_security_config.xml</code></li>
 <li><strong>Evidence:</strong> base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)</li>
@@ -319,6 +349,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:89</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: encryptEcb]</li>
@@ -337,6 +370,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:16</code></li>
 <li><strong>Occurrences:</strong> 2</li>
@@ -357,6 +393,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:71</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: callApi]</li>
@@ -375,6 +414,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:31</code></li>
 <li><strong>Occurrences:</strong> 2</li>
@@ -395,6 +437,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:77</code></li>
 <li><strong>Occurrences:</strong> 2</li>
@@ -416,6 +461,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:79</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
@@ -435,6 +483,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:78</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
@@ -454,6 +505,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> android:allowBackup=&quot;true&quot;</li>
@@ -469,6 +523,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> .MainActivity &lt;- secureaudit://login</li>
@@ -485,6 +542,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> activity .SecretActivity is exported and declares no android:permission [static class: com.secaudit.fixture.SecretActivity]</li>
@@ -501,6 +561,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> receiver .BootReceiver is exported and declares no android:permission [static class: com.secaudit.fixture.BootReceiver]</li>
@@ -517,6 +580,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:121</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: legacyDigest]</li>
@@ -535,6 +601,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:156</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage]</li>
@@ -553,6 +622,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
 <li><strong>Confidence:</strong> likely</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:148</code></li>
 <li><strong>Occurrences:</strong> 4</li>
@@ -574,6 +646,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
 <li><strong>MASVS:</strong> MASVS-CODE-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> targetSdkVersion=30</li>
@@ -589,6 +664,10 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Kind:</strong> <code>observation</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
+<li><strong>Exploitability:</strong> <code>not_applicable</code></li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider</li>
@@ -637,6 +716,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:30</code></li>
 <li><strong>Occurrences:</strong> 3</li>
@@ -658,6 +740,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:90</code></li>
 <li><strong>Occurrences:</strong> 3</li>
@@ -679,6 +764,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:104</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: encryptStaticIv]</li>
@@ -698,6 +786,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:142</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: runRootCheck]</li>
@@ -716,6 +807,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>assets/config.json:3</code></li>
 <li><strong>Evidence:</strong> Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key &#x27;client_secret&#x27;); surface: resource</li>
@@ -731,6 +825,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:111</code></li>
 <li><strong>Occurrences:</strong> 2</li>
@@ -751,6 +848,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:129</code></li>
 <li><strong>Occurrences:</strong> 2</li>
@@ -771,6 +871,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
 <li><strong>Evidence:</strong> Activities with explicit allowTaskReparenting, or a custom taskAffinity combined with a single-task launch mode, are task-hijacking targets: .SecretActivity(mode=singleTask,affinity=com.secaudit.fixture.hijack,reparenting=true)</li>
@@ -786,6 +889,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:67</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: broadcastToken]</li>
@@ -804,6 +910,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
@@ -823,6 +932,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:95</code></li>
 <li><strong>Occurrences:</strong> 2</li>
@@ -842,6 +954,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity</li>
@@ -857,6 +972,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
 <li><strong>Confidence:</strong> potential</li>
+<li><strong>Kind:</strong> <code>configuration_issue</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> no pin-set in network_security_config and no CertificatePinner in code</li>

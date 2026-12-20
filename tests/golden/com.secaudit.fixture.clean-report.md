@@ -116,6 +116,10 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Severity:** Informational
 - **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** confirmed
+- **Kind:** `observation`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
+- **Exploitability:** `not_applicable`
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
 - **Evidence:** activity:.MainActivity(launcher-exempt)
@@ -181,6 +185,9 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Severity:** Informational
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]
