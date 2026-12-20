@@ -1,0 +1,219 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.multi",
+  "app_family": "com.secaudit.occ.multi",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Occurrence ground truth is fixed by the case sources: each labelled entity is a distinct method written to exhibit (or avoid) exactly one rule behaviour.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.multi",
+    "sha256": "e73a396a8e9f428c7d470ad54ada64e601ede5c79a3cd23f490433b858f5487a"
+  },
+  "occurrences": [
+    {
+      "id": "multi-ecb-site-one",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.EcbSites",
+        "method": "siteOne"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/ECB/PKCS5Padding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "ECB block mode requested explicitly; independent occurrence one of four."
+    },
+    {
+      "id": "multi-ecb-site-bare-aes",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.EcbSites",
+        "method": "siteTwoBareAes"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES) defaulting to ECB",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Bare AES transformation defaults to ECB on the JCE; independent occurrence two."
+    },
+    {
+      "id": "multi-ecb-site-three",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.EcbSites",
+        "method": "siteThreeNoPadding"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/ECB/NoPadding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "ECB without padding; independent occurrence three."
+    },
+    {
+      "id": "multi-ecb-des-site",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.LegacySites",
+        "method": "desSite"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(DES/ECB/PKCS5Padding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "DES in ECB mode; shares its entity with the legacy-primitive occurrence but is a separate rule event."
+    },
+    {
+      "id": "multi-legacy-md5",
+      "rule": "CRYPTO-LEGACY",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.LegacySites",
+        "method": "md5Site"
+      },
+      "source": "caller-supplied input string",
+      "sink": "MessageDigest.getInstance(MD5)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "MD5 digest for security-bearing input."
+    },
+    {
+      "id": "multi-legacy-des",
+      "rule": "CRYPTO-LEGACY",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.LegacySites",
+        "method": "desSite"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(DES/ECB/PKCS5Padding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "DES is a deprecated cipher; one entity can carry occurrences of several rules."
+    },
+    {
+      "id": "multi-noiv-gcm-indicator",
+      "rule": "CRYPTO-NOIV",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.CleanSites",
+        "method": "gcmSite"
+      },
+      "source": "caller-supplied plaintext and IV buffer",
+      "sink": "Cipher.getInstance(AES/GCM/NoPadding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Informational review indicator (no-IV audit hint), not a defect occurrence."
+    },
+    {
+      "id": "multi-lockcheck-positive",
+      "rule": "CRYPTO-DEVICE-LOCK-CHECK",
+      "bucket": "positive_control",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.multi.SecurityGate",
+        "method": "deviceLockVerified"
+      },
+      "source": "device keyguard state",
+      "sink": "KeyguardManager.isDeviceSecure",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Positive control: the app checks device-lock state before storing secrets."
+    },
+    {
+      "id": "multi-clean-gcm-not-ecb",
+      "rule": "CRYPTO-ECB",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.multi.CleanSites",
+        "method": "gcmSite"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/GCM/NoPadding)",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Near-miss clean surface: GCM mode must never be attributed to the ECB rule."
+    },
+    {
+      "id": "multi-clean-sha256-not-legacy",
+      "rule": "CRYPTO-LEGACY",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.multi.CleanSites",
+        "method": "sha256Site"
+      },
+      "source": "caller-supplied input string",
+      "sink": "MessageDigest.getInstance(SHA-256)",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Near-miss clean surface: SHA-256 must never be attributed to the legacy-hash rule."
+    }
+  ]
+}

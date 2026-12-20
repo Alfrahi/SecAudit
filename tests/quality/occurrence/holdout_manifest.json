@@ -1,0 +1,8 @@
+{
+  "schema": "occurrence-holdout-manifest-v1",
+  "note": "Frozen holdout reservation. The listed label files and case inputs are pinned by SHA-256; any drift is reported by the occurrence gate and must be resolved by a reviewed re-reservation, never by silently editing this manifest alongside the data.",
+  "entries": {
+    "labels/holdout/com.secaudit.occ.holdout.json": "ac5943595a88fd18d1ef79f4784d405679c802402395152fa1a22b532476319d",
+    "cases/android/com.secaudit.occ.holdout": "24119f573d086b36046f73721a530cd7f6a00a609ef86e6b8ce07da6f0a98d5b"
+  }
+}

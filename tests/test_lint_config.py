@@ -153,6 +153,7 @@ class TestMypyConfiguration(unittest.TestCase):
                 "audit/lib/common/tools.py",
                 "audit/lib/common/log.py",
                 "audit/lib/common/misc.py",
+                "audit/lib/quality_metrics.py",
             ],
         )
         for rel in self.mypy["files"]:

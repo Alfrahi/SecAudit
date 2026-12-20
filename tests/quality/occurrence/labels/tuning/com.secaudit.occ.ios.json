@@ -1,0 +1,74 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.ios",
+  "app_family": "com.secaudit.occ.ios",
+  "platform": "ios",
+  "role": "tuning",
+  "notes": "Per-binary occurrence ground truth fixed by the declarative Mach-O specs: exactly two binaries carry the ECB-mode symbol, the third is the clean surface.",
+  "input": {
+    "kind": "synthetic-ios",
+    "path": "cases/ios/com.secaudit.occ.ios",
+    "sha256": "35bbceb4774c0b57bb177c12789c5840b46e746b7c6ca858416f599c68605d24"
+  },
+  "occurrences": [
+    {
+      "id": "ios-ecb-main",
+      "rule": "IOS-MACHO-CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "file",
+        "id": "Payload/OccApp.app/OccApp"
+      },
+      "source": "linked CommonCrypto ECB-mode constant",
+      "sink": "CCCrypt with kCCOptionECBMode",
+      "reachability": "internal",
+      "runtime_trigger": "crypto call sites inside the main executable",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Main binary imports both CCCrypt and the ECB option, so the indicator is likely."
+    },
+    {
+      "id": "ios-ecb-paylib",
+      "rule": "IOS-MACHO-CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "file",
+        "id": "Payload/OccApp.app/Frameworks/PayLib.framework/PayLib"
+      },
+      "source": "linked ECB-mode constant",
+      "sink": "unknown cipher call sites inside the framework",
+      "reachability": "internal",
+      "runtime_trigger": "crypto call sites inside the framework binary",
+      "severity": "high",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Second independent occurrence of the same rule in an embedded framework; without a paired CCCrypt import the confidence stays potential."
+    },
+    {
+      "id": "ios-clean-lib-not-ecb",
+      "rule": "IOS-MACHO-CRYPTO-ECB",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "file",
+        "id": "Payload/OccApp.app/Frameworks/CleanLib.framework/CleanLib"
+      },
+      "source": "none",
+      "sink": "none",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Clean surface: a framework without ECB indicators must stay silent for the ECB rule."
+    }
+  ]
+}

@@ -113,8 +113,9 @@ ignore = [
 # redaction leaf (common/redact), the untrusted AAB parser, the pipeline
 # orchestrator contract, the baseline-suppression data (common/baseline), the
 # secret classifier (secrets), the path resolver (common/paths), the tool
-# resolver (common/tools), the log leaf (common/log) and the misc helpers
-# (common/misc). Extending the list is a promotion: append a module only when
+# resolver (common/tools), the log leaf (common/log), the misc helpers
+# (common/misc) and the occurrence-quality evaluator (quality_metrics).
+# Extending the list is a promotion: append a module only when
 # it is clean as-is under this exact config (no blanket `# type: ignore`, no
 # relaxations here) — re-verify cleanliness at promotion time, never assume an
 # older sweep still holds.
@@ -134,6 +135,7 @@ files = [
     "audit/lib/common/tools.py",
     "audit/lib/common/log.py",
     "audit/lib/common/misc.py",
+    "audit/lib/quality_metrics.py",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true

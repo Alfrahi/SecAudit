@@ -110,10 +110,12 @@ jobs:
             python scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline | tee -a "$GITHUB_STEP_SUMMARY"
             python scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0 | tee -a "$GITHUB_STEP_SUMMARY"
             python scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0 | tee -a "$GITHUB_STEP_SUMMARY"
+            python scripts/precision_harness.py --occurrence-only --occurrence-strict | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline
             python scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
             python scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
+            python scripts/precision_harness.py --occurrence-only --occurrence-strict
           fi
 
       - name: Create the repo .venv for the wrapper tests

@@ -248,7 +248,15 @@ def evaluate_fixture(
     expectation: dict[str, Any],
     findings: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Evaluate labelled rule expectations against observed findings for one fixture."""
+    """Evaluate labelled rule expectations against observed findings for one fixture.
+
+    This is the fixture/rule regression score: one TP/FP/TN/FN event per
+    labelled rule per fixture, so author-designed fixture behaviour stays
+    regression-tested.  It deliberately does not count same-rule extra hits or
+    missed same-rule occurrences as separate confusion events - occurrence-level
+    evaluation for that lives in ``quality_metrics`` and must not be folded in
+    here, because the two metrics answer different questions.
+    """
     by_rule: dict[str, list[dict[str, Any]]] = {}
     for finding in findings:
         rid = str(finding.get("rule_id") or "")
@@ -342,7 +350,12 @@ def evaluate_corpus(
     *,
     known_rules: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Compute per-fixture, per-rule, and overall precision/recall metrics."""
+    """Compute per-fixture, per-rule, and overall fixture/rule regression metrics.
+
+    The result carries ``metric: "fixture_rule_regression"`` to make explicit
+    that these numbers measure regression fidelity against author-designed
+    labelled fixtures, not occurrence-level or field detection quality.
+    """
     per_fixture: dict[str, dict[str, Any]] = {}
     rule_acc: dict[str, dict[str, Any]] = {}
 
@@ -452,6 +465,7 @@ def evaluate_corpus(
         }
 
     overall_out: dict[str, Any] = {
+        "metric": "fixture_rule_regression",
         "fixtures": len(per_fixture),
         "labelled_assertions": total_tp + total_fp + total_tn + total_fn,
         "tp": total_tp,
@@ -1198,10 +1212,79 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Exit non-zero when precision/recall/FP/FN thresholds fail (default: advisory)",
     )
+    parser.add_argument(
+        "--occurrence",
+        action="store_true",
+        help="Also evaluate the occurrence-level quality corpus (tests/quality/occurrence)",
+    )
+    parser.add_argument(
+        "--occurrence-only",
+        action="store_true",
+        help="Evaluate only the occurrence-level quality corpus instead of fixture corpora",
+    )
+    parser.add_argument(
+        "--occurrence-labels-dir",
+        help="Override directory tree of occurrence label JSON files",
+    )
+    parser.add_argument(
+        "--occurrence-cases-dir",
+        help="Override occurrence corpus root (contains cases/ and labels/ layouts)",
+    )
+    parser.add_argument(
+        "--occurrence-strict",
+        action="store_true",
+        help="Exit non-zero when the occurrence corpus-integrity gate fails",
+    )
+    parser.add_argument(
+        "--occ-include-holdout",
+        action="store_true",
+        help="Also evaluate the reserved holdout cases (reported separately, never gated)",
+    )
+    parser.add_argument(
+        "--occ-min-support",
+        type=int,
+        default=None,
+        help="Minimum labelled support for occurrence rates (default: harness floor)",
+    )
     args = parser.parse_args(argv)
 
     if args.include_synthetic and args.synthetic_only:
         print("ERROR: --include-synthetic and --synthetic-only cannot be combined", file=sys.stderr)
+        return 2
+    if args.occurrence and args.occurrence_only:
+        print("ERROR: --occurrence and --occurrence-only cannot be combined", file=sys.stderr)
+        return 2
+    if args.occurrence_only and (
+        args.include_synthetic or args.synthetic_only or args.ios_only or args.include_ios
+    ):
+        print(
+            "ERROR: --occurrence-only cannot be combined with fixture/synthetic/iOS corpus modes",
+            file=sys.stderr,
+        )
+        return 2
+    if args.occurrence_only and (args.labels_dir or args.inputs_dir):
+        print(
+            "ERROR: --labels-dir/--inputs-dir configure the fixture corpus; --occurrence-only "
+            "evaluates only the occurrence corpus (use --occurrence-labels-dir/--occurrence-cases-dir)",
+            file=sys.stderr,
+        )
+        return 2
+    if (args.occurrence or args.occurrence_only) and args.apks:
+        print("ERROR: occurrence modes cannot be combined with --apks", file=sys.stderr)
+        return 2
+    if (args.occurrence or args.occurrence_only) and (args.check_baseline or args.write_baseline):
+        print(
+            "ERROR: --check-baseline/--write-baseline apply only to the fixture/rule baseline",
+            file=sys.stderr,
+        )
+        return 2
+    if (args.occurrence_strict or args.occ_include_holdout) and not (
+        args.occurrence or args.occurrence_only
+    ):
+        print(
+            "ERROR: --occurrence-strict/--occ-include-holdout require --occurrence or --occurrence-only",
+            file=sys.stderr,
+        )
         return 2
     if args.ios_only and (args.include_synthetic or args.synthetic_only or args.include_ios):
         print("ERROR: --ios-only cannot be combined with --include-synthetic, --synthetic-only, or --include-ios", file=sys.stderr)
@@ -1232,51 +1315,109 @@ def main(argv: list[str] | None = None) -> int:
         "max_unlabelled": args.max_unlabelled,
         "min_rule_coverage": args.min_rule_coverage,
     }
+    occurrence_report: dict[str, Any] | None = None
+    occurrence_gate_result: tuple[bool, list[str]] | None = None
+    report: dict[str, Any] | None = None
+    threshold_result: tuple[bool, list[str]] | None = None
     try:
-        if args.ios_only:
-            report, threshold_result = run_ios_synthetic_harness(
-                ios_labels_dir=Path(args.ios_labels_dir) if args.ios_labels_dir else None,
-                ios_cases_dir=Path(args.ios_cases_dir) if args.ios_cases_dir else None,
-                thresholds=thresholds,
-            )
-        elif args.include_synthetic or args.synthetic_only:
-            report, threshold_result = run_synthetic_harness(
-                synthetic_labels_dir=Path(args.synthetic_labels_dir) if args.synthetic_labels_dir else None,
-                synthetic_cases_dir=Path(args.synthetic_cases_dir) if args.synthetic_cases_dir else None,
-                include_golden=bool(args.include_synthetic),
-                include_ios=bool(args.include_ios),
-                ios_labels_dir=Path(args.ios_labels_dir) if args.ios_labels_dir else None,
-                ios_cases_dir=Path(args.ios_cases_dir) if args.ios_cases_dir else None,
-                labels_dir=Path(args.labels_dir) if args.labels_dir else None,
-                inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
-                thresholds=thresholds,
+        if args.occurrence_only:
+            from . import quality_metrics as QM
+
+            occurrence_report, occurrence_gate_result = QM.build_occurrence_report(
+                labels_dir=Path(args.occurrence_labels_dir) if args.occurrence_labels_dir else None,
+                cases_dir=Path(args.occurrence_cases_dir) if args.occurrence_cases_dir else None,
+                min_support=(
+                    args.occ_min_support
+                    if args.occ_min_support is not None
+                    else QM.DEFAULT_MIN_SUPPORT
+                ),
+                include_holdout=bool(args.occ_include_holdout),
             )
         else:
-            report, threshold_result = run_harness(
-                labels_dir=Path(args.labels_dir) if args.labels_dir else None,
-                inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
-                apks=[Path(p) for p in args.apks] if args.apks else None,
-                skip_decompile=not args.full_decompile,
-                thresholds=thresholds,
-            )
+            if args.ios_only:
+                report, threshold_result = run_ios_synthetic_harness(
+                    ios_labels_dir=Path(args.ios_labels_dir) if args.ios_labels_dir else None,
+                    ios_cases_dir=Path(args.ios_cases_dir) if args.ios_cases_dir else None,
+                    thresholds=thresholds,
+                )
+            elif args.include_synthetic or args.synthetic_only:
+                report, threshold_result = run_synthetic_harness(
+                    synthetic_labels_dir=Path(args.synthetic_labels_dir) if args.synthetic_labels_dir else None,
+                    synthetic_cases_dir=Path(args.synthetic_cases_dir) if args.synthetic_cases_dir else None,
+                    include_golden=bool(args.include_synthetic),
+                    include_ios=bool(args.include_ios),
+                    ios_labels_dir=Path(args.ios_labels_dir) if args.ios_labels_dir else None,
+                    ios_cases_dir=Path(args.ios_cases_dir) if args.ios_cases_dir else None,
+                    labels_dir=Path(args.labels_dir) if args.labels_dir else None,
+                    inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+                    thresholds=thresholds,
+                )
+            else:
+                report, threshold_result = run_harness(
+                    labels_dir=Path(args.labels_dir) if args.labels_dir else None,
+                    inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+                    apks=[Path(p) for p in args.apks] if args.apks else None,
+                    skip_decompile=not args.full_decompile,
+                    thresholds=thresholds,
+                )
+            if args.occurrence:
+                from . import quality_metrics as QM
+
+                occurrence_report, occurrence_gate_result = QM.build_occurrence_report(
+                    labels_dir=Path(args.occurrence_labels_dir) if args.occurrence_labels_dir else None,
+                    cases_dir=Path(args.occurrence_cases_dir) if args.occurrence_cases_dir else None,
+                    min_support=(
+                        args.occ_min_support
+                        if args.occ_min_support is not None
+                        else QM.DEFAULT_MIN_SUPPORT
+                    ),
+                    include_holdout=bool(args.occ_include_holdout),
+                )
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
     baseline_path = Path(args.baseline_path) if args.baseline_path else None
-    if args.write_baseline:
+    if args.write_baseline and report is not None:
         _ok, msg = check_or_write_baseline(
             report, threshold_result, baseline_path=baseline_path, write=True
         )
         print(msg, file=sys.stderr)
 
-    if args.format == "json":
-        print(format_json_report(report, threshold_result))
-    else:
-        print(format_markdown_report(report, threshold_result))
+    occurrence_passed = True
+    if occurrence_report is not None:
+        assert occurrence_gate_result is not None
+        occurrence_passed = occurrence_gate_result[0]
+        occurrence_report = dict(occurrence_report)
+        occurrence_report["gate"] = {
+            "passed": occurrence_passed,
+            "failures": list(occurrence_gate_result[1]),
+        }
 
-    passed, _reasons = threshold_result
-    if args.check_baseline:
+    if args.format == "json":
+        payload: dict[str, Any] = {}
+        if report is not None:
+            payload.update(json.loads(format_json_report(report, threshold_result)))
+        if occurrence_report is not None:
+            payload["occurrence"] = occurrence_report
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        sections: list[str] = []
+        if report is not None:
+            sections.append(format_markdown_report(report, threshold_result))
+        if occurrence_report is not None:
+            from . import quality_metrics as QM
+
+            section = QM.format_occurrence_markdown(occurrence_report)
+            status = "PASS" if occurrence_passed else "FAIL"
+            section += f"\n\n- **Occurrence Gate Status:** {status}"
+            for failure in occurrence_gate_result[1] if occurrence_gate_result else []:
+                section += f"\n  - {C.redact(failure)}"
+            sections.append(section)
+        print("\n\n".join(sections))
+
+    passed = bool(threshold_result[0]) if report is not None and threshold_result else True
+    if args.check_baseline and report is not None:
         base_ok, base_msg = check_or_write_baseline(
             report, threshold_result, baseline_path=baseline_path, write=False
         )
@@ -1284,6 +1425,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR: {base_msg}", file=sys.stderr)
             return 1
     if args.strict and not passed:
+        return 1
+    if args.occurrence_strict and not occurrence_passed:
         return 1
     return 0
 

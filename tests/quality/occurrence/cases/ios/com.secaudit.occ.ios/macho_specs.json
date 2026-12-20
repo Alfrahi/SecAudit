@@ -1,0 +1,27 @@
+{
+  "Payload/OccApp.app/OccApp": {
+    "pie": true,
+    "cryptid": null,
+    "symbols": [
+      "_objc_msgSend",
+      "_CCCrypt",
+      "_kCCOptionECBMode"
+    ]
+  },
+  "Payload/OccApp.app/Frameworks/PayLib.framework/PayLib": {
+    "pie": true,
+    "cryptid": null,
+    "symbols": [
+      "_objc_msgSend",
+      "_kCCOptionECBMode"
+    ]
+  },
+  "Payload/OccApp.app/Frameworks/CleanLib.framework/CleanLib": {
+    "pie": true,
+    "cryptid": null,
+    "symbols": [
+      "_objc_msgSend",
+      "_objc_retain"
+    ]
+  }
+}

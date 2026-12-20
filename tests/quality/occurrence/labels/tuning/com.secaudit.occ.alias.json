@@ -1,0 +1,100 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.alias",
+  "app_family": "com.secaudit.occ.alias",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Renamed-build variant: labels are authored against pre-renaming entity ids and declare the shipped class spellings as aliases. Method names are preserved by this variant; method-level renames currently require a class-level pin.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.alias",
+    "sha256": "a35dee17f27fa0cb11e30821c0717f2ce6a1a64e49d6387645a814d9580763e5"
+  },
+  "occurrences": [
+    {
+      "id": "alias-ecb-crypto",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.alias.EcbSite",
+        "method": "crypto"
+      },
+      "aliases": ["a.a.a"],
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/ECB/PKCS5Padding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "ECB occurrence attributed through the declared renamed-class alias."
+    },
+    {
+      "id": "alias-legacy-hash",
+      "rule": "CRYPTO-LEGACY",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.alias.LegacySite",
+        "method": "legacyHash"
+      },
+      "aliases": ["a.b.c"],
+      "source": "caller-supplied input string",
+      "sink": "MessageDigest.getInstance(MD5)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "MD5 occurrence attributed through the declared renamed-class alias."
+    },
+    {
+      "id": "alias-noiv-indicator",
+      "rule": "CRYPTO-NOIV",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.alias.CleanSite",
+        "method": "gcmSite"
+      },
+      "aliases": ["a.c.d"],
+      "source": "caller-supplied plaintext and IV buffer",
+      "sink": "Cipher.getInstance(AES/GCM/NoPadding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Informational no-IV indicator on the renamed clean class."
+    },
+    {
+      "id": "alias-clean-gcm-not-ecb",
+      "rule": "CRYPTO-ECB",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.alias.CleanSite",
+        "method": "gcmSite"
+      },
+      "aliases": ["a.c.d"],
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/GCM/NoPadding)",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Clean surface matched by alias: authenticated mode stays silent for the ECB rule."
+    }
+  ]
+}

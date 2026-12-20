@@ -144,7 +144,9 @@ tools/             apktool, dependency-check, jadx, zap (MobSF is Docker) -
                    fetched by scripts/fetch_tools.py, not tracked in git
 tests/             unittest suite (also collected by pytest); golden/ holds the
                   4 fixtures x 4 formats golden reports + their inputs, precision/
-                   holds BASELINE.md, the labelled fixture JSONs and the synthetic cases
+                   holds BASELINE.md, the labelled fixture JSONs and the synthetic cases,
+                   quality/ holds the occurrence-level quality corpus (labels, cases,
+                   frozen holdout manifest)
 docs/              maintainer docs: ONBOARDING.md (second-maintainer guide),
                    SECURITY-POSTURE.md (living risk register), adr/ (decision records)
 scripts/           helper CLIs (rule corpus check, config-defaults drift check, golden
@@ -3360,10 +3362,55 @@ FP/FN metrics) can be run across scanned targets with:
 ./scripts/precision_report.py --harness      # include labelled fixture precision/recall tables
 ```
 
+### Occurrence-level quality metrics
+
+The fixture harness scores one TP/FP/TN/FN event per labelled rule per fixture
+(`metric: "fixture_rule_regression"` in its JSON output) — that is
+regression fidelity against author-designed fixtures, not a field-quality
+claim, and it cannot see same-rule extra hits, missed same-rule occurrences,
+or wrong-entity detections. `lib/quality_metrics.py` adds an occurrence-level
+evaluator alongside it (without replacing it): every labelled occurrence maps
+to `TP`/`FP`/`TN`/`FN`/`unreviewed` by semantic entity — normalized
+class/method/file identities, smali and Java spellings folded together,
+declared obfuscation aliases honoured, reachability conflicts rejected — never
+by line numbers or decompiler output. Merged static findings are expanded back
+into their per-site `locations`, and every observed hit of a labelled rule is
+evaluated, including extra hits under an already-true-positive rule.
+
+Occurrence expectations live in `tests/quality/occurrence/`
+(schema `occurrence-expectations-v1`): each label document pins one synthetic
+case (input kind/path/SHA-256), an app family, a role (`tuning` or `holdout`),
+and a list of occurrences with rule, bucket (`defect` / `indicator` /
+`positive_control` / `clean_surface`), expectation (`finding` / `absence`),
+entity, source/sink, reachability, runtime trigger, severity/confidence
+constraints, reviewer metadata, and aliases. The corpus is source-built
+synthetic material only; its metrics are honest about their support: rates
+below `--occ-min-support` (default 5) render as `not estimated`, never as a
+spuriously exact figure. One case is reserved as a **frozen holdout** at
+`labels/holdout/` with its label and input hashes pinned in
+`holdout_manifest.json`; it is excluded from tuning evaluation (results only
+on `--occ-include-holdout`, reported separately and never gated).
+
+The corpus-integrity gate (no FP/FN/unreviewed, no stale input hashes, holdout
+frozen and non-empty) is what `--occurrence-strict` enforces; it deliberately
+contains no precision/recall threshold. Metric-oracle mutants
+(`detector_disabled`, `wrong_entity`, `missed_occurrence`,
+`extra_same_rule_hit`, `positive_defect_swap`, `label_plugin_id_drift`,
+`stale_input_health` — see `QM.MUTANTS`) are killed by
+`tests/test_quality_metrics.py` before the metric is trusted, and the
+evaluator is engine-agnostic so later plugin benchmarking can feed its own
+findings and labels instead of building a parallel TP/FP/FN implementation.
+```bash
+./scripts/precision_harness.py --occurrence-only --occurrence-strict   # occurrence corpus only
+./scripts/precision_harness.py --occurrence                            # fixture report + occurrence section
+./scripts/precision_harness.py --occurrence-only --occ-include-holdout # also evaluate the reserved holdout (advisory)
+.venv/bin/python -m lib.quality_metrics --list-mutants                 # from audit/: metric-oracle mutants
+```
+
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2308 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2374 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3378,6 +3425,7 @@ ruff check .                                # lint the whole tree (rule set: pyp
 ./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # baseline in tests/precision/BASELINE.md
 ./scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
 ./scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
+./scripts/precision_harness.py --occurrence-only --occurrence-strict  # occurrence-level quality corpus (tests/quality/occurrence)
 ```
 
 The suite is `unittest.TestCase`, so both runners collect it; pytest reads its
@@ -3426,7 +3474,7 @@ imports below top-level code. `[tool.mypy]` checks the correctness core —
 `schema.py`, `plugins/runner.py`, `correlate.py`, `common/exec.py`,
 `common/redact.py`, `aab.py`, `pipeline.py`, `common/baseline.py`,
 `secrets.py`, `common/paths.py`, `common/tools.py`, `common/log.py`,
-`common/misc.py`, the modules whose mistakes
+`common/misc.py`, `quality_metrics.py` — the modules whose mistakes
 are silent — and the `files` list is the promotion path: add a module when it
 is clean, not before. Both tools are pinned in the `dev` extra and in
 `requirements-dev.txt`; their caches are git-ignored.

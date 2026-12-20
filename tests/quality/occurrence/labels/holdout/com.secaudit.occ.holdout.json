@@ -1,0 +1,96 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.holdout",
+  "app_family": "com.secaudit.occ.holdout",
+  "platform": "android",
+  "role": "holdout",
+  "notes": "Reserved holdout case, frozen at reservation time by tests/quality/occurrence/holdout_manifest.json. Excluded from tuning evaluation; evaluated only on explicit request.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.holdout",
+    "sha256": "24119f573d086b36046f73721a530cd7f6a00a609ef86e6b8ce07da6f0a98d5b"
+  },
+  "occurrences": [
+    {
+      "id": "holdout-ecb-one",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.holdout.HoldoutSites",
+        "method": "holdoutOne"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/ECB/PKCS5Padding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Holdout occurrence one of two for the ECB rule in this case."
+    },
+    {
+      "id": "holdout-ecb-two",
+      "rule": "CRYPTO-ECB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.holdout.HoldoutSites",
+        "method": "holdoutTwo"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/ECB/NoPadding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Holdout occurrence two; same rule, distinct method, must be counted individually."
+    },
+    {
+      "id": "holdout-noiv-indicator",
+      "rule": "CRYPTO-NOIV",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.holdout.HoldoutClean",
+        "method": "holdoutGcm"
+      },
+      "source": "caller-supplied plaintext and IV buffer",
+      "sink": "Cipher.getInstance(AES/GCM/NoPadding)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Informational no-IV indicator on the holdout clean class."
+    },
+    {
+      "id": "holdout-clean-gcm-not-ecb",
+      "rule": "CRYPTO-ECB",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.holdout.HoldoutClean",
+        "method": "holdoutGcm"
+      },
+      "source": "caller-supplied plaintext buffer",
+      "sink": "Cipher.getInstance(AES/GCM/NoPadding)",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": ["corpus-builder"]
+      },
+      "reason": "Holdout clean surface: authenticated mode must never read as ECB."
+    }
+  ]
+}
