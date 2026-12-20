@@ -306,6 +306,10 @@ KNOWN_CONFIG_SCHEMA = {
         "include_comment_only": (bool,),
         "trust_legacy_artefacts": (bool,),
     },
+    # Assessment profiles for --coverage-profile: name -> profile definition.
+    # The per-profile shape is validated below (required stage list, optional
+    # list, description), not by the type table.
+    "coverage_profiles": (dict,),
 }
 
 
@@ -800,6 +804,38 @@ def validate_config(cfg: dict) -> list[str]:
                 f"({max_total}); it will be clamped to {max_total}"
             )
 
+    # Assessment profiles: each entry needs a lowercase name and a non-empty
+    # required-stage list; anything else in the record is free-form prose
+    # metadata.  Warning-only, like the rest of this validator: a malformed
+    # profile is skipped by the resolver at run time, never fatal here.
+    profiles_cfg = cfg.get("coverage_profiles")
+    if isinstance(profiles_cfg, dict):
+        for pname, pspec in profiles_cfg.items():
+            if not isinstance(pspec, dict):
+                warnings.append(f"coverage_profiles.{pname} must be an object")
+                continue
+            required = pspec.get("required")
+            if not isinstance(required, list) or not required:
+                warnings.append(f"coverage_profiles.{pname}.required must be a non-empty list")
+            else:
+                for stage in required:
+                    if not isinstance(stage, str) or not stage.strip():
+                        warnings.append(
+                            f"coverage_profiles.{pname}.required entries must be stage names, got {stage!r}"
+                        )
+            optional = pspec.get("optional")
+            if optional is not None and not isinstance(optional, list):
+                warnings.append(f"coverage_profiles.{pname}.optional must be a list")
+            else:
+                for stage in optional or []:
+                    if not isinstance(stage, str) or not stage.strip():
+                        warnings.append(
+                            f"coverage_profiles.{pname}.optional entries must be stage names, got {stage!r}"
+                        )
+            description = pspec.get("description")
+            if description is not None and not isinstance(description, str):
+                warnings.append(f"coverage_profiles.{pname}.description must be a string")
+
     for w in warnings:
         _warn(f"config schema warning: {w}")
 
@@ -1111,6 +1147,44 @@ def default_config() -> dict:
             # running over them would mint new evidence labelled as this
             # target's, which no trust override should mint.
             "trust_legacy_artefacts": False,
+        },
+        # Assessment profiles: the shipped surface mirrors the code's built-ins
+        # (lib/coverage.py BUILTIN_PROFILES) so an operator can copy and narrow
+        # one; a config-defined profile of the same name overrides the
+        # built-in.  Keep both sides in step — the config-defaults drift gate
+        # compares them.
+        "coverage_profiles": {
+            "android_static": {
+                "description": (
+                    "Android offline static assessment (no device, no external "
+                    "services); the dependency scan is declared optional"
+                ),
+                "required": ["inventory", "static", "sbom"],
+                "optional": ["sca"],
+            },
+            "ios_static": {
+                "description": (
+                    "iOS static assessment (Info.plist, entitlements, Mach-O, "
+                    "cross-platform assets); the Android-only dependency stage and "
+                    "the runtime/proxy stages are intentionally out of scope"
+                ),
+                "required": ["inventory", "static", "sbom"],
+            },
+            "full_local": {
+                "description": (
+                    "Full local assessment: every static stage plus the MobSF "
+                    "cross-check, the dependency scan, the device runtime and the "
+                    "passive proxy (ZAP)"
+                ),
+                "required": ["inventory", "static", "sca", "sbom", "mobsf", "dynamic", "zap"],
+            },
+            "mitmproxy_dynamic": {
+                "description": (
+                    "Device runtime assessment whose traffic capture is the offline "
+                    "mitmproxy observer instead of the ZAP proxy"
+                ),
+                "required": ["inventory", "static", "sbom", "dynamic", "mitmproxy"],
+            },
         },
     }
 

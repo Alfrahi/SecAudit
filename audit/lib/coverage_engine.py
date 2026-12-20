@@ -300,6 +300,7 @@ def evaluate_coverage(
     platform: str | None = None,
     include_potential: bool = False,
     cfg: C.Config | dict | None = None,
+    coverage_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compute control, weakness, and MASTG test coverage for one app."""
     wd = Path(workdir)
@@ -626,6 +627,16 @@ def evaluate_coverage(
             out_doc["crossplatform"] = dict(static_cov["crossplatform_scan"])
     if plugin_identity:
         out_doc["plugin_identity"] = plugin_identity
+    # Additive, only when an assessment profile was selected: the sanitized
+    # profile record (name, source, declared and platform-resolved required
+    # stages) so a consumer can tell an intentionally scoped assessment from a
+    # partial run.  The stage table above stays complete either way — skipped
+    # stages are disclosed, never hidden.
+    if isinstance(coverage_profile, dict) and coverage_profile.get("name"):
+        out_doc["profile"] = C.redact_data(
+            COV.profile_metadata(coverage_profile, required=COV.required_stages_for(
+                coverage_profile, resolved_platform))
+        )
     dyn_cov = COV.dynamic_coverage_details(wd / "dynamic" / "findings.json")
     if isinstance(dyn_cov, dict):
         out_doc["dynamic"] = dyn_cov
@@ -648,6 +659,7 @@ def write_coverage(
     platform: str | None = None,
     include_potential: bool = False,
     cfg: C.Config | dict | None = None,
+    coverage_profile: dict[str, Any] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Evaluate coverage and persist ``coverage.json`` inside ``workdir``."""
     wd = Path(workdir)
@@ -660,6 +672,7 @@ def write_coverage(
         platform=platform,
         include_potential=include_potential,
         cfg=cfg,
+        coverage_profile=coverage_profile,
     )
     doc = C.redact_data(doc)
     out = wd / "coverage.json"
@@ -706,15 +719,25 @@ def render_control_coverage_section(cov_doc: dict[str, Any]) -> str:
 def check_coverage_gate(
     cov_doc: dict[str, Any],
     gate: str = "stage",
+    required_stages: list[str] | None = None,
 ) -> list[str]:
-    """Return failing item IDs for ``gate`` in ``{stage, control, test}``."""
+    """Return failing item IDs for ``gate`` in ``{stage, control, test}``.
+
+    With ``required_stages`` set (a coverage profile's required set, already
+    resolved for the target's platform), the ``stage`` mode judges exactly
+    those stages: a missing, stale or unusable result of an intentionally
+    skipped stage is disclosed by the report but never fails the gate.  The
+    default ``None`` keeps the fixed six-stage behaviour.
+    """
     mode = str(gate or "stage").lower().strip()
     if mode not in GATE_MODES:
         raise ValueError(f"unsupported coverage gate: '{gate}' (expected one of {GATE_MODES})")
     # Unusable stage evidence (corrupt/truncated/wrong-shaped artefacts, or a
     # findings document whose every item was rejected) fails every gate mode:
     # the gate must never hand a clean verdict to a report built on rejected
-    # evidence.
+    # evidence.  Under a profile the verdict is scoped to the required stages'
+    # artefacts; the report-level integrity contract still refuses to exit 0
+    # on any unusable core artefact regardless of this gate.
     health = cov_doc.get("artefact_health") if isinstance(cov_doc.get("artefact_health"), dict) else {}
     failures = list(health.get("integrity_failures") or []) \
         if not health.get("integrity_ok", True) else []
@@ -724,7 +747,14 @@ def check_coverage_gate(
             s for s, info in stages.items()
             if not info.get("ran") or info.get("stale")
         )
-        return failures
+        if required_stages is not None:
+            # A required stage the six-stage coverage table does not track
+            # (SBOM export, an optional analyzer) reads not_run here: the
+            # profile judged it required, so its absence in the document is
+            # a gate failure, never a silent pass.
+            doc_stages = set(stages)
+            failures.extend(s for s in required_stages if s not in doc_stages)
+        return COV.filter_gate_failures(failures, required_stages)
     if mode == "control":
         failures.extend(
             c["id"] for c in (cov_doc.get("controls") or [])

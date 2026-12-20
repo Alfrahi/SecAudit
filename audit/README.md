@@ -406,21 +406,24 @@ globals may be given before or after the command at any nesting depth.
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`) |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
+| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes\|-y]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`) |
+| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`) |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
-dimension `--fail-on-coverage` evaluates. Exit statuses:
+dimension `--fail-on-coverage` evaluates, and `--coverage-profile NAME`
+narrows the stage gate (and the staleness pre-check) to an assessment
+profile's required stages (see *Assessment profiles* under *Stage coverage*);
+without a profile the fixed six-stage behaviour applies. Exit statuses:
 
 | Code | Meaning |
 |---|---|
 | `0` | success — including a single-target stage that recorded an `error` (see `--strict` above: its failure is in `run_manifest.json`, not the exit code) |
 | `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), a failed **batch** stage (`sca`, `mobsf`, `dynamic`), a report that could not be rendered for an app, or **stage-artefact integrity failure** — a core stage result that exists but is truncated, corrupt, the wrong shape, symlinked, oversized, or whose every finding failed validation (see *Artefact health* under *Stage coverage*); the report still renders what could be loaded and names the artefact, but never exits `0` on unusable evidence |
-| `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above) and an unknown `--name` in `plugins` |
+| `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above), an unknown `--name` in `plugins`, and an unknown `--coverage-profile` (a profile naming an unknown stage fails the same way) |
 | `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
-| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing, stale, or **unusable (integrity-failed)** result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run`, or an `artefact_health` integrity failure in `coverage.json` in every mode (evaluated before `--fail-on`). A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
+| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing, stale, or **unusable (integrity-failed)** result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run`, or an `artefact_health` integrity failure in `coverage.json` in every mode (evaluated before `--fail-on`). With `--coverage-profile`, the stage gate (and the staleness pre-check) judge only the profile's required stages, resolved per target platform — see *Assessment profiles* under *Stage coverage*. A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -747,6 +750,18 @@ machine-specific absolute paths.
     "baseline_v2": true,              // accept baseline.json schema v2
     "history_enabled": false,         // opt-in finding history (never default-on)
     "trust_legacy_artefacts": false   // opt-in: loader accepts identity-less legacy artefacts (input gates stay strict)
+  },
+
+  "coverage_profiles": {
+    // Assessment profiles for --coverage-profile (see "Assessment profiles"
+    // under Stage coverage). The shipped entries mirror the code built-ins;
+    // an entry of the same name overrides the built-in. Every entry needs a
+    // non-empty "required" stage list; "optional" and "description" are
+    // declared-intent metadata.
+    "android_static": { "required": ["inventory", "static", "sbom"], "optional": ["sca"] },
+    "ios_static":     { "required": ["inventory", "static", "sbom"] },
+    "full_local":     { "required": ["inventory", "static", "sca", "sbom", "mobsf", "dynamic", "zap"] },
+    "mitmproxy_dynamic": { "required": ["inventory", "static", "sbom", "dynamic", "mitmproxy"] }
   }
 }
 ```
@@ -2837,6 +2852,62 @@ results (additive only — the exit status still depends purely on severity).
 Absent evidence is not evidence of absence; the table is prose only and never
 feeds scoring, the severity table or the MASVS coverage table.
 
+### Assessment profiles (required-stage gating)
+
+The stage gate judges the fixed six-stage list — an assessment that
+intentionally leaves a stage out (no device, no external services) can still
+gate on the evidence it *did* declare required. `report --coverage-profile
+NAME` (and `all --coverage-profile NAME`) selects an assessment profile, and
+`--fail-on-coverage` then judges exactly the profile's required stages,
+resolved per target platform:
+
+| Profile | Required stages |
+|---|---|
+| `android_static` | `inventory`, `static`, `sbom` (SCA declared optional) |
+| `ios_static` | `inventory`, `static`, `sbom` (the Android-only dependency stage and the runtime/proxy stages are intentionally out of scope) |
+| `full_local` | `inventory`, `static`, `sca`, `sbom`, `mobsf`, `dynamic`, `zap` |
+| `mitmproxy_dynamic` | `inventory`, `static`, `sbom`, `dynamic`, `mitmproxy` (the offline observer instead of the ZAP proxy) |
+
+The semantics, all machine-readable (built-ins live in `audit/lib/coverage.py`
+and are mirrored under `config.json: coverage_profiles`, which the
+config-defaults drift gate compares):
+
+- **Required** stages must have run with a fresh, usable result; a missing,
+  failed or stale required stage fails `--fail-on-coverage` (exit `4`) in
+  every gate mode — staleness of a required stage keeps the same
+  gate-mode-independent behaviour as without a profile.
+- **Intentional skip**: every stage outside the profile's required set is an
+  intentional skip for that assessment. It is still disclosed by the report
+  (§1.1 table, SUMMARY coverage notes), but absent or even failed evidence
+  there never fails the stage gate. The report's own exit-`1` integrity
+  contract is unchanged: an unusable core artefact never yields exit `0`,
+  whatever the profile says.
+- **Platform not-applicable**: a required stage that does not apply to the
+  target's platform (the Android-only `sca`/`apkid` on an `.ipa`) is dropped
+  from the required set instead of failing it.
+- **Metadata**: with a profile selected, the JSON report's `metadata` and
+  `coverage.json` carry a sanitized `profile` record (name, source, the
+  declared and the platform-resolved required stages), so a consumer can tell
+  an intentionally scoped assessment from a partial run. A required stage the
+  six-stage table does not track (SBOM export, an optional analyzer) has no
+  §1.1 row of its own, so its gate-relevant gap is also recorded in
+  `SUMMARY.md`'s "Stage coverage notes" — the SUMMARY discloses what the gate
+  judged, not only the gate's stderr message.
+
+Operators can narrow a built-in or define their own profile under
+`config.json: coverage_profiles` (a config-defined profile of the same name
+wins; each entry needs a non-empty `required` stage list — unknown stage
+names fail the CLI with exit `2` instead of silently gating on nothing).
+
+Two boundaries are deliberate. Without `--coverage-profile` the fixed
+six-stage gate behaviour is byte-for-byte unchanged. And the `control`/`test`
+gate modes evaluate the control-level roll-up over what was tested: a
+static-only profile that leaves the runtime stages unrun still reads
+`not_run` on runtime-backed controls there, which is the honest statement
+(those controls were not tested); only the run-level staleness pre-check is
+profile-scoped in those modes. Use the `stage` gate for profile-scoped
+missing-stage gating.
+
 ### Artefact health (strict readers, fail-closed evidence)
 
 A stage result file that is *missing* is a coverage fact; one that exists but
@@ -3539,7 +3610,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2497 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2526 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

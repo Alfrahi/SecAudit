@@ -1053,3 +1053,72 @@ class TestCoreIsMypyClean(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCiJdkPin(unittest.TestCase):
+    """Every CI job that invokes Java tools pins and prints JDK 21.
+
+    The toolkit resolves its Java tools via ``JAVA_HOME`` first (RUNBOOK §7),
+    so an unpinned runner default silently moves the toolchain every image
+    bump: the test job's static canaries and fixture-pipeline tests invoke
+    apktool/jadx, the coverage job measures the same suite, and the smoke job
+    builds the fixtures with aapt2/d8/apksigner. The differential, lint and
+    secret-scan jobs invoke none and deliberately pin none; the device-smoke
+    job's JDK is host-provisioned (RUNBOOK §9) and is printed, not installed.
+    """
+
+    JAVA_JOBS = ("test", "coverage", "smoke")
+    NO_JAVA_JOBS = ("lint", "differential", "gitleaks", "gitleaks_history")
+
+    def setUp(self):
+        self.ci = CI_WORKFLOW.read_text(encoding="utf-8")
+
+    def _job_block(self, job: str) -> str:
+        match = re.search(rf"(?ms)^  {job}:\n.*?(?=^  \w+:\n|\Z)", self.ci)
+        self.assertIsNotNone(match, f"job '{job}' not found in ci.yml")
+        return match.group(0)
+
+    def test_every_java_tool_job_pins_jdk_21_via_the_sha_pinned_action(self):
+        for job in self.JAVA_JOBS:
+            block = self._job_block(job)
+            self.assertIn("Set up JDK 21", block, job)
+            self.assertIn('distribution: "temurin"', block, job)
+            self.assertRegex(
+                block, r'java-version: "21"',
+                f"{job} must pin the JDK major version explicitly",
+            )
+            self.assertRegex(
+                block,
+                r"uses: actions/setup-java@[0-9a-f]{40}\s+# v\d",
+                f"{job}'s setup-java action must be SHA-pinned with a version comment",
+            )
+
+    def test_every_java_tool_job_prints_the_resolved_jdk(self):
+        for job in self.JAVA_JOBS:
+            block = self._job_block(job)
+            self.assertIn("Print the resolved JDK", block, job)
+            self.assertRegex(block, r"(?m)^\s+run: java -version\s*$", job)
+
+    def test_jobs_without_java_tools_pin_no_jdk(self):
+        # Keeping the pin off the jobs that need none is the point of the
+        # mapping: a silent widening hides which jobs actually touch Java.
+        for job in self.NO_JAVA_JOBS:
+            self.assertNotIn("setup-java", self._job_block(job), job)
+
+    def test_the_device_smoke_job_prints_but_never_provisions_the_jdk(self):
+        text = DEVICE_SMOKE_WORKFLOW.read_text(encoding="utf-8")
+        # The self-hosted runner's JDK is part of the pre-provisioned
+        # workspace (RUNBOOK §9); the workflow must keep provisioning
+        # nothing and only make the Java version visible in the log.
+        self.assertNotIn("setup-java", text)
+        self.assertIn("Print the provisioned JDK", text)
+        self.assertIn("java -version", text)
+        self.assertIn("provisions nothing", text)
+
+    def test_all_ci_actions_stay_sha_pinned_with_a_version_comment(self):
+        for line in self.ci.splitlines():
+            if "uses:" in line:
+                self.assertRegex(
+                    line, r"uses: \S+@[0-9a-f]{40}\s+# v\d",
+                    f"unpinned action in ci.yml: {line.strip()!r}",
+                )

@@ -54,6 +54,16 @@ jobs:
           clean: false
           persist-credentials: false
 
+      - name: Print the provisioned JDK
+        # Print-only: the JDK on this self-hosted runner is part of the
+        # pre-provisioned workspace (RUNBOOK §9), which deliberately
+        # provisions nothing here. The version in use is JDK 21 per
+        # RUNBOOK §3; printing it keeps the Java toolchain visible in the
+        # job log, and a missing java fails preflight right after anyway.
+        run: |
+          echo "JAVA_HOME=${JAVA_HOME:-<unset>}"
+          java -version
+
       - name: Environment self-check
         run: ./sec-audit preflight
 

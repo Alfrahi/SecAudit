@@ -202,6 +202,9 @@ def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | No
         ),
         **({"crossplatform": cov_doc["crossplatform"]} if "crossplatform" in cov_doc else {}),
         **({"dynamic": cov_doc["dynamic"]} if "dynamic" in cov_doc else {}),
+        # Only when an assessment profile was selected, so payloads without
+        # one stay byte-identical to earlier output.
+        **({"profile": cov_doc["profile"]} if isinstance(cov_doc.get("profile"), dict) else {}),
         # Only when a plugin artefact carried a non-fresh identity verdict, so
         # healthy payloads stay byte-identical while a quarantined plugin is
         # visible to CI consumers of the compact report.
@@ -287,6 +290,25 @@ def _engagement_info(cfg: C.Config | dict | None = None) -> dict[str, str]:
     return out
 
 
+def _required_stage_gap_labels(outcomes_map: dict[str, dict]) -> list[str]:
+    """Human-readable gap labels for a profile's required-stage verdicts.
+
+    Shared by the SUMMARY coverage notes and the stage-gate failure message so
+    the two cannot drift apart: one gap always reads the same in both places.
+    """
+    gaps: list[str] = []
+    for stage, outcome in outcomes_map.items():
+        if outcome.get("ran") and not outcome.get("stale"):
+            continue
+        if outcome.get("stale"):
+            gaps.append(f"{stage} (stale)")
+        elif outcome.get("reason"):
+            gaps.append(f"{stage} ({COV._clean_reason(outcome['reason'])})")
+        else:
+            gaps.append(stage)
+    return gaps
+
+
 def _osv_state_note(db_state: str, keyword: str) -> str:
     """The ``osv: <keyword>`` segment of a sca.json db_state, or ``""``.
 
@@ -330,7 +352,9 @@ def render_app(apk: Path, include_potential: bool = False,
                cfg: C.Config | dict | None = None,
                fmt: str = "markdown",
                *,
-               compact_json: bool = False) -> RenderResult:
+               compact_json: bool = False,
+               coverage_profile: dict[str, Any] | None = None,
+               required_stages: list[str] | None = None) -> RenderResult:
     c = C.as_config(cfg)
     slug = C.workdir_for(apk, cfg=c).name
     # Redaction is applied exactly once, by the canonical adapter at load time
@@ -468,6 +492,7 @@ def render_app(apk: Path, include_potential: bool = False,
         stage_status=status,
         stale_after_days=_stale_after_days(cfg=c),
         platform=platform_val,
+        coverage_profile=coverage_profile,
         include_potential=include_potential,
         cfg=c,
     )
@@ -697,6 +722,10 @@ def render_app(apk: Path, include_potential: bool = False,
         "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
         "refuted_findings_list": [redact_finding(f) for f in refuted],
         "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
+        **(
+            {"coverage_profile": COV.profile_metadata(coverage_profile, required=required_stages)}
+            if coverage_profile else {}
+        ),
         "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
         **(
             {"artefact_health": cov_doc.get("artefact_health")}
@@ -730,6 +759,8 @@ def build_json_report_doc(
     include_potential: bool = False,
     cfg: C.Config | dict | None = None,
     compact_json: bool = False,
+    coverage_profile: dict[str, Any] | None = None,
+    required_stages: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build the curated SecAudit JSON report payload matching ``render_app`` schema."""
     c = C.as_config(cfg)
@@ -808,6 +839,7 @@ def build_json_report_doc(
             platform=platform_val,
             include_potential=include_potential,
             cfg=c,
+            coverage_profile=coverage_profile,
         )
         comp_graph = (
             static_data.get("component_graph")
@@ -831,6 +863,8 @@ def build_json_report_doc(
             context["dynamic_coverage_data"] = dyn_cov
         if plugins_status:
             context["plugin_status"] = plugins_status
+    if coverage_profile:
+        context["coverage_profile"] = COV.profile_metadata(coverage_profile, required=required_stages)
     return json.loads(render_json(primary, context=context, compact=compact_json))
 
 
@@ -882,7 +916,8 @@ def run(apks: list[Path], fail_on: str | None = None,
         fmt: str = "markdown",
         cfg: C.Config | dict | None = None,
         *,
-        compact_json: bool = False) -> int:
+        compact_json: bool = False,
+        coverage_profile: str | None = None) -> int:
     """Render every app's report and return the documented exit code.
 
     The return value is the plain exit-code contract (0/1/3/4, see the CLI
@@ -892,17 +927,52 @@ def run(apks: list[Path], fail_on: str | None = None,
     was actually rendered, ``error`` with a capped, redacted reason for the
     refused ones.  Gate outcomes (3/4) stay distinct from the render-failure
     exit (1); the outcomes describe rendering only, whatever the gates decided.
+
+    ``coverage_profile`` selects an assessment profile by name (resolvable in
+    ``config.json: coverage_profiles`` or the built-ins).  With a profile
+    active, the stage gate and the run-level staleness check judge only the
+    profile's required stages — per target platform — instead of the fixed
+    six-stage list; stages the profile leaves out are intentional skips and
+    never fail ``--fail-on-coverage``.  Without a profile the fixed behaviour
+    is unchanged.
     """
     outcomes: list[ReportTargetOutcome] = []
     if not apks:
         C.warn("no APKs to report on")
         return ReportRunResult(1, outcomes)
     c = C.as_config(cfg)
+    # One loud resolution up front: an unknown profile name is a caller error
+    # and must fail the run (the CLI turns this into exit 2) rather than
+    # silently downgrading to the fixed gate.
+    profile = COV.resolve_profile(coverage_profile, cfg=c) if coverage_profile else None
     rendered: list[tuple[Path, Path, list[dict], dict | None]] = []
     failed: list[str] = []
+    required_by_slug: dict[str, list[str]] = {}
     for apk in apks:
+        if profile:
+            slug_pre = C.workdir_for(apk, cfg=c).name
+            pre_static = C.read_json(C.work_dir(cfg=c) / slug_pre / "static.json") or {}
+            pre_inv = C.read_json(C.work_dir(cfg=c) / slug_pre / "inventory.json") or {}
+            # Empty findings: the profile gate keys on inventory/static/path
+            # provenance; the findings-based platform fallback stays a
+            # render-time concern and never changes which stages a gate
+            # requires.
+            app_platform = _resolve_report_platform(
+                apk, pre_inv, pre_static if isinstance(pre_static, dict) else {}, [])
+            app_required = COV.required_stages_for(profile, app_platform)
+            required_by_slug[slug_pre] = app_required
+        else:
+            app_required = None
         try:
-            res = render_app(apk, include_potential=include_potential, cfg=c, fmt=fmt, compact_json=compact_json)
+            res = render_app(
+                apk,
+                include_potential=include_potential,
+                cfg=c,
+                fmt=fmt,
+                compact_json=compact_json,
+                coverage_profile=profile,
+                required_stages=app_required,
+            )
         except SarifValidationError as exc:
             # A schema-invalid SARIF document is a defect in *this* app's
             # findings, so nothing is written for it - but one bad finding must
@@ -945,6 +1015,11 @@ def run(apks: list[Path], fail_on: str | None = None,
     coverage_status: dict[str, dict] = {}
     app_bases: dict[str, Path] = {}
     integrity: dict[str, list[str]] = {}
+    required_by_app: dict[str, list[str]] = {}
+    # One verdict view per app over the profile's required stages, computed
+    # once (in the notes loop below) and shared with the stage gate, so the
+    # SUMMARY disclosure and the gate verdict can never disagree.
+    profile_outcomes: dict[str, dict[str, dict]] = {}
     stale_days = _stale_after_days(cfg=c)
     if fail_on_confidence is not None:
         effective_conf = str(fail_on_confidence).lower()
@@ -1006,6 +1081,8 @@ def run(apks: list[Path], fail_on: str | None = None,
         app_key = C.redact(inv.get("package") or slug)
         coverage_status[app_key] = status
         app_bases[app_key] = base
+        if profile:
+            required_by_app[app_key] = required_by_slug.get(slug, list(profile.get("required") or []))
         # Strict artefact-health over the evidence this report was built from:
         # a corrupt, truncated, wrong-shaped or symlinked stage artefact — or
         # one whose every finding was rejected — fails the run's integrity
@@ -1047,7 +1124,13 @@ def run(apks: list[Path], fail_on: str | None = None,
                         + ", ".join(COV.stale_stages(status)))
         app_base = app_bases.get(name)
         if app_base:
-            sca_data = C.read_json(app_base / "sca.json") or {}
+            # The strict reader refuses unusable evidence for findings; this
+            # permissive read only feeds the coverage *notes*, so a corrupt or
+            # wrong-shaped sca.json yields no db_state note instead of crashing
+            # the summary.
+            sca_data = C.read_json(app_base / "sca.json")
+            if not isinstance(sca_data, dict):
+                sca_data = {}
             db_state = str(sca_data.get("db_state") or "")
             if "osv: not run" in db_state:
                 gaps.append(_osv_state_note(db_state, "not run"))
@@ -1065,6 +1148,26 @@ def run(apks: list[Path], fail_on: str | None = None,
             osv_db_state = _sca_osv_db_note(db_state)
             if osv_db_state:
                 gaps.append(osv_db_state)
+        if profile:
+            # Under a profile, a required stage the six-stage table does not
+            # track (SBOM export, an optional analyzer) has no row of its own
+            # in §1.1 — its gate-relevant gap is recorded here so the SUMMARY
+            # discloses what the gate judged, not only the stderr message.
+            app_base = app_bases.get(name)
+            if app_base is not None:
+                outcomes_map = COV.required_stage_outcomes(
+                    app_base,
+                    required_by_app.get(name, []),
+                    stale_after_days=stale_days,
+                    cfg=c,
+                )
+                profile_outcomes[name] = outcomes_map
+                req_gaps = _required_stage_gap_labels(outcomes_map)
+                if req_gaps:
+                    gaps.append(
+                        f"required by profile '{profile.get('name')}': "
+                        + ", ".join(req_gaps)
+                    )
         if gaps:
             current_notes[name] = C.redact(f"- `{name}`: " + "; ".join(gaps))
 
@@ -1110,16 +1213,34 @@ def run(apks: list[Path], fail_on: str | None = None,
         gate = str(coverage_gate or "stage").lower().strip()
         if gate not in CE.GATE_MODES:
             raise ValueError(f"unsupported coverage gate: '{coverage_gate}'")
+        # Under a profile, one unified verdict view over the required stages
+        # (core, SBOM, and plugin stages alike) drives both the stale pre-check
+        # below and the stage gate — computed once in the notes loop above, so
+        # the SUMMARY disclosure and the gate verdict share one evidence read:
+        # a profile may require a stage the six-stage table does not track,
+        # and staleness of a required stage must fail every gate mode exactly
+        # like staleness of a tracked one.
         # Staleness is a property of the *artefacts*, not of the gate's
         # granularity: every mode re-reads the same ``stage_status``, so a
         # stale stage must fail the gate identically for {stage,control,test}.
         # Otherwise `--coverage-gate control` passes on month-old results while
-        # `--coverage-gate stage` refuses them.
-        stale_apps = {
-            name: COV.stale_stages(status)
-            for name, status in coverage_status.items()
-            if COV.stale_stages(status)
-        }
+        # `--coverage-gate stage` refuses them.  Under a profile the verdict is
+        # scoped to the required stages (per target platform): a stale result
+        # of an intentionally skipped stage stays disclosed, never fatal.
+        if profile:
+            stale_apps = {
+                name: sorted(
+                    s for s, o in outcomes_map.items() if o.get("stale")
+                )
+                for name, outcomes_map in profile_outcomes.items()
+                if any(o.get("stale") for o in outcomes_map.values())
+            }
+        else:
+            stale_apps = {
+                name: COV.stale_stages(status)
+                for name, status in coverage_status.items()
+                if COV.stale_stages(status)
+            }
         if stale_apps:
             detail = "; ".join(
                 f"{name}: {', '.join(stages)}" for name, stages in sorted(stale_apps.items())
@@ -1128,19 +1249,43 @@ def run(apks: list[Path], fail_on: str | None = None,
                   f"failing as requested by --fail-on-coverage")
             return ReportRunResult(4, outcomes)
         if gate == "stage":
-            incomplete = [name for name, status in coverage_status.items()
-                          if COV.missing_stages(status) or COV.stale_stages(status)]
-            # Unusable stage evidence fails the stage gate too: the gate must
-            # agree with check_coverage_gate's stage mode, where an
-            # artefact-health integrity failure fails every mode.
-            incomplete += [
-                name for name in sorted(integrity) if name not in incomplete
-            ]
-            if incomplete:
-                C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
-                      f"failing as requested by --fail-on-coverage")
-                return ReportRunResult(4, outcomes)
-            C.ok("--fail-on-coverage: stage coverage is complete and fresh across all apps")
+            if profile:
+                # Profile mode: judge exactly the required stages (per target
+                # platform) through the unified verdict view.  Integrity
+                # failures are scoped the same way here; the report's own
+                # exit-1 integrity contract below still fires for every
+                # unusable core artefact regardless of the profile.
+                incomplete: list[str] = []
+                for name in sorted(coverage_status):
+                    outcomes_map = profile_outcomes.get(name) or {}
+                    gaps = _required_stage_gap_labels(outcomes_map)
+                    scoped_integrity = COV.filter_gate_failures(
+                        integrity.get(name, []), required_by_app.get(name, [])
+                    )
+                    gaps.extend(x for x in scoped_integrity if x not in gaps)
+                    if gaps:
+                        incomplete.append(f"{name}: {', '.join(gaps)}")
+                if incomplete:
+                    C.err(f"required stage coverage incomplete or stale for "
+                          f"{'; '.join(incomplete)} - "
+                          f"failing as requested by --fail-on-coverage")
+                    return ReportRunResult(4, outcomes)
+                C.ok("--fail-on-coverage (profile "
+                     f"{profile.get('name')}): required stage coverage is complete and fresh across all apps")
+            else:
+                incomplete = [name for name, status in coverage_status.items()
+                              if COV.missing_stages(status) or COV.stale_stages(status)]
+                # Unusable stage evidence fails the stage gate too: the gate must
+                # agree with check_coverage_gate's stage mode, where an
+                # artefact-health integrity failure fails every mode.
+                incomplete += [
+                    name for name in sorted(integrity) if name not in incomplete
+                ]
+                if incomplete:
+                    C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
+                          f"failing as requested by --fail-on-coverage")
+                    return ReportRunResult(4, outcomes)
+                C.ok("--fail-on-coverage: stage coverage is complete and fresh across all apps")
         else:
             gate_failures: dict[str, list[str]] = {}
             for name, status in coverage_status.items():
@@ -1166,6 +1311,7 @@ def run(apks: list[Path], fail_on: str | None = None,
                         stale_after_days=stale_days,
                         include_potential=include_potential,
                         cfg=c,
+                        coverage_profile=profile,
                     )
                 failed_items = list(CE.check_coverage_gate(cov_doc, gate=gate))
                 # The run's own integrity verdict (loader-derived, independent

@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job — as a `fail-fast: false` matrix over Python 3.11/3.12/3.13 (the `requires-python = ">=3.11"` floor is proven, not claimed; a version-specific failure is fixed in code, never excluded from the matrix; the `lint`/`coverage`/`smoke`/`differential` jobs stay on the single 3.13 pin for cost) — a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job (its `coverage report` enforces the `fail_under` ratchet from `pyproject.toml` — the floor may move up, never down), the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked), and a differential job that gates on `scripts/compare_runs.py` exit `3` — plus two gitleaks secret-scanning jobs: a push/PR commit-range scan and a weekly scheduled full-history pass (`schedule` trigger; `.gitleaks.toml` allowlists the deliberate synthetic secret content paths-only; the five core jobs guard themselves out of scheduled runs with `if: github.event_name != 'schedule'`).
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job — as a `fail-fast: false` matrix over Python 3.11/3.12/3.13 (the `requires-python = ">=3.11"` floor is proven, not claimed; a version-specific failure is fixed in code, never excluded from the matrix; the `lint`/`coverage`/`smoke`/`differential` jobs stay on the single 3.13 pin for cost) — a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job (its `coverage report` enforces the `fail_under` ratchet from `pyproject.toml` — the floor may move up, never down), the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked — and pin + print JDK 21 via `setup-java`, because the test/coverage jobs' canaries and suite invoke apktool/jadx and the smoke job builds fixtures with aapt2/d8/apksigner; the toolkit resolves Java via `JAVA_HOME` first, RUNBOOK §7), and a differential job that gates on `scripts/compare_runs.py` exit `3` — plus two gitleaks secret-scanning jobs: a push/PR commit-range scan and a weekly scheduled full-history pass (`schedule` trigger; `.gitleaks.toml` allowlists the deliberate synthetic secret content paths-only; the five core jobs guard themselves out of scheduled runs with `if: github.event_name != 'schedule'`).
   `.github/` also carries the supply-chain files: `dependabot.yml` (monthly `pip` +
   `github-actions` update streams — a Dependabot PR that bumps a requirements file
   must carry the matching `pyproject.toml` bump in the same change, because the two
@@ -54,8 +54,8 @@ discrepancy and fix the right doc — don't silently pick one.
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy] [--proxy-engine zap|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]`,
   `patch-gadget [--apk X] --gadget-so SO [--arch ARCH] [--host HOST] [--port N] [--on-load wait|resume] [--no-inject-smali]`,
-  `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
-  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
+  `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
+  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
   Every stage also accepts the global `--config/--work-dir/--reports-dir` and
   `--strict`, which exits `2` when a stage cannot run at all (`StageUnavailable`
   → `not_run`, or an enabled optional plugin that fails) — deliberately **not**
@@ -108,7 +108,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2497 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2526 passed,
   8 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -336,7 +336,18 @@ discrepancy and fix the right doc — don't silently pick one.
   the SUMMARY column stay truthful after intermediates are reclaimed.  Pure
   functions, never scored; staleness window comes from
   `config.json: report.stale_after_days` (default 30, mirrored in
-  `common.load_config()` defaults).
+  `common.load_config()` defaults).  The same module owns the assessment
+  profiles (`BUILTIN_PROFILES`, mirrored under `config.json:
+  coverage_profiles`; a config entry of the same name wins) and the
+  required-stage machinery behind `report`/`all --coverage-profile`:
+  `STAGE_PLATFORMS` (per-stage platform applicability, pinned by test against
+  the pipeline registry and the plugin manifests), `resolve_profile()`
+  (unknown name/stage → loud failure), `required_stage_outcomes()` (unified
+  core + SBOM + plugin stage verdicts for the gate) and the profile metadata
+  rendered into `coverage.json`/JSON reports.  Without `--coverage-profile`
+  the fixed six-stage gate behaviour is unchanged; the `control`/`test` gate
+  modes stay unfiltered (only the run-level staleness pre-check is
+  profile-scoped) — deliberate, documented in README *Stage coverage*.
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`
   (mirror it in `DEFAULT_HOOKS` inside `dynamic/hooks.py`, re-exported by the
   `dynamic/__init__.py` facade; that is the *Android* list). The iOS suite has

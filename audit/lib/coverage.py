@@ -14,6 +14,7 @@ the MASVS coverage table.
 """
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -70,6 +71,38 @@ IOS_STAGE_COVERS = {
     "zap": "passive proxy traffic alerts",
 }
 
+# Platforms each stage applies to.  Mirrors the pipeline registry's platform
+# declarations (``lib.pipeline.CORE_STAGES`` plus the plugin manifests: a
+# plugin manifest that declares no platforms is Android-only by the same safe
+# default the plugin host uses); a consistency test pins the two sources
+# together, so a new stage must update both.  A required stage whose platform
+# set excludes the target's platform is *not applicable* for that target — it
+# is dropped from the gate's required set instead of failing it.
+STAGE_PLATFORMS: dict[str, frozenset[str]] = {
+    "inventory": frozenset({"android", "ios"}),
+    "static": frozenset({"android", "ios"}),
+    "sca": frozenset({"android"}),
+    "apkid": frozenset({"android"}),
+    "sbom": frozenset({"android", "ios"}),
+    "mobsf": frozenset({"android", "ios"}),
+    "dynamic": frozenset({"android", "ios"}),
+    "zap": frozenset({"android", "ios"}),
+    # Optional analyzers: only the three the iOS pipeline runs declare both
+    # platforms in their manifests; every other plugin keeps the host's
+    # Android-only default.
+    "osv_scanner": frozenset({"android", "ios"}),
+    "syft": frozenset({"android", "ios"}),
+    "mitmproxy": frozenset({"android", "ios"}),
+    "rizin": frozenset({"android"}),
+    "exodus": frozenset({"android"}),
+    "r2frida": frozenset({"android"}),
+    "semgrep": frozenset({"android"}),
+    "flowdroid": frozenset({"android"}),
+    "capa": frozenset({"android"}),
+    "ghidra": frozenset({"android"}),
+    "androguard": frozenset({"android"}),
+    "objection": frozenset({"android"}),
+}
 
 def _findings_count(stage: str, path: Path) -> int:
     """Number of items a result file reports for its stage."""
@@ -727,6 +760,341 @@ _OPTIONAL_PLUGIN_ARTEFACTS: tuple[tuple[str, str], ...] = (
     ("mitmproxy", "findings.mitmproxy.json"),
     ("objection", "findings.objection.json"),
 )
+
+# Optional-analyzer stage name -> its result artefact (relative to the work
+# directory).  Plugin stages are not core stages, so the stage table does not
+# track them; a profile may still require one (the mitmproxy alternative to
+# the ZAP proxy), and the gate resolves its state from this map.
+PLUGIN_STAGE_ARTEFACTS: dict[str, str] = dict(_OPTIONAL_PLUGIN_ARTEFACTS)
+
+# Pipeline stages that sit outside the six-stage coverage table but carry a
+# result JSON and a status marker of their own.  A profile may require one
+# (the SBOM export), and the gate resolves its state like a plugin stage's:
+# marker status plus a strict read of the artefact.
+EXTRA_CORE_STAGE_ARTEFACTS: dict[str, str] = {
+    "sbom": "sbom.cdx.json",
+}
+
+
+def known_stage_names() -> set[str]:
+    """Every stage name a coverage profile may require."""
+    return {
+        *STAGE_ARTEFACTS,
+        *EXTRA_CORE_STAGE_ARTEFACTS,
+        *PLUGIN_STAGE_ARTEFACTS,
+    }
+
+
+# Assessment profiles: which stages an assessment *requires* so a pipeline can
+# gate on intentionally required evidence instead of the fixed six-stage list.
+# Built-in profiles are data here; operators may override or add profiles under
+# ``config.json: coverage_profiles`` (mirrored in ``default_config()``, so the
+# config drift gate covers them).  Semantics:
+#
+# - ``required`` stages must have run, with a fresh usable result, or the
+#   stage gate fails (exit 4) — for every gate mode when the stage is stale;
+# - a required stage whose platform set (``STAGE_PLATFORMS``) excludes the
+#   target's platform is *not applicable* and is dropped from the required set
+#   instead of failing it (an Android-only dependency scan never gates an iOS
+#   target);
+# - every stage outside the required set is an intentional skip for that
+#   assessment: absent evidence there is disclosed in the report as before but
+#   never fails the stage gate.
+BUILTIN_PROFILES: dict[str, dict[str, Any]] = {
+    "android_static": {
+        "description": (
+            "Android offline static assessment (no device, no external "
+            "services); the dependency scan is declared optional"
+        ),
+        "required": ["inventory", "static", "sbom"],
+        "optional": ["sca"],
+    },
+    "ios_static": {
+        "description": (
+            "iOS static assessment (Info.plist, entitlements, Mach-O, "
+            "cross-platform assets); the Android-only dependency stage and "
+            "the runtime/proxy stages are intentionally out of scope"
+        ),
+        "required": ["inventory", "static", "sbom"],
+    },
+    "full_local": {
+        "description": (
+            "Full local assessment: every static stage plus the MobSF "
+            "cross-check, the dependency scan, the device runtime and the "
+            "passive proxy (ZAP)"
+        ),
+        "required": ["inventory", "static", "sca", "sbom", "mobsf", "dynamic", "zap"],
+    },
+    "mitmproxy_dynamic": {
+        "description": (
+            "Device runtime assessment whose traffic capture is the offline "
+            "mitmproxy observer instead of the ZAP proxy"
+        ),
+        "required": ["inventory", "static", "sbom", "dynamic", "mitmproxy"],
+    },
+}
+
+_PROFILE_NAME_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+def known_profile_names(cfg: C.Config | dict | None = None) -> list[str]:
+    """All selectable profile names (built-ins plus config-defined ones)."""
+    return sorted({*BUILTIN_PROFILES, *config_profiles(cfg)})
+
+
+def config_profiles(cfg: C.Config | dict | None = None) -> dict[str, dict[str, Any]]:
+    """Operator-defined profiles from ``config.json: coverage_profiles``.
+
+    Malformed entries are skipped with a warning: a broken profile definition
+    must not take down the report stage that merely wants to look one up.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    section = C.as_config(cfg).get("coverage_profiles")
+    if not isinstance(section, dict):
+        return out
+    for name, spec in section.items():
+        sname = str(name).strip()
+        if not _PROFILE_NAME_RE.match(sname) or not isinstance(spec, dict):
+            C.warn(f"coverage_profiles entry '{name}' is not a valid profile definition; ignoring it")
+            continue
+        required = spec.get("required")
+        if not isinstance(required, list) or not required \
+                or not all(isinstance(s, str) and s.strip() for s in required):
+            C.warn(f"coverage_profiles profile '{sname}' needs a non-empty 'required' stage list; ignoring it")
+            continue
+        cleaned = dict(spec)
+        cleaned["required"] = [str(s).strip() for s in required if isinstance(s, str) and s.strip()]
+        optional = spec.get("optional")
+        if isinstance(optional, list):
+            cleaned["optional"] = [str(s).strip() for s in optional if isinstance(s, str) and s.strip()]
+        out[sname] = cleaned
+    return out
+
+
+def resolve_profile(name: str | None, cfg: C.Config | dict | None = None) -> dict[str, Any] | None:
+    """Resolve a profile name to a normalized profile record (``None`` = off).
+
+    A config-defined profile wins over a built-in of the same name, so an
+    operator can narrow a built-in without touching code.  An unknown name
+    raises ``ValueError`` — a typo must fail loudly instead of silently
+    downgrading the gate to the fixed behaviour.
+    """
+    wanted = str(name or "").strip()
+    if not wanted:
+        return None
+    cfgp = config_profiles(cfg)
+    if wanted in cfgp:
+        source = "config"
+        spec = cfgp[wanted]
+    elif wanted in BUILTIN_PROFILES:
+        source = "builtin"
+        spec = dict(BUILTIN_PROFILES[wanted])
+    else:
+        raise ValueError(
+            f"unknown coverage profile: '{wanted}' (expected one of {', '.join(known_profile_names(cfg))})"
+        )
+    # Stage names are normalized to the lowercase form every stage table and
+    # gate key uses, so a mixed-case config entry cannot validate cleanly and
+    # then mismatch the document's stage keys.
+    required = [str(s).strip().lower() for s in (spec.get("required") or []) if str(s).strip()]
+    if not required:
+        raise ValueError(f"coverage profile '{wanted}' declares no required stages")
+    known = known_stage_names()
+    unknown = [s for s in required if s not in known]
+    if unknown:
+        raise ValueError(
+            f"coverage profile '{wanted}' requires unknown stage(s): {', '.join(unknown)} "
+            f"(expected one of {', '.join(sorted(known))})"
+        )
+    profile: dict[str, Any] = {
+        "name": wanted,
+        "source": source,
+        "description": str(spec.get("description") or "").strip(),
+        "required": required,
+    }
+    optional = [str(s).strip().lower() for s in (spec.get("optional") or []) if str(s).strip()]
+    if optional:
+        profile["optional"] = optional
+    return profile
+
+
+def stage_applicable_to(stage: str, platform: str | None) -> bool:
+    """True when ``stage`` applies to ``platform`` (unknown stage: both)."""
+    plats = STAGE_PLATFORMS.get(str(stage or "").strip().lower())
+    if plats is None:
+        return True
+    if not platform:
+        return True
+    return str(platform).strip().lower() in plats
+
+
+def required_stages_for(
+    profile: dict[str, Any] | None,
+    platform: str | None,
+) -> list[str]:
+    """The profile's required stages, minus the ones not applicable to ``platform``.
+
+    ``profile=None`` (profiles off) returns ``[]``: callers treat that as "no
+    selection", never as "nothing required".
+    """
+    if not profile:
+        return []
+    return [
+        s for s in profile.get("required") or []
+        if stage_applicable_to(s, platform)
+    ]
+
+
+def _required_artefact(stage: str) -> str | None:
+    """The work-dir relative artefact a stage's gate verdict keys on."""
+    stage = str(stage or "").strip().lower()
+    if stage in STAGE_ARTEFACTS:
+        return STAGE_ARTEFACTS[stage]
+    if stage in EXTRA_CORE_STAGE_ARTEFACTS:
+        return EXTRA_CORE_STAGE_ARTEFACTS[stage]
+    return PLUGIN_STAGE_ARTEFACTS.get(stage)
+
+
+def required_stage_outcomes(
+    base: Path,
+    stages: list[str],
+    *,
+    stale_after_days: int = 30,
+    cfg: C.Config | dict | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Run/freshness verdicts for the required stages of one app.
+
+    Covers core stages (via :func:`stage_status`), the extra core stages
+    outside the six-stage table (SBOM), and optional-analyzer stages (marker
+    status + strict artefact read), so a profile can require e.g. the SBOM
+    export or the mitmproxy observer exactly like a core stage.  A stage name
+    that no stage table knows raises ``KeyError`` — a required stage that
+    resolves to nothing must fail loudly, never read as satisfied.  The verdict
+    vocabulary matches the stage table's: ``ran`` False for missing/failed/
+    unusable evidence, ``stale`` for results older than the staleness window.
+    """
+    base = Path(base)
+    stages = [str(s).strip().lower() for s in (stages or []) if str(s).strip()]
+    unknown = [s for s in stages if s not in known_stage_names()]
+    if unknown:
+        raise KeyError(f"unknown required stage(s): {', '.join(unknown)}")
+    if not stages:
+        return {}
+    now = time.time()
+    out: dict[str, dict[str, Any]] = {}
+    core_stages = [s for s in stages if s in STAGE_ARTEFACTS]
+    if core_stages:
+        core = stage_status(base, stale_after_days=stale_after_days, cfg=cfg)
+        for s in core_stages:
+            entry = core.get(s) or {}
+            out[s] = {
+                "stage": s,
+                "ran": bool(entry.get("ran")),
+                "stale": bool(entry.get("stale")),
+                "status": str(entry.get("status") or "not_run"),
+                "reason": entry.get("reason"),
+                "artefact": STAGE_ARTEFACTS[s],
+            }
+
+    def _marker_state(stage: str, artefact: str) -> dict[str, Any]:
+        path = base / artefact
+        marker = base / f"{stage}.status.json"
+        marker_data = C.read_json(marker) if marker.exists() else None
+        m_status = str((marker_data or {}).get("status") or "").strip().lower()
+        m_reason = (marker_data or {}).get("reason")
+        ran = path.exists()
+        status_val = "ok" if ran else "not_run"
+        reason = None
+        # Any recorded non-success marker status (error, timeout, unavailable,
+        # not_run, denied_network, ...) overrides a missing or older artefact
+        # — the same freshness rule the core stage table applies — so the
+        # recorded failure state and its reason reach the gate message.
+        if m_status and m_status not in ("ok", "ran_no_findings", "partial"):
+            if not ran or marker.stat().st_mtime >= path.stat().st_mtime:
+                ran = False
+                status_val = m_status
+                reason = m_reason
+        stale = False
+        if ran:
+            # The SBOM document is a component inventory, not a findings list,
+            # so its strict read carries no list key.
+            list_key: str | None = None if artefact in (
+                EXTRA_CORE_STAGE_ARTEFACTS.values()
+            ) else "findings"
+            health, _data = AH.read_artefact(base, artefact, list_key=list_key)
+            if health["status"] in AH.UNUSABLE_STATUSES:
+                ran = False
+                status_val = "error"
+                reason = health.get("reason") or health["status"]
+            else:
+                try:
+                    age = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
+                except OSError:
+                    age = None
+                stale = age is not None and age > stale_after_days
+        return {
+            "stage": stage,
+            "ran": ran,
+            "stale": stale,
+            "status": status_val,
+            "reason": reason,
+            "artefact": artefact,
+        }
+
+    for s in stages:
+        if s in out:
+            continue
+        artefact = PLUGIN_STAGE_ARTEFACTS.get(s) or EXTRA_CORE_STAGE_ARTEFACTS.get(s)
+        if artefact is None:
+            continue
+        out[s] = _marker_state(s, artefact)
+    return out
+
+
+def filter_gate_failures(
+    failures: list[str],
+    required: list[str] | None,
+) -> list[str]:
+    """Scope stage-gate failure items to the profile's required stages.
+
+    ``failures`` mixes stage names with artefact-health failure strings of the
+    form ``"<artefact>: <status> (<reason>)"``.  With a required set active, a
+    failure stays only when it names a required stage directly or an artefact
+    a required stage keys on; everything else is an intentional skip.  With
+    ``required=None`` (profiles off) the list passes through unchanged.
+    """
+    if required is None:
+        return list(failures)
+    req = {str(s).strip().lower() for s in (required or [])}
+    req_artefacts = {_required_artefact(s) for s in req} - {None}
+    out: list[str] = []
+    for item in failures:
+        name = str(item).strip().lower()
+        artefact = name.split(":", 1)[0].strip()
+        if name in req or (artefact and artefact in req_artefacts):
+            out.append(item)
+    return out
+
+
+def profile_metadata(
+    profile: dict[str, Any] | None,
+    required: list[str] | None = None,
+) -> dict[str, Any] | None:
+    """Sanitized, machine-readable profile record for reports/coverage JSON."""
+    if not profile:
+        return None
+    doc: dict[str, Any] = {
+        "name": str(profile.get("name") or ""),
+        "source": str(profile.get("source") or ""),
+        "required": list(profile.get("required") or []),
+    }
+    if profile.get("description"):
+        doc["description"] = str(profile["description"])
+    if profile.get("optional"):
+        doc["optional"] = list(profile["optional"])
+    if required is not None:
+        doc["required_for_target"] = list(required)
+    return doc
 
 
 def plugin_status_notes(

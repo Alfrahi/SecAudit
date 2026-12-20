@@ -17,6 +17,7 @@ from lib import common as C
 from lib import coverage as COV
 from lib import coverage_engine as CE
 from lib import masvs_taxonomy as MT
+from lib import pipeline as PL
 from lib import report as R
 from lib import rules_code as RC
 
@@ -440,7 +441,6 @@ class TestCoverageHonesty(unittest.TestCase):
 
 class TestCoverageGate(unittest.TestCase):
     """--coverage-gate {stage,control,test} enforcement and CLI wiring."""
-
     def _complete_stages_workdir(self, root: Path) -> tuple[Path, C.Config]:
         work = root / "work"
         reports = root / "reports"
@@ -620,3 +620,398 @@ class TestCoverageGate(unittest.TestCase):
             run_props = sarif_doc["runs"][0]["properties"]
             self.assertEqual(run_props["plugin_status"]["flowdroid"]["status"], "unavailable")
             self.assertEqual(run_props["plugin_status"]["semgrep"]["status"], "not_run")
+
+
+class TestStagePlatforms(unittest.TestCase):
+    """Per-stage platform applicability mirrors the pipeline registry."""
+
+    def test_core_stage_platforms_match_the_pipeline_registry(self):
+        # STAGE_PLATFORMS is the gate's data source; the pipeline registry is
+        # the orchestrator's. Every assessable pipeline stage (one a coverage
+        # table or profile can name) must appear in both with the same
+        # platform set; the renderer stage has no coverage artefact and is
+        # deliberately absent from both maps.
+        for spec in PL.CORE_STAGES:
+            assessable = spec.name in COV.known_stage_names()
+            plats = COV.STAGE_PLATFORMS.get(spec.name)
+            if assessable:
+                self.assertIsNotNone(plats, f"stage {spec.name} missing from STAGE_PLATFORMS")
+                self.assertEqual(set(plats), set(spec.platforms), f"stage {spec.name}")
+            else:
+                self.assertIsNone(plats, f"stage {spec.name} is not assessable")
+        self.assertNotIn("report", COV.known_stage_names())
+
+    def test_plugin_platforms_match_the_plugin_manifests(self):
+        from lib.plugins import runner as plugin_runner
+
+        manifests = plugin_runner.discover()
+        for name, mf in sorted(manifests.items()):
+            plats = COV.STAGE_PLATFORMS.get(name)
+            self.assertIsNotNone(plats, f"plugin {name} missing from STAGE_PLATFORMS")
+            declared = mf.get("platforms")
+            expected = {str(p).strip().lower() for p in declared} \
+                if isinstance(declared, list) and declared else {PL.ANDROID}
+            self.assertEqual(set(plats), expected, f"plugin {name}")
+
+    def test_unknown_stage_is_applicable_to_everything(self):
+        # A stage outside the map cannot be filtered by platform; blocking it
+        # here would silently drop it from every required set.
+        self.assertTrue(COV.stage_applicable_to("sbom", "ios"))
+        self.assertTrue(COV.stage_applicable_to("sbom", "android"))
+        self.assertTrue(COV.stage_applicable_to("mystery_stage", "ios"))
+
+
+class TestCoverageProfiles(unittest.TestCase):
+    """Required-stage selection: profiles, intentional skips, not-applicable."""
+
+    def _workdir(
+        self,
+        root: Path,
+        *,
+        ios: bool = False,
+        complete_static: bool = True,
+    ) -> tuple[Path, Path, C.Config]:
+        work = root / "work"
+        reports = root / "reports"
+        work.mkdir()
+        reports.mkdir()
+        app_dir = work / "com.example.app"
+        app_dir.mkdir()
+        apk = root / ("app.ipa" if ios else "app.apk")
+        apk.write_bytes(b"PK")
+        (app_dir / "apk.path").write_text(str(apk))
+        static_doc: dict = {"package": "com.example.app", "findings": []}
+        if ios:
+            static_doc["platform"] = "ios"
+        if complete_static:
+            C.write_json(app_dir / "inventory.json",
+                         {"package": "com.example.app", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", static_doc)
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+        return apk, app_dir, C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+
+    def _gate(self, apk: Path, cfg: C.Config, **kwargs) -> int:
+        with mock.patch("lib.report.render_app") as mock_render:
+            mock_render.return_value = R.RenderResult(
+                C.reports_dir(cfg=cfg) / "com.example.app-report.md", [])
+            return R.run([apk], fail_on_coverage=True, cfg=cfg, **kwargs)
+
+    def test_profile_resolution_builtin_config_override_and_errors(self):
+        cfg_extra = C.Config({"coverage_profiles": {
+            "android_static": {"required": ["inventory"]},
+            "custom": {"required": ["inventory", "static"], "description": "mine"},
+        }})
+        # A config-defined profile wins over the built-in of the same name.
+        p = COV.resolve_profile("android_static", cfg=cfg_extra)
+        self.assertEqual(p["required"], ["inventory"])
+        self.assertEqual(p["source"], "config")
+        p = COV.resolve_profile("custom", cfg=cfg_extra)
+        self.assertEqual(p["source"], "config")
+        p = COV.resolve_profile("full_local", cfg=cfg_extra)
+        self.assertEqual(p["source"], "builtin")
+        self.assertIn("dynamic", p["required"])
+        with self.assertRaises(ValueError):
+            COV.resolve_profile("nope", cfg=cfg_extra)
+        with self.assertRaises(ValueError):
+            COV.resolve_profile("typo", cfg=C.Config({"coverage_profiles": {
+                "typo": {"required": ["statik"]}}}))
+        # Profiles off: None, never an empty required list.
+        self.assertIsNone(COV.resolve_profile(None, cfg=cfg_extra))
+        self.assertIsNone(COV.resolve_profile("", cfg=cfg_extra))
+        self.assertEqual(COV.required_stages_for(None, "android"), [])
+
+    def test_stage_names_normalize_to_the_lowercased_gate_keys(self):
+        # A mixed-case config entry must not validate cleanly and then
+        # mismatch the coverage document's lowercase stage keys (which would
+        # fail the gate on a stage that actually ran).
+        p = COV.resolve_profile("custom", cfg=C.Config({"coverage_profiles": {
+            "custom": {"required": ["Inventory", "STATIC"]}}}))
+        self.assertEqual(p["required"], ["inventory", "static"])
+        self.assertEqual(
+            COV.required_stages_for(p, "android"), ["inventory", "static"])
+        p = COV.resolve_profile("custom2", cfg=C.Config({"coverage_profiles": {
+            "custom2": {"required": ["inventory"], "optional": ["SCA"]}}}))
+        self.assertEqual(p["optional"], ["sca"])
+
+    def test_malformed_config_profile_entries_are_skipped_with_a_warning(self):
+        cfg = C.Config({"coverage_profiles": {
+            "bad_list": {"required": "inventory"},
+            "empty_list": {"required": []},
+            "9bad": {"required": ["inventory"]},
+            "good": {"required": ["inventory"]},
+        }})
+        with mock.patch.object(C, "warn") as mock_warn:
+            profiles = COV.config_profiles(cfg)
+        self.assertEqual(set(profiles), {"good"})
+        self.assertEqual(mock_warn.call_count, 3)
+        # The runtime validator surfaces the same shape problems as warnings.
+        warnings = C.validate_config({"coverage_profiles": {
+            "bad_list": {"required": "inventory"},
+            "good": {"required": ["inventory"], "description": "ok"},
+        }})
+        self.assertTrue(any("bad_list" in w for w in warnings))
+        self.assertFalse(any("good" in w for w in warnings))
+
+    def test_platform_not_applicable_stages_are_dropped_from_required(self):
+        p = COV.resolve_profile("full_local")
+        self.assertIn("sca", COV.required_stages_for(p, "android"))
+        self.assertNotIn("sca", COV.required_stages_for(p, "ios"))
+        # An Android-only dependency scan never gates an iOS target.
+        p_ios = COV.resolve_profile("ios_static")
+        self.assertEqual(
+            COV.required_stages_for(p_ios, "ios"),
+            COV.required_stages_for(p_ios, "android"),
+        )
+
+    def test_unknown_required_stage_fails_loudly_not_silently(self):
+        with self.assertRaises(KeyError):
+            COV.required_stage_outcomes(Path("/tmp"), ["statik"])
+
+    def test_android_static_profile_gates_required_stages_and_skips_optional(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            # Only the required stages ran: gate passes.
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 0)
+            # A missing required stage fails (exit 4) under the profile.
+            (app_dir / "static.json").unlink()
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 4)
+            # ...and the fixed six-stage gate would have failed the same run.
+            self.assertEqual(self._gate(apk, cfg), 4)
+
+    def test_intentional_optional_stage_failure_does_not_fail_the_profile(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            # The SCA stage is declared optional in the android_static profile:
+            # a failed optional stage is disclosed, never fatal.
+            C.write_json(app_dir / "sca.json", {"package": "com.example.app", "findings": []})
+            C.record_stage_status(app_dir, "sca", "error", "dependency-check failed", cfg=cfg)
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 0)
+            # Prove the old fixed gate would have failed on the same run.
+            self.assertEqual(self._gate(apk, cfg), 4)
+
+    def test_ios_profile_does_not_invent_android_or_runtime_requirements(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td), ios=True)
+            # An iOS static-only workdir (no sca/mobsf/dynamic/zap evidence):
+            # the ios_static profile requires only inventory/static/sbom.
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="ios_static"), 0)
+            # The fixed gate fails the same run — the false failure the
+            # profile removes.
+            self.assertEqual(self._gate(apk, cfg), 4)
+
+    def test_full_local_profile_requires_runtime_and_proxy_evidence(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            # Every static stage present, no runtime/proxy evidence: fail.
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="full_local"), 4)
+            # With device runtime + passive proxy evidence: pass.
+            (app_dir / "dynamic" / "zap").mkdir(parents=True)
+            C.write_json(app_dir / "dynamic" / "findings.json",
+                         {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "dynamic" / "zap" / "zap_passive.json", {"alerts": []})
+            C.write_json(app_dir / "sca.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "mobsf.json", {"package": "com.example.app", "findings": []})
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="full_local"), 0)
+
+    def test_mitmproxy_profile_requires_the_plugin_observer_artefact(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            (app_dir / "dynamic").mkdir()
+            C.write_json(app_dir / "dynamic" / "findings.json",
+                         {"package": "com.example.app", "findings": []})
+            # The ZAP proxy evidence does not satisfy a profile that requires
+            # the mitmproxy observer.
+            (app_dir / "dynamic" / "zap").mkdir()
+            C.write_json(app_dir / "dynamic" / "zap" / "zap_passive.json", {"alerts": []})
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="mitmproxy_dynamic"), 4)
+            C.write_json(app_dir / "findings.mitmproxy.json", {"findings": []})
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="mitmproxy_dynamic"), 0)
+
+    def test_plugin_observer_marker_error_fails_the_profile(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            (app_dir / "dynamic").mkdir()
+            C.write_json(app_dir / "dynamic" / "findings.json",
+                         {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "findings.mitmproxy.json", {"findings": []})
+            C.record_stage_status(app_dir, "mitmproxy", "unavailable", "mitmdump missing", cfg=cfg)
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="mitmproxy_dynamic"), 4)
+
+    def test_plugin_marker_failure_states_are_recorded_with_their_reason(self):
+        # Every non-success marker status the plugin host can record —
+        # including denied_network, which no failure-status allowlist may
+        # drop — overrides a missing artefact and keeps its reason, so the
+        # gate message names what actually happened.
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = Path(td) / "com.example.app"
+            app_dir.mkdir()
+            for status, reason in (
+                ("denied_network", "network denied"),
+                ("timeout", "budget exceeded"),
+                ("not_run", "disabled by config"),
+            ):
+                C.record_stage_status(app_dir, "mitmproxy", status, reason, cfg=None)
+                outcome = COV.required_stage_outcomes(app_dir, ["mitmproxy"])[ "mitmproxy"]
+                self.assertFalse(outcome["ran"], status)
+                self.assertEqual(outcome["status"], status, status)
+                self.assertEqual(outcome["reason"], reason, status)
+                (app_dir / "mitmproxy.status.json").unlink()
+            # A success-shaped marker over a missing artefact still reads
+            # not_run: a stage that cannot show its artefact vouches for none.
+            C.record_stage_status(app_dir, "mitmproxy", "ran_no_findings", "ran", cfg=None)
+            outcome = COV.required_stage_outcomes(app_dir, ["mitmproxy"])["mitmproxy"]
+            self.assertFalse(outcome["ran"])
+            self.assertEqual(outcome["status"], "not_run")
+            # And a stale error marker over a fresh artefact does not mask it.
+            C.write_json(app_dir / "findings.mitmproxy.json", {"findings": []})
+            C.record_stage_status(app_dir, "mitmproxy", "error", "old failure", cfg=None)
+            import os as _os
+            older = (app_dir / "findings.mitmproxy.json").stat().st_mtime - 5.0
+            marker = app_dir / "mitmproxy.status.json"
+            _os.utime(marker, (older, older))
+            outcome = COV.required_stage_outcomes(app_dir, ["mitmproxy"])["mitmproxy"]
+            self.assertTrue(outcome["ran"])
+
+    def test_sbom_marker_error_fails_the_android_static_profile(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            C.record_stage_status(app_dir, "sbom", "error", "export failed", cfg=cfg)
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 4)
+
+    def test_required_stage_gap_is_disclosed_in_the_summary_notes(self):
+        # A required stage the six-stage table does not track has no §1.1 row;
+        # its gate-relevant gap must still reach the SUMMARY notes, not only
+        # the gate's stderr message.
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            (app_dir / "sbom.cdx.json").unlink()
+            with mock.patch("lib.report.render_app") as mock_render:
+                mock_render.return_value = R.RenderResult(
+                    C.reports_dir(cfg=cfg) / "com.example.app-report.md", [])
+                self.assertEqual(
+                    R.run([apk], fail_on_coverage=True,
+                          coverage_profile="android_static", cfg=cfg),
+                    4,
+                )
+            summary = (C.reports_dir(cfg=cfg) / "SUMMARY.md").read_text(encoding="utf-8")
+            self.assertIn("required by profile 'android_static'", summary)
+            self.assertIn("sbom", summary)
+            # And the rendered report of a profile run carries the same record.
+            with tempfile.TemporaryDirectory() as td2:
+                apk2, app_dir2, cfg2 = self._workdir(Path(td2))
+                profile = COV.resolve_profile("android_static", cfg=cfg2)
+                res = R.render_app(apk2, cfg=cfg2, fmt="markdown",
+                                   coverage_profile=profile,
+                                   required_stages=COV.required_stages_for(profile, "android"))
+                del res
+                cov_doc = json.loads((app_dir2 / "coverage.json").read_text(encoding="utf-8"))
+                self.assertEqual(cov_doc["profile"]["name"], "android_static")
+                self.assertEqual(
+                    cov_doc["profile"]["required_for_target"],
+                    ["inventory", "static", "sbom"])
+
+    def test_stale_required_stage_fails_every_gate_mode_under_profile(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            old = (app_dir / "static.json").stat().st_mtime - 40 * 86400
+            os.utime(app_dir / "static.json", (old, old))
+            for gate in ("stage", "control", "test"):
+                with self.subTest(gate=gate):
+                    self.assertEqual(
+                        self._gate(apk, cfg, coverage_profile="android_static",
+                                   coverage_gate=gate),
+                        4,
+                        "a stale required stage must fail every gate mode",
+                    )
+            # A stale result of an intentionally skipped stage does not fail.
+            with tempfile.TemporaryDirectory() as td2:
+                apk2, app_dir2, cfg2 = self._workdir(Path(td2))
+                C.write_json(app_dir2 / "sca.json", {"package": "com.example.app", "findings": []})
+                old2 = (app_dir2 / "sca.json").stat().st_mtime - 40 * 86400
+                os.utime(app_dir2 / "sca.json", (old2, old2))
+                self.assertEqual(
+                    self._gate(apk2, cfg2, coverage_profile="android_static"), 0)
+
+    def test_stage_gate_required_stages_via_check_coverage_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            # Fixed behaviour (required_stages=None): all six stages judged.
+            self.assertIn("sca", CE.check_coverage_gate(doc, gate="stage"))
+            self.assertIn("dynamic", CE.check_coverage_gate(doc, gate="stage"))
+            # Profile mode: only the required stages are judged.
+            failures = CE.check_coverage_gate(
+                doc, gate="stage", required_stages=["inventory", "static"])
+            self.assertEqual(failures, [])
+            failures = CE.check_coverage_gate(
+                doc, gate="stage", required_stages=["inventory", "static", "sbom"])
+            self.assertIn("sbom", failures)
+            self.assertNotIn("sca", failures)
+
+    def test_integrity_failure_scoped_to_required_stages_in_gate_and_report(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            # A corrupt *optional* stage artefact fails the run's integrity
+            # contract (exit 1, unchanged) but not the profile's stage gate.
+            C.write_json(app_dir / "sca.json", "not an object")
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 1)
+            self.assertEqual(self._gate(apk, cfg), 4)
+            # A corrupt *required* stage artefact fails the profile gate (4)
+            # ahead of the integrity exit.
+            C.write_json(app_dir / "sca.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "static.json", "not an object")
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 4)
+
+    def test_profile_metadata_reaches_coverage_json_and_report_context(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            profile = COV.resolve_profile("android_static", cfg=cfg)
+            required = COV.required_stages_for(profile, "android")
+            _, doc = CE.write_coverage(
+                app_dir, [], package="com.example.app",
+                coverage_profile=profile, cfg=cfg,
+            )
+            self.assertEqual(doc["profile"]["name"], "android_static")
+            self.assertEqual(doc["profile"]["required"], required)
+            self.assertNotIn("profile", CE.evaluate_coverage(app_dir, [], package="com.example.app"))
+            # The report context carries the sanitized record too.
+            res = R.render_app(apk, cfg=cfg, fmt="markdown",
+                               coverage_profile=profile, required_stages=required)
+            doc_json = R.build_json_report_doc(
+                apk, cfg=cfg, compact_json=True,
+                coverage_profile=profile, required_stages=required,
+            )
+            self.assertEqual(doc_json["coverage"]["profile"]["name"], "android_static")
+            self.assertIn("required_for_target", doc_json["coverage"]["profile"])
+            del res
+
+    def test_cli_flags_reach_the_report_stage_and_unknown_profile_exits_two(self):
+        with mock.patch("lib.report.run", return_value=0) as mock_run:
+            with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):
+                rc = CLI.main(["report", "--fail-on-coverage",
+                               "--coverage-profile", "android_static"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_run.call_args.kwargs["coverage_profile"], "android_static")
+
+        with mock.patch("lib.report.run", return_value=0) as mock_run:
+            with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):
+                rc = CLI.main(["all", "--skip", "inventory", "--skip", "static",
+                               "--skip", "apkid", "--skip", "sca", "--skip", "sbom",
+                               "--skip", "mobsf", "--skip", "dynamic",
+                               "--fail-on-coverage", "--coverage-profile", "full_local"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_run.call_args.kwargs["coverage_profile"], "full_local")
+
+        # A typo fails the CLI with exit 2 before any stage work.
+        with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):
+            with self.assertRaises(SystemExit) as cm:
+                CLI.main(["report", "--coverage-profile", "nope"])
+            self.assertEqual(cm.exception.code, 2)

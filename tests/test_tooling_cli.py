@@ -1056,3 +1056,65 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCoverageProfileFlag(unittest.TestCase):
+    """--coverage-profile selects an assessment profile for the coverage gate."""
+
+    def setUp(self):
+        # A.main() mutates the module-level CONFIG shim and the
+        # SECAUDIT_WORK_DIR/SECAUDIT_REPORTS_DIR environment overrides, so the
+        # snapshot/restore guards below follow TestCliGlobalOptionPosition.
+        self.old_config = dict(C.CONFIG)
+        self.old_env = dict(os.environ)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.old_env)
+        C.CONFIG.clear()
+        C.CONFIG.update(self.old_config)
+
+    def test_accepted_by_report_and_all_only(self):
+        p = A.build_parser()
+        for cmd in ("report", "all"):
+            args = p.parse_args([cmd, "--coverage-profile", "android_static"])
+            self.assertEqual(args.coverage_profile, "android_static")
+        # The flag stays off by default: profiles are opt-in, and the fixed
+        # six-stage gate remains the default behaviour.
+        for cmd in ("report", "all"):
+            self.assertIsNone(p.parse_args([cmd]).coverage_profile)
+        for cmd in ("static", "sca", "dynamic", "inventory"):
+            with self.assertRaises(SystemExit):
+                p.parse_args([cmd, "--coverage-profile", "android_static"])
+
+    def test_compare_snapshot_doc_carries_the_selected_profile(self):
+        # The --compare path builds its current-run JSON doc separately from
+        # the rendered report; with a profile selected it must carry the same
+        # sanitized profile record, not silently drop it.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK")
+            work = root / "work" / "app"
+            work.mkdir(parents=True)
+            (work / "apk.path").write_text(str(apk))
+            C.write_json(work / "inventory.json", {"package": "app", "sha256": "abc"})
+            prev = root / "prev.json"
+            prev.write_text('{"findings": []}', encoding="utf-8")
+            with mock.patch("lib.report.run", return_value=0), \
+                 mock.patch.object(A, "targets", return_value=[apk]), \
+                 mock.patch("lib.report.build_json_report_doc",
+                            return_value={"findings": [], "metadata": {}}) as mock_doc, \
+                 mock.patch("lib.report.compare_reports",
+                            return_value={"current_package": "app",
+                                          "previous_package": "app"}), \
+                 mock.patch("lib.report.format_compare_text", return_value=""):
+                rc = A.main(["report", "--apk", str(apk), "--compare", str(prev),
+                             "--coverage-profile", "android_static",
+                             "--work-dir", str(root / "work"),
+                             "--reports-dir", str(root / "reports")])
+            self.assertEqual(rc, 0)
+            profile = mock_doc.call_args.kwargs["coverage_profile"]
+            self.assertIsNotNone(profile)
+            self.assertEqual(profile["name"], "android_static")
+            self.assertEqual(profile["required"], ["inventory", "static", "sbom"])

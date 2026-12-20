@@ -327,5 +327,24 @@
     "explain_score_in_report": true,
     "include_comment_only": false,
     "trust_legacy_artefacts": false
+  },
+  "coverage_profiles": {
+    "android_static": {
+      "description": "Android offline static assessment (no device, no external services); the dependency scan is declared optional",
+      "required": ["inventory", "static", "sbom"],
+      "optional": ["sca"]
+    },
+    "ios_static": {
+      "description": "iOS static assessment (Info.plist, entitlements, Mach-O, cross-platform assets); the Android-only dependency stage and the runtime/proxy stages are intentionally out of scope",
+      "required": ["inventory", "static", "sbom"]
+    },
+    "full_local": {
+      "description": "Full local assessment: every static stage plus the MobSF cross-check, the dependency scan, the device runtime and the passive proxy (ZAP)",
+      "required": ["inventory", "static", "sca", "sbom", "mobsf", "dynamic", "zap"]
+    },
+    "mitmproxy_dynamic": {
+      "description": "Device runtime assessment whose traffic capture is the offline mitmproxy observer instead of the ZAP proxy",
+      "required": ["inventory", "static", "sbom", "dynamic", "mitmproxy"]
+    }
   }
 }

@@ -179,6 +179,9 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--coverage-gate", choices=["stage", "control", "test"],
                      default="stage",
                      help="granularity for --fail-on-coverage: stage (default), control, or test")
+    rep.add_argument("--coverage-profile", default=None,
+                     help="assessment profile for --fail-on-coverage: gate only the profile's "
+                          "required stages (built-ins or config.json: coverage_profiles)")
     rep.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                      default=None,
                      help="exit with status 3 if any finding is at or above this severity")
@@ -206,6 +209,9 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--coverage-gate", choices=["stage", "control", "test"],
                       default="stage",
                       help="granularity for --fail-on-coverage: stage (default), control, or test")
+    allp.add_argument("--coverage-profile", default=None,
+                      help="assessment profile for --fail-on-coverage: gate only the profile's "
+                           "required stages (built-ins or config.json: coverage_profiles)")
     allp.add_argument("--jobs", "-j", type=int, default=1,
                       help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
@@ -1151,6 +1157,7 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             include_potential=include_potential,
             fail_on_coverage=getattr(args, "fail_on_coverage", False),
             coverage_gate=getattr(args, "coverage_gate", "stage"),
+            coverage_profile=getattr(args, "coverage_profile", None),
             fmt=fmt,
             cfg=cfg,
             compact_json=compact_json,
@@ -1239,11 +1246,20 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             if fmt.lower() == "json" and json_report_path.is_file():
                 cur_doc = json.loads(json_report_path.read_text(encoding="utf-8"))
             else:
+                # The compare snapshot must carry the same profile metadata the
+                # rendered report does; main() already validated the name.
+                from lib import coverage as _cov
+
+                cov_profile_arg = getattr(args, "coverage_profile", None)
                 cur_doc = report_mod.build_json_report_doc(
                     apks[0],
                     include_potential=include_potential,
                     cfg=cfg,
                     compact_json=compact_json,
+                    coverage_profile=(
+                        _cov.resolve_profile(cov_profile_arg, cfg=cfg)
+                        if cov_profile_arg else None
+                    ),
                 )
             # Source-aware diff: absence is only remediation when the stage
             # that produces the finding actually measured the surface this
@@ -1315,6 +1331,17 @@ def main(argv=None) -> int:
         os.environ["SECAUDIT_REPORTS_DIR"] = args.reports_dir
     if getattr(args, "no_cache", False):
         cfg.setdefault("cache", {})["enabled"] = False
+    # A coverage profile is resolved against the effective config before any
+    # stage work: a typo must fail the CLI (exit 2) instead of silently
+    # downgrading the coverage gate to the fixed behaviour.
+    profile_arg = getattr(args, "coverage_profile", None)
+    if profile_arg:
+        from lib import coverage as _COV
+
+        try:
+            _COV.resolve_profile(profile_arg, cfg=cfg)
+        except ValueError as exc:
+            C.die(str(exc))
     C.CONFIG = cfg
     C.log(f"SecAudit | command: {args.cmd}")
 

@@ -63,6 +63,20 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Set up JDK 21
+        # The static canaries and the fixture-pipeline tests invoke apktool and
+        # jadx (Java tools the toolkit resolves via JAVA_HOME first, RUNBOOK
+        # §7). Pinning the JDK here makes every matrix leg use the same major
+        # version the RUNBOOK documents, instead of the runner image's
+        # floating default.
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Print the resolved JDK
+        run: java -version
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -202,6 +216,18 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Set up JDK 21
+        # Same reason as the test job: the fixture-pipeline tests invoke
+        # apktool/jadx, and the toolkit resolves them via JAVA_HOME (RUNBOOK
+        # §7), so the measurement environment must pin the same JDK.
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880  # v6.3.0
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Print the resolved JDK
+        run: java -version
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
@@ -264,6 +290,9 @@ jobs:
         with:
           distribution: "temurin"
           java-version: "21"
+
+      - name: Print the resolved JDK
+        run: java -version
 
       - name: Install dependencies
         run: |
