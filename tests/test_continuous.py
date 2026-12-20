@@ -414,12 +414,14 @@ class TestRegressionGateClassification(unittest.TestCase):
         diff = R.compare_reports(cur, prev)
         self.assertEqual(diff["summary"], {
             "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 2,
+            "unmeasured": 0,
         })
         self.assertEqual(CT.regression_findings(diff), [])
         # Disappearing non-gating items are not fixes either.
         diff2 = R.compare_reports(prev, cur)
         self.assertEqual(diff2["summary"], {
             "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 2,
+            "unmeasured": 0,
         })
         self.assertEqual(CT.regression_findings(diff2), [])
 
@@ -526,8 +528,297 @@ class TestRegressionGateClassification(unittest.TestCase):
                                  self._doc_with([]))
         self.assertEqual(diff["summary"], {
             "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 1,
+            "unmeasured": 0,
         })
         self.assertEqual(CT.regression_findings(diff), [])
+
+
+class TestSourceAwareTransitions(unittest.TestCase):
+    """Source-health classification of cross-run transitions.
+
+    A finding that regains a gating bucket (refutation lifted, positive
+    control turned defect) gates again and regresses.  An absence is only
+    remediation when the stage that produces the finding measured the
+    surface again: a missing/error/stale/unverified source classifies the
+    absence as unmeasured, while health that is unavailable keeps the prior
+    behavior so older snapshots compare exactly as before.
+    """
+
+    @staticmethod
+    def _doc_with(findings: list[dict] | None = None, *,
+                  suppressed: list[dict] | None = None,
+                  sdk: list[dict] | None = None,
+                  refuted: list[dict] | None = None,
+                  positives: list[dict] | None = None,
+                  coverage: dict | None = None) -> dict:
+        doc = {
+            "schema_version": "2.0",
+            "metadata": {"pkg": "com.example.app", "score": 50.0},
+            "findings": findings or [],
+            "suppressed": suppressed or [],
+            "sdk_findings": sdk or [],
+            "refuted_findings": refuted or [],
+            "positives": positives or [],
+        }
+        if coverage is not None:
+            doc["coverage"] = coverage
+        return doc
+
+    @staticmethod
+    def _sca_finding() -> dict:
+        return dict(_finding("c" * 16, rule="SCA-CVE-2026-1234", severity="high"),
+                    source="sca")
+
+    def test_reactivated_refuted_finding_is_a_regression(self):
+        for severity in ("high", "critical"):
+            with self.subTest(severity=severity):
+                refuted = dict(_finding("r" * 16, severity=severity,
+                                        confidence="confirmed"),
+                               arbitration={"state": "refuted_by_observation"})
+                prev = self._doc_with(refuted=[refuted])
+                cur = self._doc_with([_finding("r" * 16, severity=severity,
+                                               confidence="confirmed")])
+                diff = R.compare_reports(cur, prev)
+                self.assertEqual(diff["summary"]["regressed"], 1)
+                self.assertEqual(diff["summary"]["unchanged"], 0)
+                self.assertEqual(len(CT.regression_findings(diff)), 1)
+                item = diff["regressed"][0]
+                self.assertEqual(item["previous_bucket"], "refuted")
+                self.assertEqual(item["current_bucket"], "primary")
+
+    def test_positive_control_becoming_defect_is_a_regression(self):
+        # A finding recorded as a positive control that comes back as a
+        # defect gates again.  The rule here is not itself a positive rule,
+        # so the previous bucket comes from the item's own positive flag and
+        # the current bucket from its absence.
+        positive = dict(_finding("p" * 16, severity="info"), positive=True)
+        prev = self._doc_with(positives=[positive])
+        defect = _finding("p" * 16, severity="medium", confidence="confirmed")
+        diff = R.compare_reports(self._doc_with([defect]), prev)
+        self.assertEqual(diff["summary"]["regressed"], 1)
+        self.assertEqual(len(CT.regression_findings(diff)), 1)
+        item = diff["regressed"][0]
+        self.assertEqual(item["previous_bucket"], "positive")
+        self.assertEqual(item["current_bucket"], "primary")
+
+    def test_gating_to_positive_transition_is_unchanged_and_never_fixed(self):
+        # Documented policy: leaving the gating population (here into the
+        # positive-control bucket) is unchanged-count only — it is never
+        # reported as fixed or improved.
+        positive = dict(_finding("a" * 16, rule="MANIFEST-PINNING", severity="info"),
+                        positive=True)
+        diff = R.compare_reports(self._doc_with(positives=[positive]),
+                                 self._doc_with([_finding("a" * 16, severity="low")]))
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["improved"], 0)
+        self.assertEqual(diff["summary"]["unchanged"], 1)
+
+    def test_missing_source_stage_makes_absence_unmeasured(self):
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"stage": "sca", "ran": False, "status": "not_run"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertEqual(CT.regression_findings(diff), [])
+        item = diff["unmeasured"][0]
+        self.assertEqual(item["state"], "unmeasured")
+        self.assertEqual(item["stage"], "sca")
+        self.assertEqual(item["previous_bucket"], "primary")
+        self.assertIsNone(item["current_bucket"])
+        self.assertIn("not_run", item["reason"])
+
+    def test_errored_source_stage_makes_absence_unmeasured_with_reason(self):
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": False, "status": "error",
+                          "reason": "dependency-check failed for this target"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertIn("dependency-check failed", diff["unmeasured"][0]["reason"])
+
+    def test_stale_source_stage_makes_absence_unmeasured(self):
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": True, "status": "ok", "stale": True}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertIn("stale", diff["unmeasured"][0]["reason"])
+
+    def test_unverified_source_stage_makes_absence_unmeasured(self):
+        # The stage ran, but its evidence cannot be verified against the
+        # current target, so its silence proves nothing.
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": True, "status": "ok",
+                          "health": {"identity": {"verdict": "unverified"}}}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertIn("unverified", diff["unmeasured"][0]["reason"])
+
+    def test_healthy_source_absence_is_still_fixed(self):
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": True, "status": "ok", "stale": False}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 1)
+        self.assertEqual(diff["summary"]["unmeasured"], 0)
+        self.assertEqual(CT.regression_findings(diff), [])
+
+    def test_stage_absent_from_status_mapping_keeps_fixed(self):
+        # Health that says nothing about the finding's stage must not
+        # reclassify it: an optional plugin outside the core status table
+        # (or a partial mapping) keeps the prior behavior.
+        prev = self._doc_with([self._sca_finding()])
+        status = {"dynamic": {"ran": True, "status": "ok"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 1)
+        self.assertEqual(diff["summary"]["unmeasured"], 0)
+
+    def test_absent_health_keeps_prior_fixed_behavior(self):
+        # Old snapshots carry no health fields: the comparison must not
+        # silently reinterpret them.
+        prev = self._doc_with([self._sca_finding()])
+        diff = R.compare_reports(self._doc_with([]), prev)
+        self.assertEqual(diff["summary"]["fixed"], 1)
+        self.assertEqual(diff["summary"]["unmeasured"], 0)
+
+    def test_embedded_coverage_block_drives_unmeasured(self):
+        # Compact reports embed coverage.stages; the comparison reads it when
+        # no explicit status mapping is passed, and an explicit mapping wins.
+        prev = self._doc_with([self._sca_finding()])
+        cur = self._doc_with([], coverage={"stages": {
+            "sca": {"ran": False, "state": "not_run", "reason": "sca did not run"},
+        }})
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        diff2 = R.compare_reports(
+            cur, prev, current_status={"sca": {"ran": True, "status": "ok"}})
+        self.assertEqual(diff2["summary"]["fixed"], 1)
+        self.assertEqual(diff2["summary"]["unmeasured"], 0)
+
+    def test_new_finding_from_unmeasured_previous_source_is_not_new(self):
+        cur = self._doc_with([self._sca_finding()])
+        prev = self._doc_with([])
+        status = {"sca": {"ran": False, "status": "error", "reason": "sca failed"}}
+        diff = R.compare_reports(cur, prev, previous_status=status)
+        self.assertEqual(diff["summary"]["new"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertEqual(CT.regression_findings(diff), [])
+        item = diff["unmeasured"][0]
+        self.assertIsNone(item["previous_bucket"])
+        self.assertEqual(item["current_bucket"], "primary")
+        # Without previous health the prior behavior holds: the finding is new.
+        diff2 = R.compare_reports(cur, prev)
+        self.assertEqual(diff2["summary"]["new"], 1)
+        self.assertEqual(diff2["summary"]["unmeasured"], 0)
+
+    def test_sdk_absence_with_unmeasured_source_is_unmeasured(self):
+        # The sdk_findings key is present (the third-party population was
+        # recorded), but the stage whose engine produced the CVE did not run:
+        # the source-aware generalization of the SDK not-measured handling
+        # keeps this absence unmeasured instead of fixed.
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="high"),
+                   origin="sdk", source="sca")
+        prev = self._doc_with(sdk=[sdk])
+        cur = self._doc_with(sdk=[])
+        status = {"sca": {"ran": False, "status": "error", "reason": "sca failed"}}
+        diff = R.compare_reports(cur, prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+
+    def test_multi_source_absence_is_unmeasured_when_any_engine_is(self):
+        f = dict(_finding("m" * 16, severity="high"), source="static+dynamic")
+        prev = self._doc_with([f])
+        down_dynamic = {"dynamic": {"ran": False, "status": "error",
+                                    "reason": "no device"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=down_dynamic)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertEqual(diff["unmeasured"][0]["stage"], "dynamic")
+        both_healthy = {
+            "static": {"ran": True, "status": "ok"},
+            "dynamic": {"ran": True, "status": "ok"},
+        }
+        diff2 = R.compare_reports(self._doc_with([]), prev,
+                                  current_status=both_healthy)
+        self.assertEqual(diff2["summary"]["fixed"], 1)
+        self.assertEqual(diff2["summary"]["unmeasured"], 0)
+
+    def test_stage_derivation_falls_back_to_rule_routing(self):
+        # Without a source field the canonical rule-to-stage routing decides.
+        prev = self._doc_with([_finding("c" * 16, rule="SCA-CVE-2026-1234",
+                                        severity="high")])
+        status = {"sca": {"ran": False, "status": "not_run"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertEqual(diff["unmeasured"][0]["stage"], "sca")
+
+    def test_suppression_dominance_holds_with_health_present(self):
+        status = {"static": {"ran": True, "status": "ok"}}
+        prev = self._doc_with([_finding("a" * 16, severity="high")])
+        suppressed = dict(_finding("a" * 16, severity="critical"), suppressed=True)
+        diff = R.compare_reports(self._doc_with(suppressed=[suppressed]), prev,
+                                 current_status=status)
+        self.assertEqual(diff["summary"]["improved"], 1)
+        self.assertEqual(diff["summary"]["regressed"], 0)
+        lifted_prev = self._doc_with(
+            suppressed=[dict(_finding("b" * 16, severity="low"), suppressed=True)])
+        diff2 = R.compare_reports(self._doc_with([_finding("b" * 16, severity="low")]),
+                                  lifted_prev, current_status=status)
+        self.assertEqual(diff2["summary"]["regressed"], 1)
+        self.assertEqual(diff2["summary"]["improved"], 0)
+
+    def test_malformed_status_mapping_warns_and_keeps_prior_behavior(self):
+        prev = self._doc_with([self._sca_finding()])
+        with mock.patch.object(C, "warn") as warn:
+            diff = R.compare_reports(self._doc_with([]), prev,
+                                     current_status="garbage")
+        self.assertEqual(diff["summary"]["fixed"], 1)
+        self.assertTrue(
+            any("source status is not a dict" in str(call)
+                for call in warn.call_args_list),
+            "expected a warning about the malformed source status",
+        )
+
+    def test_malformed_status_entries_fail_closed(self):
+        # A claimed status entry that cannot be read must not pass for a
+        # measured surface; a malformed embedded coverage block is ignored
+        # (prior behavior).
+        prev = self._doc_with([self._sca_finding()])
+        for bad in ("garbage", 42, None, ["sca"]):
+            with self.subTest(entry=bad):
+                diff = R.compare_reports(self._doc_with([]), prev,
+                                         current_status={"sca": bad})
+                self.assertEqual(diff["summary"]["unmeasured"], 1)
+                self.assertEqual(diff["summary"]["fixed"], 0)
+        cur = self._doc_with([], coverage={"stages": "garbage"})
+        diff2 = R.compare_reports(cur, prev)
+        self.assertEqual(diff2["summary"]["fixed"], 1)
+        self.assertEqual(diff2["summary"]["unmeasured"], 0)
+
+    def test_unmeasured_reason_is_redacted_and_bounded(self):
+        long_reason = "sca failed: api_key=supersecretvalue1234567890 " + "x" * 1000
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": False, "status": "error", "reason": long_reason}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        reason = diff["unmeasured"][0]["reason"]
+        self.assertNotIn("supersecretvalue1234567890", reason)
+        self.assertIn("[REDACTED]", reason)
+        self.assertLessEqual(len(reason), 300)
+
+    def test_format_compare_text_renders_unmeasured_section(self):
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": False, "status": "not_run"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        text = R.format_compare_text(diff)
+        self.assertIn("unmeasured=1", text)
+        self.assertIn("Unmeasured (1):", text)
+        self.assertIn("[sca]", text)
+        # Fixed items still render the same way as before.
+        diff2 = R.compare_reports(self._doc_with([]), prev,
+                                  current_status={"sca": {"ran": True, "status": "ok"}})
+        text2 = R.format_compare_text(diff2)
+        self.assertIn("unmeasured=0", text2)
+        self.assertIn("Fixed (1):", text2)
 
 
 class TestCompareRunsCli(unittest.TestCase):
@@ -598,6 +889,21 @@ class TestCompareRunsCli(unittest.TestCase):
         proc = self._run(str(cur), str(prev), "--fail-on-regressed")
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertIn("new=1", proc.stdout)
+
+    def test_embedded_stage_health_makes_absence_unmeasured_in_cli(self):
+        # A compact-format current snapshot embeds coverage.stages: the CLI
+        # reads it, so an SCA CVE absent while SCA did not run is unmeasured
+        # (exit 0) instead of being reported as fixed.
+        prev = self._write("prev.json", {**_doc([]), "findings": [
+            dict(_finding("c" * 16, rule="SCA-CVE-2026-1234", severity="high"),
+                 source="sca")]})
+        cur = self._write("cur.json", {**_doc([]), "coverage": {"stages": {
+            "sca": {"ran": False, "state": "not_run", "reason": "not run"}}}})
+        proc = self._run(str(cur), str(prev), "--fail-on-regressed")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("fixed=0", proc.stdout)
+        self.assertIn("unmeasured=1", proc.stdout)
+        self.assertIn("no regressions", proc.stdout)
 
     def test_no_gate_flag_reports_zero_exit(self):
         prev = self._write("prev.json", _doc([]))
@@ -697,6 +1003,71 @@ class TestReportStageIntegration(unittest.TestCase):
             self.assertTrue(diff_path.is_file())
             diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
             self.assertEqual(diff_doc["summary"]["new"], 1)
+
+    def test_report_stage_unmeasured_source_is_not_reported_as_fixed(self):
+        # An SCA CVE from the previous snapshot disappears while this run's
+        # SCA stage errored: the diff must classify the absence as unmeasured
+        # (naming the stage) instead of fixed, and the gate must not read
+        # remediation into it.
+        A = CLI
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            slug = "com.example.srcaware"
+            app_dir = work / slug
+            app_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "srcaware.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abcd"})
+            C.write_json(app_dir / "static.json", {
+                "schema_version": "1.0",
+                "package": slug,
+                "findings": [],
+            })
+            C.write_json(app_dir / "sca.status.json", {
+                "status": "error",
+                "reason": "dependency-check failed for this target",
+            })
+            prev_report = root / "prev.json"
+            prev_report.write_text(json.dumps({
+                "metadata": {"pkg": slug},
+                "findings": [{
+                    "finding_id": "c" * 16,
+                    "rule_id": "SCA-CVE-2026-1234",
+                    "title": "Vulnerable bundled library",
+                    "severity": "high",
+                    "confidence": "confirmed",
+                    "location": "libs/vuln.jar",
+                    "source": "sca",
+                }],
+            }), encoding="utf-8")
+            cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {"confidence_weights": {"confirmed": 1.0, "likely": 0.75,
+                                                  "potential": 0.35},
+                           "dynamic_arbitration": True, "correlation": True},
+                "scan": {"skip_thirdparty_paths": []},
+            })
+            args = A.build_parser().parse_args(
+                ["report", "--apk", str(apk), "--compare", str(prev_report),
+                 "--format", "markdown"])
+            buf = io.StringIO()
+            with mock.patch.object(C, "baseline_path", return_value=root / "baseline.json"), \
+                    mock.patch.object(C, "load_config", return_value=cfg), \
+                    redirect_stdout(buf):
+                rc = A._run_report_stage(R, [apk], args, cfg=cfg, strict=False)
+            self.assertEqual(rc, 0, buf.getvalue())
+            self.assertIn("unmeasured=1", buf.getvalue())
+            diff_doc = json.loads(
+                (reports / f"{slug}-compare.json").read_text(encoding="utf-8"))
+            self.assertEqual(diff_doc["summary"]["fixed"], 0)
+            self.assertEqual(diff_doc["summary"]["unmeasured"], 1)
+            self.assertEqual(diff_doc["unmeasured"][0]["stage"], "sca")
+            self.assertIn("dependency-check failed",
+                          diff_doc["unmeasured"][0]["reason"])
 
     def _seed_sdk_diff_app(self, root: Path) -> tuple[object, object, object, str, object]:
         """Seed a one-SDK-finding app for default-format --compare stage tests."""

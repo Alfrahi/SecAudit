@@ -3,11 +3,23 @@
 ``compare_reports`` classifies findings across runs by content-derived
 ``finding_id``.  Bucket transitions dominate severity/confidence deltas, with
 suppression as the dominant signal (newly-suppressed = improved, unsuppressed
-= regressed).  SDK findings take part in new/worsened detection like primary
-findings — they carry score weight and gate run-over-run regressions, though
-they never gate the per-run ``--fail-on SEV`` threshold.  Refuted
-(arbitration-downgraded) and positive-control findings never gate or score,
-so they are unchanged-count only in every direction.
+= regressed).  A finding that regains a gating bucket from a non-gating one
+(an arbitration refutation lifted, or a positive control now reported as a
+defect) gates again, so that transition is a regression.  SDK findings take
+part in new/worsened detection like primary findings — they carry score
+weight and gate run-over-run regressions, though they never gate the per-run
+``--fail-on SEV`` threshold.  Refuted (arbitration-downgraded) and
+positive-control findings never gate or score, so their appearance,
+disappearance, and moves out of a gating bucket are unchanged-count only.
+
+Absence is only remediation when the surface that produces the finding was
+measured again.  When a document's per-stage source health is available (an
+explicit ``coverage.stage_status()`` mapping, or a compact report's embedded
+``coverage.stages`` block), a missing finding whose source stage did not run,
+errored, went stale, or whose evidence cannot be verified against the target
+is classified ``unmeasured`` — never ``fixed`` — and carries the stage and
+reason.  Documents without health information keep the prior behavior, so
+older snapshots compare exactly as before.
 """
 from __future__ import annotations
 
@@ -21,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from . import common as C
+from .coverage_engine import rule_stage
 from .report_common import CONF_RANK, _is_positive
 from .report_score import _is_refuted
 
@@ -39,6 +52,27 @@ _BUNDLE_EXACT_JSONS = frozenset({
 # improve a run, so compare_reports keeps them out of the new/fixed/regressed/
 # improved lists entirely (unchanged-count only).
 _NON_GATING_BUCKETS = frozenset({"refuted", "positive"})
+
+# Buckets whose items gate the cross-run comparison: they carry score weight
+# or participate in transition classification, so regaining one of them from
+# a non-gating state is a regression.
+_GATING_BUCKETS = frozenset({"primary", "leads", "sdk"})
+
+# Stage statuses that mean the surface produced no trustworthy evidence this
+# run.  ``partial`` is deliberately absent: a partial stage did execute, and
+# its findings gate like any other run's.
+_UNMEASURED_STATUSES = frozenset({"error", "timeout", "unavailable", "not_run"})
+
+# Identity verdicts that leave a stage's evidence unverifiable for the
+# current target: the stage may have run, but its silence proves nothing
+# about this build.  ``stale``/``foreign`` artefacts are quarantined upstream
+# (they already read as not-run here); ``legacy`` is deliberately absent —
+# it loads with a visible note wherever identity enforcement is off, so it is
+# not by itself an unmeasured surface.
+_UNMEASURED_IDENTITY_VERDICTS = frozenset({"stale", "foreign", "unverified"})
+
+# Upper bound for a stage reason copied into the diff document.
+_UNMEASURED_REASON_CAP = 300
 
 
 def _finding_key(f: dict[str, Any]) -> str:
@@ -113,6 +147,112 @@ def _collect_bucketed_findings(doc: dict[str, Any]) -> dict[str, tuple[str, dict
     return out
 
 
+def _reason_text(reason: Any) -> str:
+    """Collapse, redact, and bound a stage reason for the diff document."""
+    text = " ".join(str(reason or "").split())
+    return C.redact(text)[:_UNMEASURED_REASON_CAP]
+
+
+def _doc_status_block(
+    doc: dict[str, Any], explicit: Any, *, label: str,
+) -> dict[str, Any] | None:
+    """The per-stage source-health mapping for one compared document.
+
+    An explicit mapping (a ``coverage.stage_status()`` result) wins; without
+    one, a compact report's embedded ``coverage.stages`` block is used.
+    Documents carrying neither have no health information: every stage reads
+    unknown and the comparison keeps its prior behavior.  A non-dict explicit
+    value is caller error — warned about, then ignored in the fail-safe
+    direction.
+    """
+    if explicit is not None:
+        if isinstance(explicit, dict):
+            return explicit
+        C.warn(f"compare: {label} source status is not a dict; "
+               "source health cannot be evaluated for it")
+        return None
+    cov = doc.get("coverage") if isinstance(doc, dict) else None
+    if isinstance(cov, dict) and isinstance(cov.get("stages"), dict):
+        return cov["stages"]
+    return None
+
+
+def _stage_health(block: dict[str, Any], stage: str) -> tuple[str, str]:
+    """Health of one stage under a source-status mapping.
+
+    Returns ``("measured", "")`` when the stage produced trustworthy
+    evidence, ``("unmeasured", reason)`` when it did not (missing, errored,
+    stale, or unverifiable evidence), and ``("unknown", "")`` when the
+    mapping says nothing about the stage.  Unknown never reclassifies: a
+    stage the mapping does not name (an optional plugin outside the core
+    status table, or health information that was never supplied) must keep
+    the prior comparison behavior instead of manufacturing unmeasured
+    states, while a stage it names with an unreadable entry fails closed.
+    """
+    if stage not in block:
+        return ("unknown", "")
+    entry = block.get(stage)
+    if not isinstance(entry, dict):
+        return ("unmeasured", "stage status is unreadable")
+    ran = bool(entry.get("ran"))
+    status = str(entry.get("status") or entry.get("state") or "").strip().lower()
+    if not ran or status in _UNMEASURED_STATUSES:
+        reason = _reason_text(entry.get("reason"))
+        return ("unmeasured", reason or f"stage result is {status or 'not_run'}")
+    if entry.get("stale"):
+        return ("unmeasured", "stage result is stale")
+    health = entry.get("health")
+    if isinstance(health, dict):
+        identity = health.get("identity")
+        if isinstance(identity, dict):
+            verdict = str(identity.get("verdict") or "").strip().lower()
+            if verdict in _UNMEASURED_IDENTITY_VERDICTS:
+                return ("unmeasured", f"stage evidence is {verdict} for this target")
+    return ("measured", "")
+
+
+def _finding_stage_names(f: dict[str, Any]) -> list[str]:
+    """The pipeline stages whose evidence a finding is built from.
+
+    Correlated findings join their engines with ``+`` in ``source``; the
+    absence of such a finding proves nothing while any contributing engine is
+    unmeasured, so every name is returned.  Without a usable ``source`` the
+    canonical rule-to-stage routing decides.
+    """
+    raw = f.get("source")
+    names: list[str] = []
+    if isinstance(raw, str):
+        for part in raw.split("+"):
+            name = part.strip().lower()
+            if name and name not in names:
+                names.append(name)
+    if not names:
+        names.append(rule_stage(str(f.get("canonical_rule_id") or f.get("rule_id") or "")))
+    return names
+
+
+def _absence_health(
+    block: dict[str, Any] | None, f: dict[str, Any],
+) -> tuple[str, str, str]:
+    """Health verdict for a finding's absence from the owning document.
+
+    Returns ``(health, stage, reason)``.  Any unmeasured contributing stage
+    makes the absence unmeasured (the first one names the item); a document
+    without health information — or a stage it does not name — leaves the
+    absence to the prior classification.
+    """
+    if not isinstance(block, dict):
+        return ("unknown", "", "")
+    fallback = ("measured", "", "")
+    for stage in _finding_stage_names(f):
+        state, reason = _stage_health(block, stage)
+        if state == "unmeasured":
+            return ("unmeasured", stage, reason)
+        if state == "unknown" and fallback[0] == "measured":
+            fallback = ("unknown", stage, "")
+    return fallback
+
+
 def _finite_number(val: Any) -> float | None:
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return None
@@ -134,6 +274,9 @@ def _doc_score(doc: dict[str, Any]) -> float | None:
 def compare_reports(
     current: dict[str, Any] | Any,
     previous: dict[str, Any] | Any,
+    *,
+    current_status: dict[str, Any] | None = None,
+    previous_status: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare two JSON report payloads by ``finding_id`` across report buckets.
 
@@ -141,14 +284,30 @@ def compare_reports(
     suppression is the dominant signal: a finding that became suppressed
     (accepted risk) no longer gates or scores, so it is an improvement no
     matter how its severity or confidence moved, while lifting a suppression
-    stays a regression.  SDK findings participate like primary findings for
-    new/worsened detection (they carry score weight and gate run-over-run
-    regressions; they never gate the per-run ``--fail-on SEV`` threshold).
-    Refuted and positive
-    items never gate or score, so they are unchanged-count only in every
-    direction: appearing, persisting, disappearing, or moving between a
-    non-gating bucket and a gating one never produces new/fixed/regressed/
-    improved entries (their effect is visible in the score delta instead).
+    stays a regression.  A finding that regains a gating bucket from a
+    non-gating one (an arbitration refutation lifted, or a positive control
+    now reported as a defect) gates again and is a regression; the mirror
+    move (gating to refuted/positive) stays unchanged-count only — leaving
+    the gating population is a documented policy, never a silent fix.  SDK
+    findings participate like primary findings for new/worsened detection
+    (they carry score weight and gate run-over-run regressions; they never
+    gate the per-run ``--fail-on SEV`` threshold).  Refuted and positive
+    items never gate or score, so apart from reactivation they are
+    unchanged-count only in every direction: appearing, persisting,
+    disappearing, or moving between a non-gating bucket and a gating one
+    never produces new/fixed/regressed/improved entries beyond the rules
+    above (their effect is visible in the score delta instead).
+
+    Source health turns absence into information.  ``current_status`` /
+    ``previous_status`` accept a ``coverage.stage_status()`` mapping for the
+    run each document describes; without one, a compact report's embedded
+    ``coverage.stages`` block is read.  A finding missing from a document
+    whose stage for it did not run, errored, went stale, or whose evidence is
+    unverifiable for the target is classified ``unmeasured`` (the item names
+    the stage and reason) instead of ``fixed`` — and a finding first recorded
+    by a document whose stage for it was unmeasured is not counted ``new``.
+    Health that is unavailable keeps the prior behavior, so snapshots without
+    any health fields compare exactly as before.
 
     A document without an ``sdk_findings`` key never recorded third-party
     findings (older default-format snapshots), so its SDK population is
@@ -160,6 +319,8 @@ def compare_reports(
     prev_doc: dict[str, Any] = previous if isinstance(previous, dict) else {}
     cur_map = _collect_bucketed_findings(cur_doc)
     prev_map = _collect_bucketed_findings(prev_doc)
+    cur_status = _doc_status_block(cur_doc, current_status, label="current")
+    prev_status = _doc_status_block(prev_doc, previous_status, label="previous")
     # A document records its third-party population iff "sdk_findings" is a
     # list — every JSON report emits the key, empty or not.  An absent OR
     # malformed (null/string/dict) key counts as "not measured": the fail-safe
@@ -178,6 +339,7 @@ def compare_reports(
     fixed_findings: list[dict[str, Any]] = []
     regressed_findings: list[dict[str, Any]] = []
     improved_findings: list[dict[str, Any]] = []
+    unmeasured_findings: list[dict[str, Any]] = []
     unchanged_count = 0
     sup_new = 0
     sup_unchanged = 0
@@ -200,6 +362,33 @@ def compare_reports(
             "current_bucket": cur_bucket,
         }
 
+    def _unmeasured_item(
+        key: str, known: dict[str, Any], side_bucket: str | None,
+        *, from_previous: bool, stage: str, reason: str,
+    ) -> dict[str, Any]:
+        """Diff entry for an absence that proves nothing.
+
+        ``from_previous`` marks a finding the previous snapshot recorded but
+        the current run's source could not re-measure; the mirror direction
+        marks a finding the previous snapshot's source could not have
+        measured, so ``new`` is not established either.
+        """
+        return {
+            "finding_id": key,
+            "rule_id": known.get("rule_id"),
+            "title": known.get("title"),
+            "location": known.get("location"),
+            "previous_severity": known.get("severity") if from_previous else None,
+            "current_severity": None if from_previous else known.get("severity"),
+            "previous_confidence": known.get("confidence") if from_previous else None,
+            "current_confidence": None if from_previous else known.get("confidence"),
+            "previous_bucket": side_bucket if from_previous else None,
+            "current_bucket": None if from_previous else side_bucket,
+            "state": "unmeasured",
+            "stage": stage,
+            "reason": reason,
+        }
+
     for key, (cur_bucket, f) in cur_map.items():
         if key not in prev_map:
             if cur_bucket == "suppressed":
@@ -215,7 +404,15 @@ def compare_reports(
                 # report-format change rather than on an app change.
                 unchanged_count += 1
             else:
-                new_findings.append(f)
+                health, stage, reason = _absence_health(prev_status, f)
+                if health == "unmeasured":
+                    # The previous run's source for this finding yielded no
+                    # trustworthy evidence, so "new" is not established.
+                    unmeasured_findings.append(_unmeasured_item(
+                        key, f, cur_bucket, from_previous=False,
+                        stage=stage, reason=reason))
+                else:
+                    new_findings.append(f)
             continue
 
         prev_bucket, pf = prev_map[key]
@@ -226,9 +423,20 @@ def compare_reports(
             unchanged_count += 1
             continue
 
+        if (
+            prev_bucket in _NON_GATING_BUCKETS
+            and cur_bucket in _GATING_BUCKETS
+        ):
+            # Reactivation: a finding that regained a gating state (an
+            # arbitration refutation lifted, or a positive control now
+            # reported as a defect) gates again, so it is a regression no
+            # matter how its severity or confidence moved.
+            regressed_findings.append(_transition_item(key, f, pf, prev_bucket, cur_bucket))
+            continue
+
         if prev_bucket in _NON_GATING_BUCKETS or cur_bucket in _NON_GATING_BUCKETS:
             # Refuted/positive items are unchanged-count only in every
-            # direction (including transitions with gating buckets); the
+            # other direction (including leaving a gating bucket); the
             # score delta reflects any gating-population change.
             unchanged_count += 1
             continue
@@ -272,7 +480,16 @@ def compare_reports(
                 # so their absence proves nothing and is not a fix.
                 unchanged_count += 1
             else:
-                fixed_findings.append(pf)
+                health, stage, reason = _absence_health(cur_status, pf)
+                if health == "unmeasured":
+                    # The surface that produced this finding yielded no
+                    # trustworthy evidence this run: its absence is
+                    # unmeasured, never remediation.
+                    unmeasured_findings.append(_unmeasured_item(
+                        key, pf, prev_bucket, from_previous=True,
+                        stage=stage, reason=reason))
+                else:
+                    fixed_findings.append(pf)
 
     # Detect identity churn: findings with the same (rule_id, entity_id) that moved between fixed and new
     def _entity_pair(item: dict[str, Any]) -> tuple[str, str]:
@@ -325,6 +542,7 @@ def compare_reports(
             "regressed": len(regressed_findings),
             "improved": len(improved_findings),
             "unchanged": unchanged_count,
+            "unmeasured": len(unmeasured_findings),
         },
         "suppressed_delta": {
             "new": sup_new,
@@ -335,6 +553,7 @@ def compare_reports(
         "fixed": fixed_findings,
         "regressed": regressed_findings,
         "improved": improved_findings,
+        "unmeasured": unmeasured_findings,
         "identity_churn": identity_churn,
     }
 
@@ -345,7 +564,7 @@ def format_compare_text(diff: dict[str, Any]) -> str:
     lines = [
         f"Compare: new={s.get('new', 0)}, fixed={s.get('fixed', 0)}, "
         f"regressed={s.get('regressed', 0)}, improved={s.get('improved', 0)}, "
-        f"unchanged={s.get('unchanged', 0)}"
+        f"unchanged={s.get('unchanged', 0)}, unmeasured={s.get('unmeasured', 0)}"
     ]
     if diff.get("score_delta") is not None:
         delta = int(diff["score_delta"])
@@ -364,6 +583,7 @@ def format_compare_text(diff: dict[str, Any]) -> str:
         ("Regressed", "regressed"),
         ("Improved", "improved"),
         ("Fixed", "fixed"),
+        ("Unmeasured", "unmeasured"),
     ):
         items = diff.get(key) or []
         if items:
@@ -372,7 +592,10 @@ def format_compare_text(diff: dict[str, Any]) -> str:
                 fid = item.get("finding_id") or _finding_key(item)
                 rid = item.get("rule_id", "")
                 loc = item.get("location", "")
-                lines.append(f"  - [{fid}] {rid} ({loc})")
+                suffix = ""
+                if key == "unmeasured":
+                    suffix = f" [{item.get('stage', '')}] {item.get('reason', '')}"
+                lines.append(f"  - [{fid}] {rid} ({loc}){suffix}")
             if len(items) > 20:
                 lines.append(f"  ... ({len(items) - 20} more)")
     return "\n".join(lines)

@@ -163,6 +163,7 @@ class TestCompactJsonReport(unittest.TestCase):
             self.assertEqual(diff["previous_package"], "com.example.compact")
             self.assertEqual(diff["summary"], {
                 "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 5,
+                "unmeasured": 0,
             })
             diff_rev = RD.compare_reports(default_doc, compact_doc)
             self.assertEqual(diff_rev["summary"], diff["summary"])

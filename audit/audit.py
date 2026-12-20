@@ -1105,6 +1105,7 @@ def _record_report_outcomes(
 
 def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, strict: bool) -> int:
     from lib import continuous
+    from lib import coverage as COV
 
     started = time.monotonic()
     compare_arg = getattr(args, "compare", None)
@@ -1216,7 +1217,8 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             C.warn(f"skipping --compare/--bundle for {apks[0].name}: "
                    f"the report could not be rendered")
         if prev_doc is not None and apks and not primary_failed:
-            slug = C.workdir_for(apks[0], cfg=cfg).name
+            wd = C.workdir_for(apks[0], cfg=cfg)
+            slug = wd.name
             json_report_path = C.reports_dir(cfg=cfg) / f"{slug}-report.json"
             if fmt.lower() == "json" and json_report_path.is_file():
                 cur_doc = json.loads(json_report_path.read_text(encoding="utf-8"))
@@ -1227,7 +1229,16 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     cfg=cfg,
                     compact_json=compact_json,
                 )
-            diff = report_mod.compare_reports(cur_doc, prev_doc)
+            # Source-aware diff: absence is only remediation when the stage
+            # that produces the finding actually measured the surface this
+            # run.  A missing/error/stale/unverified source classifies the
+            # absence as unmeasured instead of fixed.
+            cur_status = COV.stage_status(
+                wd,
+                stale_after_days=int(cfg.get("report.stale_after_days", 30) or 30),
+                cfg=cfg,
+            )
+            diff = report_mod.compare_reports(cur_doc, prev_doc, current_status=cur_status)
             cur_pkg = str(diff.get("current_package") or "").strip()
             prev_pkg = str(diff.get("previous_package") or "").strip()
             if cur_pkg and prev_pkg and cur_pkg != prev_pkg:

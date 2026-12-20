@@ -3032,8 +3032,9 @@ versions by id rather than by line numbers that shift with every build.
 
 * **`report --compare PREV.json`** (also on `all`) diffs the current run
   against a previous JSON report by `finding_id`, classifying findings as
-  `new / fixed / regressed / improved / unchanged` (a package mismatch exits
-  with an error instead of reporting fake deltas).  The diff is also written to
+  `new / fixed / regressed / improved / unchanged / unmeasured` (a package
+  mismatch exits with an error instead of reporting fake deltas).  The diff
+  is also written to
   `reports/<slug>-compare.json` — deterministic, machine-readable, and suitable
   for CI trend storage.  Bucket transitions dominate severity/confidence
   deltas, and suppression is the dominant signal: a finding that became
@@ -3047,17 +3048,27 @@ versions by id rather than by line numbers that shift with every build.
   new/worsened detection (they score and gate, so a brand-new third-party
   finding trips the gate), while refuted and positive-control findings never
   score or gate — their refuted/positive *state*, not the list they were
-  found in, decides that — and are unchanged-count only in every direction
-  (a gating↔non-gating move shows up in the score delta instead).  A snapshot
-  without an `sdk_findings` key (an older default-format report) never
-  recorded third-party findings, so its SDK population counts as *not
+  found in, decides that.  Leaving the gating population (gating →
+  refuted/positive) is unchanged-count only — a documented policy, never a
+  silent fix — while the mirror move is a *regression*: a finding that
+  regains a gating state (an arbitration refutation lifted, or a positive
+  control now reported as a defect) gates again and trips the gate.  A
+  snapshot without an `sdk_findings` key (an older default-format report)
+  never recorded third-party findings, so its SDK population counts as *not
   measured* rather than empty: upgrading the snapshot format does not fail
-  the gate on findings the old snapshot could not have measured.  The mirror
-  case is inherent to comparing report populations: a run in which the SCA
-  stage did not run still emits an empty `sdk_findings` list, so third-party
-  findings from the previous snapshot read as *fixed* — check §1.1 stage
-  coverage (or the diff's score context) before reading a disappearing CVE as
-  remediation.  Note that
+  the gate on findings the old snapshot could not have measured.  Absence is
+  also source-aware: `report --compare` resolves the current run's per-stage
+  health from the work directory (and each snapshot's embedded
+  `coverage.stages` block when present, so compact snapshots carry their
+  own), and a finding that disappears while the stage that produces it did
+  not run, errored, went stale, or cannot be verified against the current
+  target is classified *unmeasured* — with the stage and reason on the diff
+  item and in `reports/<slug>-compare.json` — never *fixed*; the mirror case
+  (a finding first recorded by a run whose stage could not have measured it)
+  is not counted *new* either.  Snapshots without any health information keep
+  the pre-health behavior, so old archives compare exactly as before — when
+  no health was recorded, check §1.1 stage coverage (or the diff's score
+  context) before reading a disappearing CVE as remediation.  Note that
   new third-party (SCA) findings now trip `--fail-on-regression` where older
   builds silently ignored them — size `scan.thirdparty_weight` and the SCA
   stage's CVE output for your CI tolerance.
@@ -3410,7 +3421,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2374 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2396 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

@@ -274,6 +274,7 @@ class TestReportingDepth(unittest.TestCase):
             "regressed": 4,  # f1 sev up, f3 unsuppressed, f5 conf up, f_lead promoted
             "improved": 0,
             "unchanged": 0,
+            "unmeasured": 0,
         })
         txt = R.format_compare_text(diff)
         self.assertIn("new=3, fixed=1, regressed=4", txt)
@@ -286,7 +287,8 @@ class TestReportingDepth(unittest.TestCase):
 
         # Non-dict inputs degrade cleanly instead of raising AttributeError
         empty_diff = R.compare_reports([], None)
-        self.assertEqual(empty_diff["summary"], {"new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 0})
+        self.assertEqual(empty_diff["summary"], {"new": 0, "fixed": 0, "regressed": 0,
+                                                 "improved": 0, "unchanged": 0, "unmeasured": 0})
 
     def test_explain_score_and_type_hints(self):
         hints = typing.get_type_hints(R.explain_score)
