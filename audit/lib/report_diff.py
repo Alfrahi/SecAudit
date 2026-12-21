@@ -46,7 +46,21 @@ _BUNDLE_EXACT_JSONS = frozenset({
     "coverage.json",
     "findings.all.json",
     "run_manifest.json",
+    # Analyst review sidecar: tester verdicts travel with the evidence they
+    # review so a restored bundle carries the same annotations.
+    "analyst_review.json",
 })
+
+# Default per-artefact inclusion cap for evidence bundles.  events.json is an
+# intermediate that can grow into hundreds of megabytes on a chatty session;
+# every artefact larger than the cap is *named* in the bundle manifest's
+# ``skipped`` list (and warned on stderr) instead of being included silently or
+# read unbounded into memory.
+DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES = 67108864
+
+# Streaming chunk for bundle writes: artefacts are hashed and zipped in
+# fixed-size chunks so memory stays bounded regardless of artefact size.
+_BUNDLE_STREAM_CHUNK = 1024 * 1024
 
 # Buckets that never score and never gate: their items cannot regress or
 # improve a run, so compare_reports keeps them out of the new/fixed/regressed/
@@ -629,6 +643,13 @@ def _allowed_bundle_files(wd: Path, *, exclude: Path | None = None) -> list[Path
     if dyn_dir.is_dir() and not dyn_dir.is_symlink():
         _add(dyn_dir / "findings.json")
         _add(dyn_dir / "endpoints.json")
+        # Root dynamic raw evidence: observations.json drives arbitration and
+        # events.json is the raw session the findings were derived from, so a
+        # bundle without them cannot defend a corroborated/refuted verdict.
+        # Both are large-capability additions and are subject to the bundle's
+        # per-artefact cap at export time.
+        _add(dyn_dir / "events.json")
+        _add(dyn_dir / "observations.json")
         for sub in sorted(dyn_dir.iterdir()):
             if sub.is_dir() and not sub.is_symlink():
                 for jf in sorted(sub.glob("*.json")):
@@ -636,13 +657,34 @@ def _allowed_bundle_files(wd: Path, *, exclude: Path | None = None) -> list[Path
     return found
 
 
+def _bundle_artefact_cap(cfg: C.Config | dict | None = None) -> int:
+    """The per-artefact inclusion cap from ``report.bundle_max_artefact_bytes``."""
+    c = C.as_config(cfg)
+    val = c.get("report.bundle_max_artefact_bytes")
+    if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+        return DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES
+    return val
+
+
 def export_evidence_bundle(
     workdir: Path,
     out_zip: Path,
     *,
     extra_files: list[Path] | None = None,
+    cfg: C.Config | dict | None = None,
+    max_artefact_bytes: int | None = None,
 ) -> Path:
-    """Package canonical JSON artefacts and extra reports into an atomic zip with SHA-256 manifest."""
+    """Package canonical JSON artefacts and extra reports into an atomic zip with SHA-256 manifest.
+
+    Every artefact is streamed into the archive in fixed-size chunks (hashed as
+    it goes), so memory stays bounded whatever the artefact sizes.  An artefact
+    larger than ``report.bundle_max_artefact_bytes`` (overridable per call via
+    ``max_artefact_bytes``) is never silently included: it is left out and
+    recorded, with its size and the reason, in the bundle manifest's
+    ``skipped`` list and on stderr.  The manifest keeps its ``schema_version``
+    and ``files`` shape, so existing consumers read bundles written before and
+    after the cap identically.
+    """
     wd = Path(workdir)
     if not wd.is_dir():
         raise FileNotFoundError(f"work directory not found: {wd}")
@@ -651,6 +693,7 @@ def export_evidence_bundle(
     if out_zip.suffix.lower() == ".json":
         raise ValueError(f"bundle destination must be a archive path, not .json: {out_zip}")
 
+    cap = int(max_artefact_bytes) if max_artefact_bytes is not None else _bundle_artefact_cap(cfg)
     out_resolved = out_zip.resolve()
     wd_resolved = wd.resolve()
     candidates = _allowed_bundle_files(wd, exclude=out_resolved)
@@ -668,6 +711,7 @@ def export_evidence_bundle(
 
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     manifest: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     used_arcnames: set[str] = set()
 
     def _unique_arcname(p: Path) -> str:
@@ -693,13 +737,48 @@ def export_evidence_bundle(
         with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for p in candidates:
                 arcname = _unique_arcname(p)
-                data = p.read_bytes()
-                sha = hashlib.sha256(data).hexdigest()
-                zf.writestr(arcname, data)
-                manifest.append({"path": arcname, "bytes": len(data), "sha256": sha})
+                try:
+                    size = p.stat().st_size
+                except OSError as exc:
+                    skipped.append({
+                        "path": arcname,
+                        "bytes": None,
+                        "reason": f"artefact size could not be read: {C.redact(str(exc))[:120]}",
+                    })
+                    C.warn(f"bundle: skipped {arcname}: {C.redact(str(exc))[:120]}")
+                    continue
+                if size > cap:
+                    skipped.append({
+                        "path": arcname,
+                        "bytes": size,
+                        "reason": (
+                            f"exceeds the {cap}-byte per-artefact evidence-bundle cap "
+                            "(report.bundle_max_artefact_bytes)"
+                        ),
+                    })
+                    C.warn(
+                        f"bundle: skipped {arcname} ({size} bytes): exceeds the per-artefact "
+                        f"cap ({cap} bytes); raise report.bundle_max_artefact_bytes to include it"
+                    )
+                    continue
+                sha = hashlib.sha256()
+                written = 0
+                with zf.open(arcname, "w", force_zip64=size > 0xFFFFFFFF) as zout, \
+                        p.open("rb") as fin:
+                    while True:
+                        chunk = fin.read(_BUNDLE_STREAM_CHUNK)
+                        if not chunk:
+                            break
+                        sha.update(chunk)
+                        zout.write(chunk)
+                        written += len(chunk)
+                manifest.append({"path": arcname, "bytes": written, "sha256": sha.hexdigest()})
+            bundle_doc: dict[str, Any] = {"schema_version": "1.0", "files": manifest}
+            if skipped:
+                bundle_doc["skipped"] = skipped
             zf.writestr(
                 "bundle_manifest.json",
-                json.dumps({"schema_version": "1.0", "files": manifest}, indent=2),
+                json.dumps(bundle_doc, indent=2),
             )
         os.replace(tmp_path, out_zip)
     except BaseException:

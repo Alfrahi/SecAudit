@@ -156,6 +156,10 @@ def build_parser() -> argparse.ArgumentParser:
     dyn.add_argument("--exercise", nargs="?", const="full", default=None,
                      choices=["none", "components", "ui", "full"],
                      help="automated component/UI exerciser mode (default: config dynamic.exercise or none; bare flag sets full)")
+    dyn.add_argument("--hook", action="append", default=None, metavar="PATH",
+                     help="custom Frida hook script (.js) to load after the built-in hooks "
+                          "(repeatable); the path must resolve inside a configured "
+                          "frida.custom_hook_dirs root and is hashed into the run manifest")
     zap = add("zap", "passive web proxy controller")
     zap_sub = zap.add_subparsers(dest="zap_action", metavar="{start,export}")
     zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode",
@@ -241,6 +245,10 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--exercise", nargs="?", const="full", default=None,
                       choices=["none", "components", "ui", "full"],
                       help="with --with-dynamic: automated component/UI exerciser mode (default: config or none; bare flag sets full)")
+    allp.add_argument("--hook", action="append", default=None, metavar="PATH",
+                      help="with --with-dynamic: custom Frida hook script (.js) to load after the "
+                           "built-in hooks (repeatable); the path must resolve inside a configured "
+                           "frida.custom_hook_dirs root and is hashed into the run manifest")
     allp.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                       default=None,
                       help="exit with status 3 if any finding is at or above this severity")
@@ -305,6 +313,9 @@ def _validate_cli_args(args) -> None:
     pkg_arg = getattr(args, "pkg", None)
     if pkg_arg is not None and not str(pkg_arg).strip():
         C.die("--pkg requires a non-empty package name")
+    for hook_path in getattr(args, "hook", None) or []:
+        if not isinstance(hook_path, str) or not hook_path.strip():
+            C.die("--hook requires a non-empty script path")
     duration = getattr(args, "duration", None)
     if duration is not None and duration < 1:
         C.die("--duration must be at least 1 second")
@@ -492,6 +503,39 @@ def _dynamic_opts(args) -> dict | None:
     if getattr(args, "unpin", False):
         opts["unpin"] = True
     return opts or None
+
+
+def _dynamic_custom_hook_provenance(entry: "PL.BatchTarget") -> list[dict] | None:
+    """The custom-hook provenance one target's run recorded, for its manifest entry.
+
+    The dynamic drivers stamp the confined, hashed custom-hook records into
+    findings.json's ``runtime`` block when they persist; this reads them back
+    so ``run_batch_stage`` can carry the same records onto the run manifest's
+    dynamic entry.  ``None`` when the run requested no custom hook (manifests
+    for those runs stay byte-identical) or the artefact records none.
+    """
+    doc = C.read_json(Path(entry.workdir) / "dynamic" / "findings.json")
+    runtime = doc.get("runtime") if isinstance(doc, dict) else None
+    hooks = runtime.get("custom_hooks") if isinstance(runtime, dict) else None
+    if not isinstance(hooks, list):
+        return None
+    out: list[dict] = []
+    for rec in hooks:
+        if not isinstance(rec, dict):
+            continue
+        sha = str(rec.get("sha256") or "")
+        if not sha:
+            continue
+        row: dict = {
+            "name": str(rec.get("name") or ""),
+            "path": str(rec.get("path") or ""),
+            "sha256": sha,
+        }
+        size = rec.get("bytes")
+        if isinstance(size, int) and not isinstance(size, bool):
+            row["bytes"] = size
+        out.append(row)
+    return out or None
 
 
 def _run_inventory_stage(inventory_mod, apk: Path, *, cfg: C.Config, strict: bool, log_ok: bool = True, platform: str = "auto") -> int | None:
@@ -868,6 +912,7 @@ def _run_dynamic_stage(
     exercise: str | None = None,
     attach: bool = False,
     proxy_engine: str = "zap",
+    custom_hooks: list[str] | None = None,
 ) -> tuple[int, int | None]:
     guard = lock if lock is not None else nullcontext()
     with guard:
@@ -920,7 +965,8 @@ def _run_dynamic_stage(
                     try:
                         return run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts,
                                                cfg=cfg, via_proxy=via_proxy,
-                                               proxy_engine=proxy_engine, **ios_kwargs)
+                                               proxy_engine=proxy_engine,
+                                               custom_hooks=custom_hooks, **ios_kwargs)
                     except C.StageFailure as exc:
                         # A --pkg-only run has no target path, so the driver
                         # keys its declared failures by bundle id while the
@@ -940,7 +986,7 @@ def _run_dynamic_stage(
                                                  rc=exc.rc) from exc
                         raise
                 return dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy,
-                                   cfg=cfg, **dyn_extra)
+                                   cfg=cfg, custom_hooks=custom_hooks, **dyn_extra)
             failures: dict[str, str] = {}
             failure_rc = 0
             # Per-platform anonymous declarations: a driver that raised
@@ -960,6 +1006,7 @@ def _run_dynamic_stage(
                         opts=opts,
                         via_proxy=via_proxy,
                         cfg=cfg,
+                        custom_hooks=custom_hooks,
                         **dyn_extra,
                     )
                 except C.StageFailure as exc:
@@ -985,6 +1032,7 @@ def _run_dynamic_stage(
                         cfg=cfg,
                         via_proxy=via_proxy,
                         proxy_engine=proxy_engine,
+                        custom_hooks=custom_hooks,
                         **ios_kwargs,
                     )
                 except C.StageFailure as exc:
@@ -1034,7 +1082,8 @@ def _run_dynamic_stage(
 
         return PL.run_batch_stage(PL.stage_spec("dynamic"), cfg=cfg, strict=strict,
                                   targets=entries, run=_run, rule=PL.DYNAMIC_RULE,
-                                  started=started)
+                                  started=started,
+                                  custom_hooks=_dynamic_custom_hook_provenance)
 
 
 def _load_compare_snapshot(compare_path: str) -> dict:
@@ -1299,7 +1348,8 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             if not rep_file.is_file():
                 C.die(f"bundle: rendered report not found: {rep_file}")
             try:
-                out_zip = report_mod.export_evidence_bundle(wd, Path(bundle_arg), extra_files=[rep_file])
+                out_zip = report_mod.export_evidence_bundle(
+                    wd, Path(bundle_arg), extra_files=[rep_file], cfg=cfg)
             except (FileNotFoundError, ValueError, OSError) as exc:
                 C.die(f"bundle: {exc}")
             C.ok(f"evidence bundle written: {out_zip}")
@@ -1596,6 +1646,7 @@ def main(argv=None) -> int:
             exercise=getattr(args, "exercise", None),
             attach=getattr(args, "attach", False),
             proxy_engine=getattr(args, "proxy_engine", "zap"),
+            custom_hooks=getattr(args, "hook", None),
         )
         return err_rc if err_rc is not None else rc
 
@@ -1743,6 +1794,7 @@ def main(argv=None) -> int:
                     exercise=getattr(args, "exercise", None),
                     attach=getattr(args, "attach", False),
                     proxy_engine=getattr(args, "proxy_engine", "zap"),
+                    custom_hooks=getattr(args, "hook", None),
                 )
                 return err_rc
             if spec.plugin:

@@ -15,6 +15,7 @@ other:
 """
 from __future__ import annotations
 
+import hashlib
 import importlib
 import threading
 from pathlib import Path
@@ -325,6 +326,181 @@ def drop_summary(counters: dict[str, Any] | None) -> dict[str, Any]:
     if by_hook:
         out["dropped_by_hook"] = by_hook
     return out
+
+
+# Custom (operator-supplied) hook confinement defaults.  A custom hook is JS
+# text concatenated into the Frida agent bundle delivered to the device, so the
+# only host-side risk is *reading* the wrong file: the resolver confines every
+# path to an operator-declared root, caps the script size and count, and reads
+# each script exactly once so the recorded SHA-256 always describes the bytes
+# that were sent.
+MAX_CUSTOM_HOOK_BYTES = 262144
+MAX_CUSTOM_HOOKS = 16
+# Shipped trusted root (mirrored in default_config()); a partial config dict
+# falls back to it like every other frida.* default, while an explicit empty
+# list still disables custom hooks entirely.
+DEFAULT_CUSTOM_HOOK_DIRS: list[str] = ["audit/frida"]
+
+
+def custom_hook_settings(cfg: C.Config | dict | None = None) -> tuple[list[Path], int, int]:
+    """The confined custom-hook policy from one config: ``(roots, max_bytes, max_count)``.
+
+    Roots come from ``frida.custom_hook_dirs`` (relative entries resolve
+    against the toolkit root, mirroring every other config-relative path) and
+    are resolved up front so later containment checks compare resolved paths
+    to resolved roots.  An absent key falls back to the shipped default root;
+    an explicit empty list means "no trusted roots", which rejects every
+    custom hook.
+    """
+    c = C.as_config(cfg)
+    frida = c.get("frida") if isinstance(c.get("frida"), dict) else {}
+    roots: list[Path] = []
+    raw_roots = frida.get("custom_hook_dirs")
+    if raw_roots is None:
+        raw_roots = list(DEFAULT_CUSTOM_HOOK_DIRS)
+    if isinstance(raw_roots, list):
+        for raw in raw_roots:
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            p = Path(raw).expanduser()
+            if not p.is_absolute():
+                p = C.ROOT / p
+            roots.append(p.resolve())
+    return (
+        roots,
+        _positive_int(frida.get("max_custom_hook_bytes"), MAX_CUSTOM_HOOK_BYTES),
+        _positive_int(frida.get("max_custom_hooks"), MAX_CUSTOM_HOOKS),
+    )
+
+
+def resolve_custom_hooks(paths: Any, *, cfg: C.Config | dict | None = None) -> list[dict]:
+    """Validate operator-supplied custom hook scripts and read them exactly once.
+
+    Every requested path must be a regular ``.js`` file (symlinks are refused),
+    resolve inside one of the configured ``frida.custom_hook_dirs`` roots, fit
+    ``frida.max_custom_hook_bytes``, and the request must fit
+    ``frida.max_custom_hooks``.  Any violation raises ``StageUnavailable``
+    naming the path and the reason: the operator explicitly asked for this
+    instrumentation, so silently running without it would misrepresent what
+    the session measured.
+
+    The returned records carry the script text plus its provenance
+    (``name``/``path``/``sha256``/``bytes``); the script content is read here
+    and only here, so the hash always describes the bytes later embedded into
+    the device-side agent bundle — a file rewritten between resolution and
+    assembly cannot change what the device executes.  The scripts are never
+    executed on the host: this module only reads text and concatenates it into
+    the Frida payload.
+    """
+    if isinstance(paths, str):
+        # A bare string is one path, not an iterable of characters.
+        paths = [paths]
+    items: list[str] = []
+    for raw in paths or []:
+        s = str(raw or "").strip()
+        if s:
+            items.append(s)
+    if not items:
+        return []
+    roots, max_bytes, max_count = custom_hook_settings(cfg)
+    if not roots:
+        raise C.StageUnavailable(
+            "custom hooks requested but frida.custom_hook_dirs declares no trusted "
+            "root directory; add the directory holding the scripts to config first")
+    if len(items) > max_count:
+        raise C.StageUnavailable(
+            f"too many custom hooks requested ({len(items)}); "
+            f"frida.max_custom_hooks is {max_count}")
+    records: list[dict] = []
+    seen: set[str] = set()
+    for raw in items:
+        p = Path(raw).expanduser()
+        reason = ""
+        rp: Path | None = None
+        try:
+            if p.is_symlink():
+                reason = "symlinked hook paths are not accepted"
+            else:
+                rp = p.resolve()
+                if not any(rp.is_relative_to(root) for root in roots):
+                    reason = "path is outside every configured frida.custom_hook_dirs root"
+                elif not rp.is_file():
+                    reason = "hook script not found"
+                elif rp.suffix.lower() != ".js":
+                    reason = "hook script must have a .js suffix"
+        except OSError as exc:
+            reason = f"hook path could not be inspected: {C.redact(str(exc))[:120]}"
+        if reason or rp is None:
+            raise C.StageUnavailable(f"custom hook rejected ({raw}): {reason or 'unreadable path'}")
+        key = str(rp)
+        if key in seen:
+            C.info(f"custom hook {rp.name} requested twice; loading it once")
+            continue
+        # The one bounded read: at most max_bytes+1 bytes are taken, so a file
+        # that grew past the cap after the is_file check cannot be pulled into
+        # memory whole, and the recorded SHA-256 and size describe exactly the
+        # bytes this read returned.
+        try:
+            with rp.open("rb") as fh:
+                raw_bytes = fh.read(max_bytes + 1)
+        except OSError as exc:
+            raise C.StageUnavailable(
+                f"custom hook rejected ({raw}): not readable ({C.redact(str(exc))[:120]})"
+            ) from exc
+        if len(raw_bytes) > max_bytes:
+            raise C.StageUnavailable(
+                f"custom hook rejected ({raw}): hook script exceeds "
+                f"frida.max_custom_hook_bytes (>{max_bytes} bytes)"
+            )
+        try:
+            content = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise C.StageUnavailable(
+                f"custom hook rejected ({raw}): not readable as UTF-8 text "
+                f"({C.redact(str(exc))[:120]})"
+            ) from exc
+        if not content.strip():
+            # An empty script would be recorded in the provenance but deliver
+            # nothing to the device: reject it instead of letting the manifest
+            # claim instrumentation the session never carried.
+            raise C.StageUnavailable(
+                f"custom hook rejected ({raw}): hook script is empty"
+            )
+        seen.add(key)
+        records.append({
+            "name": rp.name,
+            "path": key,
+            "sha256": hashlib.sha256(raw_bytes).hexdigest(),
+            "bytes": len(raw_bytes),
+            "content": content,
+        })
+    return records
+
+
+def custom_hook_provenance(records: Any) -> list[dict] | None:
+    """The persistable provenance view of resolved custom hooks (content dropped).
+
+    ``None`` when no custom hook was resolved, so work directories and run
+    manifests stay byte-identical for runs that requested none.
+    """
+    out: list[dict] = []
+    for rec in records or []:
+        if not isinstance(rec, dict):
+            continue
+        sha = str(rec.get("sha256") or "")
+        if not sha:
+            continue
+        entry: dict[str, Any] = {
+            "name": str(rec.get("name") or ""),
+            "path": str(rec.get("path") or ""),
+            "sha256": sha,
+        }
+        size = rec.get("bytes")
+        if isinstance(size, int) and not isinstance(size, bool):
+            entry["bytes"] = size
+        out.append(entry)
+    return out or None
+
 
 def _persist_endpoints(
     outdir: Path,

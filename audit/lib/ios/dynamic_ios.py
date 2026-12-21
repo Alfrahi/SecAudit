@@ -45,8 +45,16 @@ def load_ios_scripts(
     opts: dict[str, Any] | None = None,
     *,
     include_objc_bridge: bool = True,
+    custom: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str]]:
-    """Assemble the iOS Frida JS payload in bootstrap order."""
+    """Assemble the iOS Frida JS payload in bootstrap order.
+
+    ``custom`` carries records from ``DYN_COMMON.resolve_custom_hooks``
+    (validated, already-read operator scripts); they are appended after every
+    built-in hook and always before the ``__boot()`` bootstrap, so a custom
+    script sees the same ``_util_ios``/``__SEC``/ObjC-bridge environment the
+    built-ins do and can never reorder the bootstrap.
+    """
     hooks = IOS_DEFAULT_HOOKS if hooks is None else hooks
     parts: list[str] = []
     loaded: list[str] = []
@@ -73,11 +81,34 @@ def load_ios_scripts(
             except OSError as exc:
                 C.warn(f"could not read ObjC bridge ({objc_bridge}): {exc}")
 
+    builtin_paths: set[str] = set()
+    # The bootstrap utility is part of the built-in payload even though it is
+    # not a hook *name*: re-evaluating it as a "custom" hook would reset its
+    # top-level state mid-bundle.
+    util_p = IOS_HOOK_DIR / "_util_ios.js"
+    if util_p.exists():
+        try:
+            builtin_paths.add(str(util_p.resolve()))
+        except OSError:
+            pass
     for h in hooks:
         hp = IOS_HOOK_DIR / f"{h}.js"
         if hp.exists():
             parts.append(f"// --- {h} ---\n" + hp.read_text(encoding="utf-8"))
             loaded.append(h)
+            try:
+                builtin_paths.add(str(hp.resolve()))
+            except OSError:
+                pass
+
+    for rec in custom or []:
+        if not isinstance(rec, dict) or not str(rec.get("content") or ""):
+            continue
+        if str(rec.get("path") or "") in builtin_paths:
+            C.info(f"custom iOS hook {rec.get('name')} is already a built-in hook; skipped")
+            continue
+        parts.append(f"// --- custom: {rec.get('name')} ---\n" + str(rec["content"]))
+        loaded.append(f"custom:{rec.get('name')}")
 
     parts.append(
         "// --- bootstrap (must run last) ---\n"
@@ -180,6 +211,7 @@ def run_ios_dynamic(
     attach: bool = False,
     via_proxy: bool = False,
     proxy_engine: str = "zap",
+    custom_hooks: list[str] | None = None,
 ) -> int:
     """Attach Frida iOS hooks to USB/Simulator iOS device or Frida-Gadget and persist findings.
 
@@ -195,6 +227,12 @@ def run_ios_dynamic(
         C.warn("no IPAs or --pkg provided for iOS dynamic run")
         return 1
 
+    # Custom hooks are validated before any device work: an unsafe or unusable
+    # script must fail the stage fast (StageUnavailable -> not_run) instead of
+    # starting a session the operator believes carries their instrumentation.
+    custom_records = DYN_COMMON.resolve_custom_hooks(custom_hooks, cfg=c)
+    if custom_records:
+        C.log("custom iOS hooks: " + ", ".join(str(r.get("name") or "") for r in custom_records))
     use_attach = bool(attach or (opts or {}).get("attach"))
     if via_proxy:
         C.warn(
@@ -229,7 +267,7 @@ def run_ios_dynamic(
         targets_list.append((None, pkg, "", ""))
 
     script_opts = {k: v for k, v in (opts or {}).items() if k != "attach"} or None
-    js, hooks = load_ios_scripts(opts=script_opts)
+    js, hooks = load_ios_scripts(opts=script_opts, custom=custom_records)
     C.log(f"loaded iOS hooks: {', '.join(hooks)}")
 
     failed = False
@@ -270,6 +308,13 @@ def run_ios_dynamic(
             "hook_mode": "unpin" if (opts or {}).get("unpin") else "baseline",
             "process": bundle_id,
         }
+        # Provenance of any operator-supplied hook loaded into this session:
+        # name, confined path, SHA-256, and size, persisted under findings.json's
+        # ``runtime`` block so the consolidated run manifest can carry the same
+        # records.
+        custom_prov = DYN_COMMON.custom_hook_provenance(custom_records)
+        if custom_prov is not None:
+            runtime_state["custom_hooks"] = custom_prov
         if via_proxy:
             runtime_state["proxy"] = {
                 "requested": True,

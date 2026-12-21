@@ -44,18 +44,20 @@ attacked or probed.
 22. [Stage coverage](#stage-coverage)
 23. [Dedupe and scoring](#dedupe-and-scoring)
 24. [Evidence arbitration](#evidence-arbitration)
-25. [Accepted risks (baseline)](#accepted-risks-baseline)
-26. [Continuous assessment (differential regression)](#continuous-assessment-differential-regression)
-27. [Emulator notes](#emulator-notes)
-28. [Confidence & honesty policy](#confidence--honesty-policy)
-29. [Disk usage](#disk-usage)
-30. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
-31. [Fixture apps](#fixture-apps)
-32. [Tests](#tests)
-33. [Troubleshooting](#troubleshooting)
-34. [Adding a rule](#adding-a-rule)
-35. [Licensing](#licensing)
-36. [Releases](#releases)
+25. [Analyst review sidecar](#analyst-review-sidecar)
+26. [Evidence bundle (`--bundle`)](#evidence-bundle-bundle)
+27. [Accepted risks (baseline)](#accepted-risks-baseline)
+28. [Continuous assessment (differential regression)](#continuous-assessment-differential-regression)
+29. [Emulator notes](#emulator-notes)
+30. [Confidence & honesty policy](#confidence--honesty-policy)
+31. [Disk usage](#disk-usage)
+32. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
+33. [Fixture apps](#fixture-apps)
+34. [Tests](#tests)
+35. [Troubleshooting](#troubleshooting)
+36. [Adding a rule](#adding-a-rule)
+37. [Licensing](#licensing)
+38. [Releases](#releases)
 
 Project documentation outside this README: the second-maintainer guide
 ([docs/ONBOARDING.md](../docs/ONBOARDING.md)), the living security-posture
@@ -404,11 +406,11 @@ globals may be given before or after the command at any nesting depth.
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X] [--platform P]` | MobSF upload/scan/report via REST API (`.apk`/`.aab` and `.ipa`) |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
-| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`) |
+| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`). `--hook` (repeatable) appends confined custom hook scripts after the built-ins — see *Custom Frida hooks* |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes\|-y]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`) |
+| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
@@ -421,7 +423,7 @@ without a profile the fixed six-stage behaviour applies. Exit statuses:
 |---|---|
 | `0` | success — including a single-target stage that recorded an `error` (see `--strict` above: its failure is in `run_manifest.json`, not the exit code) |
 | `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), a failed **batch** stage (`sca`, `mobsf`, `dynamic`), a report that could not be rendered for an app, or **stage-artefact integrity failure** — a core stage result that exists but is truncated, corrupt, the wrong shape, symlinked, oversized, or whose every finding failed validation (see *Artefact health* under *Stage coverage*); the report still renders what could be loaded and names the artefact, but never exits `0` on unusable evidence |
-| `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above), an unknown `--name` in `plugins`, and an unknown `--coverage-profile` (a profile naming an unknown stage fails the same way) |
+| `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, empty `--hook`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above), an unknown `--name` in `plugins`, and an unknown `--coverage-profile` (a profile naming an unknown stage fails the same way) |
 | `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
 | `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing, stale, or **unusable (integrity-failed)** result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run`, or an `artefact_health` integrity failure in `coverage.json` in every mode (evaluated before `--fail-on`). With `--coverage-profile`, the stage gate (and the staleness pre-check) judge only the profile's required stages, resolved per target platform — see *Assessment profiles* under *Stage coverage*. A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
 
@@ -588,7 +590,13 @@ machine-specific absolute paths.
                         "05_root", "06_webview", "07_ipc", "08_logs",
                         "09_emulator", "10_privacy", "11_deviceprivacy",
                         "12_sqlite", "13_provider_file", "14_ui_capture",
-                        "15_native_load", "16_analytics"] },
+                        "15_native_load", "16_analytics"],
+              // trusted roots --hook scripts may resolve inside (relative
+              // entries resolve against the toolkit root; an empty list
+              // disables custom hooks entirely)
+              "custom_hook_dirs": ["audit/frida"],
+              "max_custom_hook_bytes": 262144,   // per-script read cap
+              "max_custom_hooks": 16 },          // per-run script count cap
   "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 },
                  "osv_scanner": { "enabled": false, "binary": "osv-scanner",
                                   "offline_db_dir": "", "max_db_bytes": 2147483648,
@@ -749,7 +757,9 @@ machine-specific absolute paths.
     "evidence_locations": 15,
     "baseline_v2": true,              // accept baseline.json schema v2
     "history_enabled": false,         // opt-in finding history (never default-on)
-    "trust_legacy_artefacts": false   // opt-in: loader accepts identity-less legacy artefacts (input gates stay strict)
+    "trust_legacy_artefacts": false,  // opt-in: loader accepts identity-less legacy artefacts (input gates stay strict)
+    "analyst_review": false,          // opt-in: render work/<slug>/analyst_review.json verdicts (additive, never scored)
+    "bundle_max_artefact_bytes": 67108864  // per-artefact evidence-bundle cap (oversized artefacts are skipped and named)
   },
 
   "coverage_profiles": {
@@ -1619,7 +1629,9 @@ informational or positive controls, never defects.
 
 `lib/ios/dynamic_ios.py` instruments an authorized USB device, the Simulator,
 or a Frida-Gadget-attached app (`--attach`, with a spawn → attach fallback for
-non-jailbroken builds), loading `audit/frida/ios/`:
+non-jailbroken builds), loading `audit/frida/ios/` (custom operator hooks
+follow the same confined `--hook` policy as Android — see *Custom Frida
+hooks*):
 
 | Hook | Observes |
 |---|---|
@@ -1931,6 +1943,43 @@ under `frida.checksums` (mapping asset names to hex digests) or via the
 over the network and a warning is logged. A long-lived server can go stale —
 `ensure_running()` re-pushes it, but if the app disappears from frida's process
 list, kill and re-push manually.
+
+### Custom Frida hooks (`--hook`)
+
+`--hook PATH` (repeatable, on `dynamic` and on `all --with-dynamic`) appends
+operator-written Frida hook scripts after the built-ins, on both platforms
+(Android `load_scripts()`, iOS `load_ios_scripts()`). They are a manual-tester
+escape hatch, with a deliberate confinement policy:
+
+- **Trusted roots.** Every path must resolve inside a directory declared under
+  `frida.custom_hook_dirs` (relative config entries resolve against the
+  toolkit root; a relative `--hook` argument resolves against the process
+  working directory; the shipped default root is the built-in hook directory).
+  An explicit empty list disables custom hooks entirely. Traversal out of the
+  declared roots and symlinked hook paths are rejected, as are missing files,
+  non-`.js` payloads, empty scripts, scripts above
+  `frida.max_custom_hook_bytes` (default
+  256 KiB) and requests above `frida.max_custom_hooks` (default 16). Any
+  rejection fails the stage (`StageUnavailable` → `not_run`, exit `2` under
+  `--strict`) *before* any device work: an operator who asked for
+  instrumentation must never get a silently reduced session.
+- **Device-only.** The scripts are read as UTF-8 text and concatenated into
+  the Frida agent bundle — they are never executed, evaluated, or spawned on
+  the host. Each script is read exactly once at resolution time and its
+  SHA-256 recorded from those bytes, so a file rewritten after resolution can
+  never change what the device executes, and the recorded hash always
+  describes the delivered payload.
+- **Ordering.** The bootstrap order is unchanged: `_util(.js)` first, then the
+  `__SEC` options, then the Java/ObjC bridge, then the built-in hooks from
+  `frida.hooks` (or the iOS list), then the custom scripts in `--hook` order,
+  and the `__boot()` bootstrap always last — a custom script cannot reorder
+  itself ahead of the bridge or the bootstrap.
+- **Provenance.** The loaded scripts are stamped into
+  `work/<slug>/dynamic/findings.json` under `runtime.custom_hooks` (name,
+  confined path, SHA-256, size) and carried onto the run manifest's `dynamic`
+  entry as `custom_hooks`, so a session that ran custom instrumentation is
+  auditable from the manifest alone. Runs without `--hook` record nothing —
+  their manifests stay byte-identical to earlier output.
 
 ### Timing
 
@@ -3331,6 +3380,86 @@ out of the risk score and out of `--fail-on` gating, so "Critical 0 / High 0"
 never sits next to a score or a gate that still counted it. One execution path
 cannot clear another path, so a downgraded finding is never removed either.
 
+## Analyst review sidecar
+
+`work/<slug>/analyst_review.json` records the manual tester's verdicts beside
+the automated findings — a review layer, not a scoring layer. It is separate
+from `audit/baseline.json` (accepted risks) in both direction and authority: a
+review never suppresses, removes, re-scores, or rewrites a finding, and the
+baseline never reads reviews.
+
+```json
+{
+  "schema_version": "1.0",
+  "reviews": [
+    {
+      "finding_id": "0123456789abcdef",
+      "verdict": "confirmed_exploitable",
+      "status": "final",
+      "reviewer": "tester1",
+      "date": "2026-12-20",
+      "exploitation_context": "reachable from the exported launcher activity",
+      "reproduction_steps": ["install the fixture", "launch and rotate"],
+      "evidence_references": ["dynamic/events.json", "static.json#CRYPTO-ECB"]
+    }
+  ]
+}
+```
+
+- `finding_id` is the content-derived id the report already carries (copy it
+  from the finding block or `<slug>-findings.json`); `verdict` is one of the
+  fixed `confirmed_exploitable | confirmed | not_exploitable | false_positive |
+  needs_more_info` values; `status` is an optional `draft | final`. The full
+  shape is vendored in `audit/schemas/analyst-review-v1.schema.json` for
+  external validators.
+- **Rendering is opt-in** (`report.analyst_review: true`, default off so
+  existing reports stay byte-identical): matching reviews add `Analyst Review`
+  bullets inside the primary finding's Markdown/HTML block, the redacted
+  review list rides the JSON report's `metadata.analyst_reviews`, and every
+  review not attached to a §4 block — one whose id names a suppressed,
+  third-party, arbitrated, or Appendix-B finding, or no finding at all — is
+  listed in an explicit "Analyst review" section, so a recorded verdict can
+  never silently vanish between the renderers. SARIF output is unchanged.
+- **Isolation.** Loading the sidecar never mutates the finding list: the risk
+  score, the `--fail-on` gates, the partitioning, baseline matching, and
+  `finding_id` are all unchanged with and without reviews. A review reading
+  `false_positive` is an annotation only — suppressing a finding still
+  requires a baseline entry.
+- **Bounded and redacted.** Hand-authored files are tolerated: malformed
+  entries (missing id, unknown verdict) are dropped with a counted warning,
+  field-level defects (a malformed date, an unknown key) drop the field and
+  keep the verdict, and every text field passes the shared redaction sink, so
+  a token pasted into a reproduction note cannot reach a rendered report.
+  The sidecar travels in evidence bundles (`analyst_review.json` is part of
+  the canonical artefact set).
+
+## Evidence bundle (`--bundle`)
+
+`report --bundle OUT.zip` packages the canonical work-directory JSON artefacts
+plus the rendered report into an atomic zip with a SHA-256 manifest
+(`bundle_manifest.json`, `schema_version` `1.0`, `files: [{path, bytes,
+sha256}]`). The manifest format is unchanged by the additions below.
+
+- **Complete dynamic evidence.** Besides `dynamic/findings.json`, endpoints,
+  and the immediate dynamic subdirectories, the bundle now carries the root
+  `dynamic/events.json` (the raw session) and `dynamic/observations.json`
+  (the runtime observations that drive correlation and arbitration), plus
+  `analyst_review.json` when present. A restored bundle can therefore defend
+  a corroborated or refuted verdict instead of only naming it: extracting the
+  zip into a work directory and re-running the report reproduces the same
+  finding ids, correlation states, arbitration verdicts, and risk score.
+- **Bounded, streamed, never silent.** Every artefact is streamed into the
+  archive in fixed-size chunks (hashed as it goes), so memory stays bounded
+  whatever the artefact sizes. An artefact above
+  `report.bundle_max_artefact_bytes` (default 64 MiB) is *not* included and
+  *not* silently dropped: the bundle manifest gains a `skipped` list naming
+  the path, its size, and the reason, and the export warns on stderr. Raise
+  the key (or pass `max_artefact_bytes` to `export_evidence_bundle()`) to
+  include such artefacts.
+- **Authenticity stays external.** The manifest proves integrity of what was
+  bundled; signing/notarizing a bundle remains an external, operator-driven
+  step.
+
 ## Accepted risks (baseline)
 
 `audit/baseline.json` (schema v2) records risks the client formally accepted.
@@ -3794,7 +3923,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2662 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2705 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

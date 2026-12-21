@@ -271,6 +271,7 @@ def record_stage_run(
     apk_sha256: str | None = None,
     network_isolation: str | None = None,
     budget_exceeded: bool | None = None,
+    custom_hooks: list[dict] | None = None,
 ) -> Path:
     """Record duration, runtime budget, and artefact hashes for one stage run.
 
@@ -303,6 +304,7 @@ def record_stage_run(
         tool_versions=tool_versions,
         artefact_hashes=art_hashes,
         network_isolation=network_isolation,
+        custom_hooks=custom_hooks,
         cfg=cfg,
     )
 
@@ -648,6 +650,7 @@ def run_batch_stage(
     resolve: bool = False,
     started: float | None = None,
     tool_versions: dict[str, str] | None = None,
+    custom_hooks: Callable[[BatchTarget], list[dict] | None] | None = None,
 ) -> tuple[int, int | None]:
     """Run one stage over several targets and record per-target status.
 
@@ -667,7 +670,12 @@ def run_batch_stage(
     failed is already recorded and excluded, and counts as a ``--strict``
     failure.  ``tool_versions`` (engine provenance, e.g. the MobSF image
     reference and version) is recorded on the ``ok`` markers only: a target
-    that was not scanned claims no engine.
+    that was not scanned claims no engine.  ``custom_hooks`` is a per-target
+    reader for the stage's own provenance records (the dynamic drivers stamp
+    the confined, hashed custom-hook records into their findings document);
+    whatever it returns is carried onto that target's manifest entry on every
+    outcome, so the provenance survives a failure exactly like the artefact
+    does.
     """
     if started is None:
         started = time.monotonic()
@@ -786,6 +794,16 @@ def run_batch_stage(
             continue
         post = artefact_snapshot(entry.artefact_path)
         stale = entry.stale(post)
+        # Per-target provenance records (custom-hook hashes for the dynamic
+        # stage): read once per entry and carried onto every outcome so a
+        # failed run's manifest entry still names the scripts it loaded.
+        # Read only from a *fresh* artefact: a stale one was written by an
+        # earlier run, and its records must not be attributed to this one.
+        hooks_rec = (
+            custom_hooks(entry)
+            if custom_hooks is not None and post is not None and not stale
+            else None
+        )
         # An explicit failure names the target it could not scan by the path it
         # was handed (``effective``) or by the original target; the match was
         # resolved once above, so one failure never marks two entries.
@@ -799,7 +817,8 @@ def run_batch_stage(
             # not depend on every future driver remembering to.
             _cross_check(stage, entry, post, stale, failed, single, rule)
             record_stage_run(entry.workdir, stage, status="error",
-                             started=started, cfg=cfg, reason=C.redact(named))
+                             started=started, cfg=cfg, reason=C.redact(named),
+                             custom_hooks=hooks_rec)
             continue
         if timed:
             # A deadline-interrupted target records ``timeout``, never a
@@ -810,7 +829,8 @@ def run_batch_stage(
                              started=started, cfg=cfg, reason=C.redact(timed),
                              artefacts=([entry.artefact or rule.artefact]
                                         if post is not None else None),
-                             budget_exceeded=True)
+                             budget_exceeded=True,
+                             custom_hooks=hooks_rec)
             continue
         if anonymous_timeout:
             # An anonymous deadline expiry vouches for no target: none may
@@ -818,7 +838,8 @@ def run_batch_stage(
             record_stage_run(entry.workdir, stage, status="timeout",
                              started=started, cfg=cfg,
                              reason=C.redact(timeout_message),
-                             budget_exceeded=True)
+                             budget_exceeded=True,
+                             custom_hooks=hooks_rec)
             continue
         if disabled and (post is None or stale):
             record_stage_run(entry.workdir, stage, status="not_run",
@@ -826,7 +847,8 @@ def run_batch_stage(
             continue
         if post is None:
             record_stage_run(entry.workdir, stage, status="error",
-                             started=started, cfg=cfg, reason=rule.missing_reason)
+                             started=started, cfg=cfg, reason=rule.missing_reason,
+                             custom_hooks=hooks_rec)
             continue
         # A fresh artefact alone never proves success on a failed run: the
         # dynamic driver persists findings.json even when instrumentation
@@ -837,7 +859,8 @@ def run_batch_stage(
         if stale or (rule.report_missing is not None and rule.report_missing(entry.artefact_path)) \
                 or (single and failed) or (failed and not vouched):
             record_stage_run(entry.workdir, stage, status="error",
-                             started=started, cfg=cfg, reason=rule.failure_reason)
+                             started=started, cfg=cfg, reason=rule.failure_reason,
+                             custom_hooks=hooks_rec)
             continue
         # A fresh artefact from a run whose scan could do no work (SCA over
         # dependencies with no package identifiers) reads "partial (reason)",
@@ -846,12 +869,14 @@ def run_batch_stage(
         if partial_why:
             record_stage_run(entry.workdir, stage, status="partial",
                              started=started, cfg=cfg, reason=C.redact(partial_why),
-                             artefacts=[entry.artefact or rule.artefact])
+                             artefacts=[entry.artefact or rule.artefact],
+                             custom_hooks=hooks_rec)
             continue
         record_stage_run(entry.workdir, stage, status="ok",
                          started=started, cfg=cfg,
                          artefacts=[entry.artefact or rule.artefact],
-                         tool_versions=tool_versions)
+                         tool_versions=tool_versions,
+                         custom_hooks=hooks_rec)
     return (rc if isinstance(rc, int) else 0), (2 if (strict and strict_skip) else None)
 
 

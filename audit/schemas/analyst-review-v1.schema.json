@@ -1,0 +1,51 @@
+{
+  "$id": "https://secaudit.local/schemas/analyst-review-v1.schema.json",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "SecAudit analyst review sidecar",
+  "description": "Manual-tester review metadata for one target's findings. Review entries are advisory annotations keyed by the content-derived finding_id; they never alter finding evidence, the risk score, or the accepted-risk baseline.",
+  "type": "object",
+  "required": ["schema_version", "reviews"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "const": "1.0" },
+    "reviews": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/review" }
+    }
+  },
+  "definitions": {
+    "nonEmptyString": { "type": "string", "minLength": 1 },
+    "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+    "review": {
+      "type": "object",
+      "required": ["finding_id", "verdict"],
+      "additionalProperties": false,
+      "properties": {
+        "finding_id": { "$ref": "#/definitions/nonEmptyString" },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "confirmed_exploitable",
+            "confirmed",
+            "not_exploitable",
+            "false_positive",
+            "needs_more_info"
+          ]
+        },
+        "status": { "enum": ["draft", "final"] },
+        "reviewer": { "type": "string" },
+        "date": { "$ref": "#/definitions/date" },
+        "exploitation_context": { "type": "string" },
+        "notes": { "type": "string" },
+        "reproduction_steps": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "evidence_references": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

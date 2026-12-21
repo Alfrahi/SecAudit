@@ -21,6 +21,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
         sys.path.insert(0, p)
 
 import audit as CLI  # noqa: E402
+from lib import analyst_review as AR  # noqa: E402
 from lib import common as C  # noqa: E402
 from lib import report as R  # noqa: E402
 
@@ -514,6 +515,531 @@ class TestReportingDepth(unittest.TestCase):
                             for c in m_warn.call_args_list))
         self.assertFalse(any("--fail-on-regression" in str(c.args[0])
                              for c in m_warn.call_args_list))
+
+
+class TestEvidenceBundleDynamicObservations(unittest.TestCase):
+    """Bundles must carry the root dynamic raw evidence bounded, not unbounded.
+
+    ``dynamic/observations.json`` drives arbitration and ``dynamic/events.json``
+    is the raw session the findings were derived from, so a bundle without them
+    cannot defend a corroborated or refuted verdict.  Both are large-capability
+    artefacts: the export streams every file in fixed-size chunks and skips
+    anything above ``report.bundle_max_artefact_bytes`` with the skip named in
+    the bundle manifest.
+    """
+
+    def setUp(self):
+        self._old_cfg = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.reports = self.root / "reports"
+        self.work.mkdir()
+        self.reports.mkdir()
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._old_cfg)
+        self.td.cleanup()
+
+    def _cfg(self, *, bundle_max_artefact_bytes: int = 1024, **report_overrides) -> dict:
+        return {
+            "paths": {"work": str(self.work), "reports": str(self.reports)},
+            "report": {"baseline_v2": False,
+                       "bundle_max_artefact_bytes": bundle_max_artefact_bytes,
+                       **report_overrides},
+        }
+
+    def _identity(self, slug: str, apk: Path) -> dict:
+        return {
+            "identity_schema_version": "1.0",
+            "target": {
+                "canonical_path": str(apk), "display_path": apk.name,
+                "sha256": "aa" * 32, "effective_sha256": "aa" * 32,
+                "package": slug, "format": "apk",
+            },
+            "run": {"run_id": "r1", "started_at": "2026-01-01T00:00:00+0000",
+                    "toolkit_version": "t", "source_revision": "",
+                    "config_sha256": "", "rules_sha256": "", "catalog_sha256": ""},
+        }
+
+    def _seed_workdir(self, slug: str = "com.example.bundle") -> Path:
+        wd = self.work / slug
+        (wd / "dynamic").mkdir(parents=True)
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        ident = self._identity(slug, apk)
+        C.write_json(wd / "inventory.json", {
+            "package": slug, "sha256": "aa" * 32, "assessment": ident,
+        })
+        C.write_json(wd / "static.json", {"package": slug, "hash": "aa" * 32, "findings": []})
+        C.write_json(wd / "dynamic" / "findings.json", {
+            "schema_version": "1.0", "findings": [], "counts": {}, "assessment": ident,
+        })
+        C.write_json(wd / "dynamic" / "events.json",
+                     [{"hook": "crypto", "ts": 1, "data": {"event": "Cipher.getInstance"}}])
+        C.write_json(wd / "dynamic" / "observations.json", [
+            {"rule_id": "STORE-EXTERNAL", "observation": "refuted_by_observation",
+             "evidence": "internal app storage", "first_seen": 10, "count": 1},
+        ])
+        return wd
+
+    def test_bundle_includes_root_dynamic_events_and_observations(self):
+        wd = self._seed_workdir()
+        C.write_json(wd / "analyst_review.json", {
+            "schema_version": "1.0",
+            "reviews": [{"finding_id": "f1", "verdict": "confirmed"}],
+        })
+        out = R.export_evidence_bundle(wd, self.root / "b.zip", cfg=self._cfg(bundle_max_artefact_bytes=67108864))
+        with zipfile.ZipFile(out, "r") as zf:
+            names = set(zf.namelist())
+            self.assertIn("dynamic/events.json", names)
+            self.assertIn("dynamic/observations.json", names)
+            self.assertIn("analyst_review.json", names)
+            self.assertIn("dynamic/findings.json", names)
+            manifest = json.loads(zf.read("bundle_manifest.json").decode("utf-8"))
+            self.assertNotIn("skipped", manifest)
+            for entry in manifest["files"]:
+                self.assertEqual(hashlib.sha256(zf.read(entry["path"])).hexdigest(),
+                                 entry["sha256"])
+
+    def test_oversized_artefact_is_skipped_with_a_recorded_reason(self):
+        wd = self._seed_workdir()
+        # events.json above a 1 KiB cap: it must be left out and *named*, never
+        # silently dropped or silently included.
+        (wd / "dynamic" / "events.json").write_text("[" + ",".join(["{}"] * 400) + "]",
+                                                    encoding="utf-8")
+        out = R.export_evidence_bundle(wd, self.root / "b.zip", cfg=self._cfg())
+        with zipfile.ZipFile(out, "r") as zf:
+            names = set(zf.namelist())
+            manifest = json.loads(zf.read("bundle_manifest.json").decode("utf-8"))
+        self.assertNotIn("dynamic/events.json", names)
+        self.assertIn("dynamic/observations.json", names,
+                      "an artefact under the cap is unaffected by its sibling's size")
+        skipped = manifest.get("skipped") or []
+        self.assertEqual([s["path"] for s in skipped], ["dynamic/events.json"])
+        self.assertGreater(int(skipped[0]["bytes"]), 1024)
+        self.assertIn("report.bundle_max_artefact_bytes", skipped[0]["reason"])
+        # The run-level console record must name the skip too.
+        with mock.patch.object(C, "warn") as m_warn:
+            R.export_evidence_bundle(wd, self.root / "b2.zip", cfg=self._cfg())
+        self.assertTrue(any("dynamic/events.json" in str(c.args[0]) and "cap" in str(c.args[0])
+                            for c in m_warn.call_args_list))
+
+    def test_restored_bundle_reproduces_correlation_and_arbitration(self):
+        slug = "com.example.repro"
+        wd = self.work / slug
+        (wd / "dynamic").mkdir(parents=True)
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        ident = self._identity(slug, apk)
+        C.write_json(wd / "inventory.json", {
+            "package": slug, "sha256": "aa" * 32, "assessment": ident,
+        })
+        # Entityless finding + entityless refuting observation: the rule-wide
+        # arbitration downgrades severity, and the restored load must land on
+        # the exact same verdict, id, and score.
+        C.write_json(wd / "static.json", {
+            "package": slug, "hash": "aa" * 32,
+            "findings": [{
+                "rule_id": "STORE-EXTERNAL", "title": "External storage write",
+                "severity": "high", "confidence": "likely", "source": "static",
+                "evidence": "getExternalStorageDir write",
+            }],
+        })
+        C.write_json(wd / "dynamic" / "findings.json", {
+            "schema_version": "1.0", "findings": [], "counts": {}, "assessment": ident,
+        })
+        C.write_json(wd / "dynamic" / "observations.json", [
+            {"rule_id": "STORE-EXTERNAL", "observation": "refuted_by_observation",
+             "evidence": "internal app storage", "first_seen": 1000, "count": 1},
+        ])
+        C.write_json(wd / "dynamic" / "events.json",
+                     [{"hook": "storage", "ts": 1, "data": {"event": "put"}}])
+
+        cfg = self._cfg(bundle_max_artefact_bytes=67108864)
+
+        def _snapshot(cfg_dict):
+            C.CONFIG.clear()
+            C.CONFIG.update(cfg_dict)
+            findings, _health = R.load_findings_with_diagnostics(slug, cfg=cfg_dict)
+            return (
+                [(f.get("finding_id"), f.get("rule_id"), f.get("severity"),
+                  f.get("confidence"), (f.get("arbitration") or {}).get("state"),
+                  (f.get("correlation") or {}).get("state"), bool(f.get("suppressed")))
+                 for f in findings],
+                R._score(findings),
+            )
+
+        first, first_score = _snapshot(copy.deepcopy(cfg))
+        self.assertTrue(any(s[4] == "refuted_by_observation" for s in first),
+                        "the seeded evidence must actually arbitrate")
+        out = R.export_evidence_bundle(wd, self.root / "b.zip", cfg=cfg)
+        restore = self.root / "restored" / "work"
+        with zipfile.ZipFile(out, "r") as zf:
+            for name in zf.namelist():
+                if name == "bundle_manifest.json":
+                    continue
+                dest = restore / slug / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(zf.read(name))
+        second, second_score = _snapshot({
+            "paths": {"work": str(restore), "reports": str(self.root / "reports2")},
+            "report": {"baseline_v2": False},
+        })
+        self.assertEqual(first, second)
+        self.assertEqual(first_score, second_score)
+
+    def test_extra_files_are_streamed_and_capped_like_artefacts(self):
+        wd = self._seed_workdir()
+        big_extra = self.root / "big-report.md"
+        big_extra.write_text("x" * (4 * 1024), encoding="utf-8")
+        out = R.export_evidence_bundle(wd, self.root / "b.zip",
+                                       extra_files=[big_extra], max_artefact_bytes=1024)
+        with zipfile.ZipFile(out, "r") as zf:
+            manifest = json.loads(zf.read("bundle_manifest.json").decode("utf-8"))
+        skipped_paths = {s["path"] for s in (manifest.get("skipped") or [])}
+        self.assertIn("big-report.md", skipped_paths)
+
+
+class TestAnalystReviewSidecar(unittest.TestCase):
+    """Tester verdicts annotate reports additively and never touch the findings.
+
+    The sidecar is review metadata: loading it must leave the finding list, the
+    risk score, and the accepted-risk baseline untouched, and a review that
+    reads ``false_positive`` must not suppress or remove anything — only the
+    baseline does that.
+    """
+
+    CANARY = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+
+    def setUp(self):
+        self._old_cfg = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.reports = self.root / "reports"
+        self.work.mkdir()
+        self.reports.mkdir()
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._old_cfg)
+        self.td.cleanup()
+
+    def _cfg(self, *, analyst_review: bool = True) -> dict:
+        return {
+            "paths": {"work": str(self.work), "reports": str(self.reports)},
+            "report": {"baseline_v2": False, "analyst_review": analyst_review},
+        }
+
+    def _seed(self, slug: str = "com.example.review") -> tuple[Path, str]:
+        wd = self.work / slug
+        wd.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {"package": slug, "sha256": "aa" * 32})
+        C.write_json(wd / "static.json", {
+            "package": slug,
+            "findings": [{
+                "rule_id": "CRYPTO-ECB", "title": "AES/ECB mode",
+                "severity": "high", "confidence": "confirmed",
+                "masvs": "MASVS-CRYPTO-1", "location": "A.java:10",
+                "evidence": "Cipher.getInstance(\"AES/ECB\")", "source": "static",
+            }],
+        })
+        C.CONFIG.clear()
+        C.CONFIG.update(self._cfg())
+        findings = R.load_findings(slug, cfg=self._cfg())
+        fid = findings[0]["finding_id"]
+        return wd, fid
+
+    def _review_doc(self, fid: str) -> dict:
+        return {
+            "schema_version": "1.0",
+            "reviews": [{
+                "finding_id": fid,
+                "verdict": "confirmed_exploitable",
+                "reviewer": "tester1",
+                "date": "2026-12-20",
+                "status": "final",
+                "exploitation_context": "reachable from exported activity",
+                "reproduction_steps": ["install the fixture", "launch and rotate"],
+                "evidence_references": ["dynamic/events.json", "static.json#CRYPTO-ECB"],
+            }],
+        }
+
+    def test_loader_parses_valid_entries_and_drops_malformed_ones(self):
+        wd = self.work / "com.example.parse"
+        wd.mkdir()
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [
+                self._review_doc("fid-ok")["reviews"][0],
+                {"verdict": "confirmed"},                      # no finding_id
+                {"finding_id": "fid-bad", "verdict": "sure"},  # unknown verdict
+                {"finding_id": "fid-ok", "verdict": "not_exploitable"},  # duplicate: last wins
+                {"finding_id": "fid-date", "verdict": "confirmed", "date": "20-12-2026"},
+                {"finding_id": "fid-typo", "verdict": "confirmed", "reproduciton_steps": ["x"]},
+            ],
+        })
+        with mock.patch.object(C, "warn") as m_warn:
+            reviews = AR.load_analyst_reviews(wd)
+        self.assertEqual(set(reviews), {"fid-ok", "fid-date", "fid-typo"})
+        self.assertEqual(reviews["fid-ok"]["verdict"], "not_exploitable")
+        self.assertNotIn("date", reviews["fid-date"], "a malformed date drops the field, not the verdict")
+        self.assertNotIn("reproduciton_steps", reviews["fid-typo"])
+        warned = "\n".join(str(c.args[0]) for c in m_warn.call_args_list)
+        self.assertIn("malformed", warned)
+        self.assertIn("unknown verdict", warned)
+        # Unknown keys are surfaced, never swallowed silently.
+        self.assertIn("unknown key", warned)
+        self.assertIn("reproduciton_steps", warned)
+        self.assertIn("dropped 2 malformed review entries", warned)
+        self.assertIn("1 duplicate finding_id entry", warned)
+
+    def test_loader_ignores_unreadable_or_wrong_shaped_sidecars(self):
+        wd = self.work / "com.example.shape"
+        wd.mkdir()
+        self.assertEqual(AR.load_analyst_reviews(wd), {})
+        (wd / AR.REVIEW_FILE).write_text("[1, 2, 3]", encoding="utf-8")
+        with mock.patch.object(C, "warn"):
+            self.assertEqual(AR.load_analyst_reviews(wd), {})
+        C.write_json(wd / AR.REVIEW_FILE, {"schema_version": "9.0", "reviews": []})
+        with mock.patch.object(C, "warn"):
+            self.assertEqual(AR.load_analyst_reviews(wd), {})
+
+    def test_field_level_defects_drop_the_field_not_the_verdict(self):
+        wd = self.work / "com.example.fields"
+        wd.mkdir()
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [{
+                "finding_id": "f1",
+                "verdict": "confirmed",
+                "reviewer": ["not", "a", "string"],
+                "date": 20261220,
+                "status": "published",
+                "exploitation_context": 42,
+                "reproduction_steps": "not a list",
+                "evidence_references": [1, "dynamic/events.json"],
+            }],
+        })
+        with mock.patch.object(C, "warn") as m_warn:
+            reviews = AR.load_analyst_reviews(wd)
+        # The verdict survives; every defective field is dropped and named.
+        self.assertEqual(set(reviews["f1"]), {"finding_id", "verdict",
+                                              "evidence_references"})
+        self.assertEqual(reviews["f1"]["evidence_references"], ["1", "dynamic/events.json"])
+        warned = "\n".join(str(c.args[0]) for c in m_warn.call_args_list)
+        self.assertIn("reviewer must be a string", warned)
+        self.assertIn("malformed date", warned)
+        self.assertIn("unknown status", warned)
+        self.assertIn("exploitation_context must be a string", warned)
+        self.assertIn("reproduction_steps must be a list", warned)
+
+    def test_whitespace_only_fields_are_treated_as_absent_not_defects(self):
+        wd = self.work / "com.example.blank"
+        wd.mkdir()
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [{"finding_id": "f1", "verdict": "confirmed",
+                         "reviewer": "   ", "date": "  ", "status": "  ",
+                         "exploitation_context": "  ", "notes": "  "}],
+        })
+        with mock.patch.object(C, "warn") as m_warn:
+            reviews = AR.load_analyst_reviews(wd)
+        self.assertEqual(set(reviews["f1"]), {"finding_id", "verdict"})
+        self.assertEqual(m_warn.call_args_list, [],
+                         "blank optional fields are absent, not defects")
+
+    def test_over_long_list_items_are_clipped_visibly(self):
+        wd = self.work / "com.example.clip"
+        wd.mkdir()
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [{"finding_id": "f1", "verdict": "confirmed",
+                         "reproduction_steps": ["x" * (AR.MAX_LIST_ITEM_CHARS + 500)]}],
+        })
+        with mock.patch.object(C, "warn") as m_warn:
+            reviews = AR.load_analyst_reviews(wd)
+        self.assertEqual(len(reviews["f1"]["reproduction_steps"][0]), AR.MAX_LIST_ITEM_CHARS)
+        warned = "\n".join(str(c.args[0]) for c in m_warn.call_args_list)
+        self.assertIn("clipped", warned)
+        self.assertIn("reproduction_steps", warned)
+
+    def test_review_renders_additively_and_never_mutates_findings_or_score(self):
+        wd, fid = self._seed()
+        review_entry = self._review_doc(fid)["reviews"][0]
+        C.write_json(wd / AR.REVIEW_FILE, self._review_doc(fid))
+
+        cfg = self._cfg()
+        with mock.patch.object(C, "warn"):
+            reviewed = R.load_findings("com.example.review", cfg=cfg)
+        plain = R.load_findings("com.example.review", cfg=cfg)
+
+        # The finding list is identical: loading reviews changed nothing.
+        self.assertEqual(
+            [(f["finding_id"], f["evidence"], f["severity"], f["confidence"]) for f in reviewed],
+            [(f["finding_id"], f["evidence"], f["severity"], f["confidence"]) for f in plain],
+        )
+        self.assertEqual(R._score(reviewed), R._score(plain))
+        self.assertFalse(any(f.get("suppressed") for f in reviewed))
+
+        # The block renderer annotates only what the caller hands it: a review
+        # for this finding id adds the bullets, the finding itself is unchanged.
+        block = R._block(reviewed[0], 1, review=review_entry)
+        self.assertIn("**Analyst Review:**", block)
+        self.assertIn("`confirmed_exploitable`", block)
+        self.assertIn("tester1", block)
+        self.assertIn("1. install the fixture", block)
+        self.assertIn("**Review Evidence:**", block)
+        # Without a review the block carries none of it.
+        self.assertNotIn("Analyst Review", R._block(reviewed[0], 1))
+
+        # A false_positive verdict is an annotation only: the finding stays a
+        # scored, unsuppressed primary finding.
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [{"finding_id": fid, "verdict": "false_positive",
+                         "reviewer": "tester1"}],
+        })
+        with mock.patch.object(C, "warn"):
+            still = R.load_findings("com.example.review", cfg=cfg)
+        self.assertEqual(len(still), 1)
+        self.assertFalse(still[0].get("suppressed"))
+        self.assertEqual(R._score(still), R._score(plain))
+        baseline_after = R.apply_baseline(copy.deepcopy(still), package="com.example.review")
+        self.assertEqual(len(baseline_after), 1)
+
+    def test_render_app_announces_reviews_and_lists_unmatched_ids(self):
+        wd, fid = self._seed()
+        doc = self._review_doc(fid)
+        doc["reviews"].append({
+            "finding_id": "gone-finding", "verdict": "needs_more_info",
+            "reviewer": "tester2", "date": "2026-12-19",
+            "exploitation_context": "older build context",
+        })
+        C.write_json(wd / AR.REVIEW_FILE, doc)
+        apk = self.root / "app.apk"
+
+        C.CONFIG.clear()
+        C.CONFIG.update(self._cfg())
+        with mock.patch.object(C, "warn"):
+            res = R.render_app(apk, cfg=self._cfg())
+        md = Path(res.path).read_text(encoding="utf-8")
+        self.assertIn("Analyst Review:", md)
+        self.assertIn("confirmed_exploitable", md)
+        # The stale review id stays on the record with the mismatch named.
+        self.assertIn("not attached to a §4 finding", md)
+        self.assertIn("`gone-finding`", md)
+        self.assertIn("needs_more_info", md)
+
+        # The matched review never appears twice (bullet + section would
+        # double-render it).
+        self.assertEqual(md.count("confirmed_exploitable"), 1)
+
+        # JSON metadata carries the redacted review list; the pre-rendered
+        # markdown section does not duplicate into it.
+        C.CONFIG.clear()
+        C.CONFIG.update(self._cfg())
+        with mock.patch.object(C, "warn"):
+            R.render_app(apk, cfg=self._cfg(), fmt="json")
+        json_doc = json.loads(
+            (self.reports / "com.example.review-report.json").read_text(encoding="utf-8"))
+        self.assertIn("analyst_reviews", json_doc["metadata"])
+        self.assertEqual(json_doc["metadata"]["analyst_reviews"][0]["finding_id"], fid)
+        self.assertNotIn("analyst_review_section", json_doc["metadata"])
+
+    def test_reviews_of_non_primary_findings_stay_visible(self):
+        # §4 blocks carry review bullets for primary findings only; a verdict
+        # recorded against a suppressed (or otherwise non-primary) finding
+        # must still be auditable — it renders in the §8 section instead of
+        # vanishing between the two renderers.
+        wd, fid = self._seed()
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [
+                {"finding_id": fid, "verdict": "confirmed", "reviewer": "t1"},
+                {"finding_id": "gone-finding", "verdict": "needs_more_info", "reviewer": "t2"},
+            ],
+        })
+        apk = self.root / "app.apk"
+        C.CONFIG.clear()
+        C.CONFIG.update(self._cfg())
+        # Suppress the (only) finding by rule id: it leaves §4 for §7, so its
+        # review can no longer attach to a primary block.
+        with mock.patch("lib.report_baseline.load_baseline", return_value=[
+                {"rule_id": "CRYPTO-ECB", "package": "com.example.review",
+                 "reason": "accepted"}]):
+            res = R.render_app(apk, cfg=self._cfg())
+        md = Path(res.path).read_text(encoding="utf-8")
+        # Nothing rendered as a §4 block bullet: the finding is suppressed.
+        self.assertNotIn("**Analyst Review:**", md)
+        # Both verdicts stay on the record in the §8 section.
+        self.assertIn("not attached to a §4 finding", md)
+        self.assertIn(f"`{fid}`", md)
+        self.assertIn("`confirmed`", md)
+        self.assertIn("`gone-finding`", md)
+        self.assertIn("`needs_more_info`", md)
+        # The suppressed finding itself is still listed in §7 (unchanged).
+        self.assertIn("Suppressed findings", md)
+
+    def test_config_gate_off_keeps_reports_unchanged(self):
+        wd, _fid = self._seed()
+        C.write_json(wd / AR.REVIEW_FILE, self._review_doc("whatever"))
+        apk = self.root / "app.apk"
+        C.CONFIG.clear()
+        C.CONFIG.update(self._cfg(analyst_review=False))
+        with mock.patch.object(C, "warn"):
+            res = R.render_app(apk, cfg=self._cfg(analyst_review=False))
+        md = Path(res.path).read_text(encoding="utf-8")
+        self.assertNotIn("Analyst Review:", md)
+        self.assertNotIn("analyst_reviews", md)
+
+    def test_secret_canary_in_review_text_never_reaches_the_report(self):
+        wd, fid = self._seed()
+        C.write_json(wd / AR.REVIEW_FILE, {
+            "schema_version": "1.0",
+            "reviews": [{
+                "finding_id": fid, "verdict": "confirmed",
+                "notes": f"token seen in reproduction: {self.CANARY}",
+                "exploitation_context": f"auth header was {self.CANARY}",
+            }],
+        })
+        C.CONFIG.clear()
+        C.CONFIG.update(self._cfg())
+        reviews = AR.load_analyst_reviews(wd)
+        self.assertNotIn(self.CANARY, json.dumps(reviews),
+                         "the loader must pass review text through the redaction sink")
+        with mock.patch.object(C, "warn"):
+            md = R.render_markdown(R.load_findings("com.example.review", cfg=self._cfg()),
+                                   context=None)
+        self.assertNotIn(self.CANARY, md)
+
+    def test_vendored_schema_matches_the_loader_contract(self):
+        import jsonschema
+
+        schema = json.loads(
+            (ROOT / "audit" / "schemas" / "analyst-review-v1.schema.json").read_text(encoding="utf-8"))
+        jsonschema.Draft7Validator.check_schema(schema)
+        validator = jsonschema.Draft7Validator(schema)
+        wd, fid = self._seed()
+        good = self._review_doc(fid)
+        validator.validate(good)
+        # Every verdict the loader accepts the schema accepts, and vice versa.
+        for verdict in AR.VERDICTS:
+            validator.validate({"schema_version": "1.0",
+                                "reviews": [{"finding_id": "f", "verdict": verdict}]})
+        for verdict in ("maybe", "critical", ""):
+            with self.assertRaises(jsonschema.ValidationError):
+                validator.validate({"schema_version": "1.0",
+                                    "reviews": [{"finding_id": "f", "verdict": verdict}]})
+        with self.assertRaises(jsonschema.ValidationError):
+            validator.validate({"schema_version": "1.0",
+                                "reviews": [{"finding_id": "f", "verdict": "confirmed",
+                                             "unknown_key": 1}]})
 
 
 if __name__ == "__main__":

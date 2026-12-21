@@ -2061,9 +2061,9 @@ process.stdout.write(JSON.stringify(emitted));
             captured_opts = []
             orig_load = D.load_scripts
 
-            def _capture_load(names, opts=None):
+            def _capture_load(names, opts=None, custom=None):
                 captured_opts.append(opts)
-                return orig_load(names, opts=opts)
+                return orig_load(names, opts=opts, custom=custom)
 
             fake_script = mock.MagicMock()
             fake_session = mock.MagicMock()

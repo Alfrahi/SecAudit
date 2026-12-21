@@ -164,7 +164,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
+{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{analyst_review_section}{appendix_b}
 """
 
 IOS_TEMPLATE = """# Security Assessment Report — {pkg}
@@ -228,7 +228,7 @@ the app (for example encrypted Mach-O binary or biometric Keychain ACLs in use).
 - Mach-O static inspection covers binary hardening, load commands, and string/symbol imports; full ARM64 decompilation is outside the core static stage.
 - Non-native frameworks (Flutter/React Native/Unity) yield partial coverage over extracted bundles/metadata.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
+{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{analyst_review_section}{appendix_b}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -872,8 +872,100 @@ def _format_source(f: dict) -> str:
     return f"{badges} (source: {'+'.join(ordered)})"
 
 
+def _analyst_review_lines(review: dict | None) -> str:
+    """The additive per-finding review bullets for one analyst review entry.
+
+    The review is analyst-authored metadata layered over the finding; it never
+    rewrites severity, confidence, or evidence, so it renders only as extra
+    bullets after the finding's own metadata.  Every value is prose-cleaned
+    like the other report-bound fields, and the fixed verdict vocabulary
+    renders inside a code span so it reads as a recorded state, not prose.
+    """
+    if not isinstance(review, dict) or not review:
+        return ""
+    verdict = _prose_code(review.get("verdict"))
+    parts = [f"{_CODE_SPAN}{verdict}{_CODE_SPAN}"] if verdict else []
+    who = _clean_prose(review.get("reviewer"))
+    when = _clean_prose(review.get("date"))
+    if who and when:
+        parts.append(f"by {who} on {when}")
+    elif who:
+        parts.append(f"by {who}")
+    elif when:
+        parts.append(f"on {when}")
+    status = _prose_code(review.get("status"))
+    if status:
+        parts.append(f"status: {_CODE_SPAN}{status}{_CODE_SPAN}")
+    lines = [f"- **Analyst Review:** {', '.join(parts)}"] if parts else []
+    context = _clean_prose(review.get("exploitation_context"))
+    if context:
+        lines.append(f"  - **Context:** {context}")
+    steps = [str(s) for s in (review.get("reproduction_steps") or []) if str(s or "").strip()]
+    if steps:
+        lines.append("- **Reproduction:**")
+        lines.extend(f"  {i}. {_clean_prose(s)}" for i, s in enumerate(steps[:10], 1))
+        if len(steps) > 10:
+            lines.append(f"  _({len(steps) - 10} more step(s) in the review sidecar)_")
+    refs = [_prose_code(r) for r in (review.get("evidence_references") or []) if str(r or "").strip()]
+    if refs:
+        shown = ", ".join(f"{_CODE_SPAN}{r}{_CODE_SPAN}" for r in refs[:8])
+        lines.append(f"- **Review Evidence:** {shown}"
+                     + (f" _(truncated; {len(refs)} total)_" if len(refs) > 8 else ""))
+    notes = _clean_prose(review.get("notes"))
+    if notes:
+        lines.append(f"- **Review Notes:** {notes}")
+    return ("\n" + "\n".join(lines)) if lines else ""
+
+
+def render_analyst_review_section(
+    reviews: dict[str, dict] | None,
+    rendered_finding_ids: set[str] | None = None,
+) -> str:
+    """The additive §8 section for reviews not attached to a §4 finding block.
+
+    Only the report's primary finding blocks carry per-finding review bullets;
+    every other recorded verdict would silently vanish — one whose id names a
+    suppressed, third-party, arbitrated, or Appendix-B finding, or one whose
+    id matches nothing at all (a fixed or re-derived finding, or a typo).
+    Those are listed here so the tester's on-record verdicts stay auditable.
+    """
+    reviews = reviews or {}
+    rendered = rendered_finding_ids if isinstance(rendered_finding_ids, set) else set()
+    unmatched = [(fid, rev) for fid, rev in reviews.items() if fid not in rendered]
+    if not unmatched:
+        return ""
+    lines = ["\n## 8. Analyst review (verdicts not attached to a §4 finding)\n",
+             "These review verdicts are not shown inside a finding block above: "
+             "the id names a finding that is suppressed, third-party, "
+             "arbitration-downgraded, a positive control, or an Appendix-B lead — "
+             "or matches no finding in this report (the finding was fixed, "
+             "re-derived under a new id, or the id was mistyped). They are listed "
+             "so every recorded verdict stays auditable:\n"]
+    for fid, rev in unmatched:
+        verdict = _prose_code(rev.get("verdict")) or "unknown"
+        who = _clean_prose(rev.get("reviewer"))
+        when = _clean_prose(rev.get("date"))
+        meta = " ".join(x for x in (f"by {who}" if who else "", f"on {when}" if when else "") if x)
+        lines.append(f"- `{_prose_code(fid)}` — {_CODE_SPAN}{verdict}{_CODE_SPAN}"
+                     + (f" ({meta})" if meta else ""))
+        context = _clean_prose(rev.get("exploitation_context"))
+        if context:
+            lines.append(f"  - **Context:** {context}")
+        steps = [str(s) for s in (rev.get("reproduction_steps") or []) if str(s or "").strip()]
+        for i, s in enumerate(steps[:10], 1):
+            lines.append(f"  {i}. {_clean_prose(s)}")
+        refs = [_prose_code(r) for r in (rev.get("evidence_references") or []) if str(r or "").strip()]
+        if refs:
+            lines.append("  - **Review Evidence:** " + ", ".join(
+                f"{_CODE_SPAN}{r}{_CODE_SPAN}" for r in refs[:8]))
+        notes = _clean_prose(rev.get("notes"))
+        if notes:
+            lines.append(f"  - **Review Notes:** {notes}")
+    return "\n".join(lines) + "\n"
+
+
 def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
-           label_prefix: str = "", heading_level: int = 3) -> str:
+           label_prefix: str = "", heading_level: int = 3, review: dict | None = None) -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
     # alerts embed the request URL (whose query string can carry ?token=...)
     # and ZAP's own evidence text, and evidence lines are built by every
@@ -1097,6 +1189,9 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         semantics_lines += f"\n- **Exploitability:** {_CODE_SPAN}{expl_val}{_CODE_SPAN}"
     occ = _occurrence_count(f)
     occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
+    # Analyst review metadata is additive: the verdict bullets sit after the
+    # finding's own metadata and never replace or reinterpret it.
+    review_lines = _analyst_review_lines(review)
     source_line = _format_source(f)
     rid = _clean_prose(f.get("rule_id"))
     hashes = "#" * max(2, min(6, int(heading_level)))
@@ -1108,7 +1203,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
 - **Confidence:** {f.get('confidence', 'potential')}{semantics_lines}
 - **Source:** {source_line}
 - **Location:** `{loc}`{occ_line}
-- **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}
+- **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}{review_lines}
 """
 
 
@@ -1139,6 +1234,7 @@ class _SafeDict(dict):
         "static_limit",
         "reachability_summary",
         "endpoint_section",
+        "analyst_review_section",
         "score_explanation",
         "score_population",
         "masvs_population_note",
@@ -1165,6 +1261,7 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "suppressed",
     "arbitration_section",
     "sbom_section",
+    "analyst_review_section",
     "positives",
     "masvs_table",
     "masvs_population_note",
@@ -1238,6 +1335,7 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
     "suppressed",
     "arbitration_section",
     "sbom_section",
+    "analyst_review_section",
     "appendix_b",
 })
 
@@ -1263,6 +1361,10 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     # duplicate it.
     "endpoint_evidence",
     "endpoint_section",
+    # Pre-rendered markdown only: the structured review data rides
+    # metadata.analyst_reviews, so a metadata copy of the markdown blob
+    # would duplicate it.
+    "analyst_review_section",
 })
 
 

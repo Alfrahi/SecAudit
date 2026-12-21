@@ -1013,6 +1013,164 @@ class TestDynamicBatchWrapper(_Tmp):
             "iOS dynamic analysis failed: iOS dynamic analysis failed for 0 target(s)",
         )
 
+    def test_custom_hook_options_reach_both_platform_drivers(self):
+        import types
+
+        apk, ipa, wd_apk, wd_ipa = self._targets()
+        seen = {}
+
+        def android_ok(paths, **kwargs):
+            seen["android"] = kwargs
+            out = wd_apk / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {"findings": []})
+            return 0
+
+        def ios_ok(paths, **kwargs):
+            seen["ios"] = kwargs
+            out = wd_ipa / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {"findings": []})
+            return 0
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=ios_ok):
+            rc, err_rc = AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=android_ok), [apk, ipa], pkg=None,
+                duration=None, opts=None, via_proxy=False, cfg=self.cfg, strict=False,
+                custom_hooks=["/tmp/x.js"],
+            )
+        self.assertEqual((rc, err_rc), (0, None))
+        self.assertEqual(seen["android"].get("custom_hooks"), ["/tmp/x.js"])
+        self.assertEqual(seen["ios"].get("custom_hooks"), ["/tmp/x.js"])
+
+    def test_custom_hook_provenance_lands_on_the_run_manifest(self):
+        # The dynamic stage's manifest entry carries the confined, hashed
+        # custom-hook records read from the persisted findings document — on
+        # ok and on declared-failure outcomes alike, so a failed run still
+        # names the scripts it loaded.
+        apk, _ipa, wd_apk, _wd_ipa = self._targets()
+        provenance = [{"name": "c.js", "path": "/hooks/c.js", "sha256": "ab" * 32,
+                       "bytes": 4}]
+
+        def run_with_hooks(paths, **kwargs):
+            out = wd_apk / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {
+                "findings": [],
+                "runtime": {"custom_hooks": provenance},
+            })
+            return 0
+
+        import types
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=lambda *a, **k: 0):
+            rc, err_rc = AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=run_with_hooks), [apk], pkg=None,
+                duration=None, opts=None, via_proxy=False, cfg=self.cfg, strict=False,
+                custom_hooks=["/hooks/c.js"],
+            )
+        self.assertEqual((rc, err_rc), (0, None))
+        entry = C.load_run_manifest(wd_apk)["dynamic"]
+        self.assertEqual(entry["status"], "ok")
+        self.assertEqual(entry["custom_hooks"], provenance)
+
+        # A declared failure keeps the provenance on the record.
+        def run_fail(paths, **kwargs):
+            out = wd_apk / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {
+                "findings": [],
+                "runtime": {"custom_hooks": provenance},
+            })
+            raise C.StageFailure("dynamic analysis failed for 1 target(s)",
+                                 failures={str(apk): "frida refused"}, rc=1)
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=lambda *a, **k: 0):
+            rc, err_rc = AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=run_fail), [apk], pkg=None,
+                duration=None, opts=None, via_proxy=False, cfg=self.cfg, strict=False,
+                custom_hooks=["/hooks/c.js"],
+            )
+        self.assertEqual((rc, err_rc), (1, None))
+        failed_entry = C.load_run_manifest(wd_apk)["dynamic"]
+        self.assertEqual(failed_entry["status"], "error")
+        self.assertEqual(failed_entry["custom_hooks"], provenance)
+
+    def test_manifest_entry_omits_custom_hooks_when_none_were_loaded(self):
+        apk, _ipa, wd_apk, _wd_ipa = self._targets()
+
+        def run_plain(paths, **kwargs):
+            out = wd_apk / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {"findings": []})
+            return 0
+
+        import types
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=lambda *a, **k: 0):
+            rc, err_rc = AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=run_plain), [apk], pkg=None,
+                duration=None, opts=None, via_proxy=False, cfg=self.cfg, strict=False,
+            )
+        self.assertEqual((rc, err_rc), (0, None))
+        entry = C.load_run_manifest(wd_apk)["dynamic"]
+        self.assertNotIn("custom_hooks", entry)
+
+    def test_stale_artefact_provenance_is_never_attributed_to_this_run(self):
+        # A run that failed before persisting leaves the *previous* run's
+        # findings document in place; its custom-hook records describe the
+        # earlier session, so a failed entry with a stale artefact must not
+        # carry them.
+        apk, _ipa, wd_apk, _wd_ipa = self._targets()
+        out = wd_apk / "dynamic"
+        out.mkdir(parents=True, exist_ok=True)
+        C.write_json(out / "findings.json", {
+            "findings": [],
+            "runtime": {"custom_hooks": [
+                {"name": "old.js", "path": "/h/old.js", "sha256": "aa" * 32, "bytes": 4},
+            ]},
+        })
+
+        def run_never_persists(paths, **kwargs):
+            raise C.StageFailure("dynamic analysis failed for 1 target(s)",
+                                 failures={str(apk): "frida refused"}, rc=1)
+
+        import types
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=lambda *a, **k: 0):
+            rc, err_rc = AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=run_never_persists), [apk], pkg=None,
+                duration=None, opts=None, via_proxy=False, cfg=self.cfg, strict=False,
+                custom_hooks=["/h/new.js"],
+            )
+        self.assertEqual((rc, err_rc), (1, None))
+        entry = C.load_run_manifest(wd_apk)["dynamic"]
+        self.assertEqual(entry["status"], "error")
+        self.assertNotIn("custom_hooks", entry)
+
+    def test_provenance_reader_extracts_only_the_provenance_fields(self):
+        wd = self.work / "com.example.reader"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "dynamic" / "findings.json", {
+            "findings": [],
+            "runtime": {"custom_hooks": [
+                {"name": "a.js", "path": "/h/a.js", "sha256": "cd" * 32, "bytes": 9,
+                 "content": "SHOULD-NOT-LEAK"},
+                {"name": "nohash.js", "path": "/h/b.js"},
+                "not-a-dict",
+            ]},
+        })
+        entry = PL.BatchTarget(target=None, workdir=wd, effective=None, artefact="")
+        rows = AUD._dynamic_custom_hook_provenance(entry)
+        self.assertEqual(rows, [{"name": "a.js", "path": "/h/a.js",
+                                 "sha256": "cd" * 32, "bytes": 9}])
+        # No artefact / no runtime block -> None (manifests stay byte-identical).
+        C.write_json(wd / "dynamic" / "findings.json", {"findings": []})
+        self.assertIsNone(AUD._dynamic_custom_hook_provenance(entry))
+        empty_entry = PL.BatchTarget(target=None, workdir=self.work / "missing",
+                                     effective=None, artefact="")
+        self.assertIsNone(AUD._dynamic_custom_hook_provenance(empty_entry))
+
 
 class TestPluginManifestPlatformParity(_Tmp):
     """The manifests now declare platform support; it must match the old set."""

@@ -2689,5 +2689,252 @@ class TestFridaServerPushLogRedaction(unittest.TestCase):
         self.assertNotIn(token, push_warns[0])
 
 
+class TestCustomHookConfinement(unittest.TestCase):
+    """Operator-supplied hooks are confined, hashed, and device-side only.
+
+    A custom hook is JS text concatenated into the Frida agent bundle delivered
+    to the device.  The host never executes it, and the resolver must refuse
+    anything that could turn a hook path into a file-exfiltration or
+    script-substitution vector: traversal out of the configured roots, symlink
+    escape, non-JS payloads, oversized scripts, and undeclared roots.
+    """
+
+    MARKER = "/*CUSTOM-HOOK-PAYLOAD*/"
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.hook_dir = self.root / "hooks"
+        self.hook_dir.mkdir()
+        self.hook = self.hook_dir / "my_hook.js"
+        self.hook.write_text(self.MARKER + "\n", encoding="utf-8")
+        self.cfg = {"frida": {"custom_hook_dirs": [str(self.hook_dir)]}}
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _resolve(self, paths, cfg=None):
+        return D.resolve_custom_hooks(paths, cfg=cfg if cfg is not None else self.cfg)
+
+    def test_rejects_traversal_out_of_the_configured_roots(self):
+        outside = self.root / "payload.js"
+        outside.write_text(self.MARKER, encoding="utf-8")
+        with self.assertRaises(C.StageUnavailable) as ctx:
+            self._resolve([str(self.hook_dir / ".." / "payload.js")])
+        self.assertIn("outside every configured", str(ctx.exception))
+        with self.assertRaises(C.StageUnavailable):
+            self._resolve([str(outside)])
+        with self.assertRaises(C.StageUnavailable):
+            self._resolve(["/etc/passwd.js"])
+
+    def test_rejects_symlinked_hook_paths(self):
+        outside = self.root / "outside.js"
+        outside.write_text(self.MARKER, encoding="utf-8")
+        link = self.hook_dir / "link.js"
+        link.symlink_to(outside)
+        with self.assertRaises(C.StageUnavailable) as ctx:
+            self._resolve([str(link)])
+        self.assertIn("symlink", str(ctx.exception))
+
+    def test_rejects_missing_non_js_oversized_and_unreadable_hooks(self):
+        with self.assertRaises(C.StageUnavailable):
+            self._resolve([str(self.hook_dir / "nope.js")])
+        not_js = self.hook_dir / "hook.txt"
+        not_js.write_text(self.MARKER, encoding="utf-8")
+        with self.assertRaises(C.StageUnavailable) as ctx:
+            self._resolve([str(not_js)])
+        self.assertIn(".js suffix", str(ctx.exception))
+        big = self.hook_dir / "big.js"
+        big.write_text("x" * 300, encoding="utf-8")
+        cfg = {"frida": {"custom_hook_dirs": [str(self.hook_dir)],
+                         "max_custom_hook_bytes": 32}}
+        with self.assertRaises(C.StageUnavailable) as ctx_big:
+            self._resolve([str(big)], cfg=cfg)
+        self.assertIn("max_custom_hook_bytes", str(ctx_big.exception))
+        bad = self.hook_dir / "bad.js"
+        bad.write_bytes(b"\xff\xfe\x00bad")
+        with self.assertRaises(C.StageUnavailable) as ctx_bad:
+            self._resolve([str(bad)])
+        self.assertIn("UTF-8", str(ctx_bad.exception))
+
+    def test_rejects_empty_scripts_so_provenance_never_claims_a_noop(self):
+        # A 0-byte (or whitespace-only) script would be recorded in the run
+        # manifest's provenance while delivering nothing to the device: the
+        # resolver refuses it instead.
+        for name, body in (("empty.js", ""), ("blank.js", "   \n\t\n")):
+            p = self.hook_dir / name
+            p.write_text(body, encoding="utf-8")
+            with self.assertRaises(C.StageUnavailable) as ctx:
+                self._resolve([str(p)])
+            self.assertIn("empty", str(ctx.exception))
+
+    def test_rejects_requests_without_declared_roots_or_over_count(self):
+        with self.assertRaises(C.StageUnavailable) as ctx:
+            self._resolve([str(self.hook)],
+                          cfg={"frida": {"custom_hook_dirs": []}})
+        self.assertIn("no trusted", str(ctx.exception))
+        cfg = {"frida": {"custom_hook_dirs": [str(self.hook_dir)], "max_custom_hooks": 1}}
+        second = self.hook_dir / "second.js"
+        second.write_text("// second\n", encoding="utf-8")
+        with self.assertRaises(C.StageUnavailable) as ctx_count:
+            self._resolve([str(self.hook), str(second)], cfg=cfg)
+        self.assertIn("max_custom_hooks", str(ctx_count.exception))
+
+    def test_resolved_records_carry_hash_and_content_from_one_read(self):
+        records = self._resolve([str(self.hook)])
+        self.assertEqual(len(records), 1)
+        rec = records[0]
+        self.assertEqual(rec["name"], "my_hook.js")
+        self.assertEqual(Path(rec["path"]).name, "my_hook.js")
+        self.assertEqual(rec["content"], self.hook.read_text(encoding="utf-8"))
+        self.assertEqual(rec["sha256"],
+                         hashlib.sha256(self.hook.read_bytes()).hexdigest())
+        self.assertEqual(rec["bytes"], self.hook.stat().st_size)
+        provenance = D.custom_hook_provenance(records)
+        self.assertEqual(provenance[0]["sha256"], rec["sha256"])
+        self.assertNotIn("content", provenance[0])
+        self.assertIsNone(D.custom_hook_provenance([]))
+        self.assertEqual(self._resolve([]), [])
+        self.assertIsNone(D.custom_hook_provenance(None))
+
+    def test_script_growth_after_the_exists_check_is_bounded(self):
+        # The size cap is enforced by the read itself (at most max+1 bytes are
+        # taken), so a file rewritten past the cap after the exists check can
+        # never be pulled into memory whole.
+        grew = self.hook_dir / "grew.js"
+        grew.write_text("// small\n", encoding="utf-8")
+        cfg = {"frida": {"custom_hook_dirs": [str(self.hook_dir)],
+                         "max_custom_hook_bytes": 8}}
+        orig_open = Path.open
+        state = {"grown": False}
+
+        def _grow_then_open(path_self, *args, **kwargs):
+            if not state["grown"] and path_self == grew:
+                state["grown"] = True
+                with orig_open(grew, "w", encoding="utf-8") as fh:
+                    fh.write("// " + "x" * 64 + "\n")
+            return orig_open(path_self, *args, **kwargs)
+
+        with mock.patch.object(Path, "open", _grow_then_open):
+            with self.assertRaises(C.StageUnavailable) as ctx:
+                self._resolve([str(grew)], cfg=cfg)
+        self.assertIn("max_custom_hook_bytes", str(ctx.exception))
+
+    def test_file_rewritten_after_resolution_cannot_change_the_delivered_script(self):
+        # The content is pinned at resolve time, so the recorded SHA-256 always
+        # describes the bytes that reach the device.
+        records = self._resolve([str(self.hook)])
+        original_hash = records[0]["sha256"]
+        self.hook.write_text("/*REWRITTEN-AFTER-RESOLVE*/\n", encoding="utf-8")
+        js, loaded = D.load_scripts(["01_crypto"], {}, custom=records)
+        self.assertIn(self.MARKER, js)
+        self.assertNotIn("REWRITTEN-AFTER-RESOLVE", js)
+        self.assertEqual(records[0]["sha256"], original_hash)
+        self.assertIn("custom:my_hook.js", loaded)
+
+    def test_custom_hooks_are_only_ever_data_on_the_host(self):
+        # Content that would abort any JS engine must assemble without any
+        # host-side evaluation: the resolver and loader read and concatenate
+        # text, nothing more.
+        crash = self.hook_dir / "crash.js"
+        crash.write_text("throw new Error('host-must-never-run-this');\n", encoding="utf-8")
+        records = self._resolve([str(crash)])
+        js, loaded = D.load_scripts([], {}, custom=records)
+        self.assertIn("host-must-never-run-this", js)
+        self.assertEqual(loaded[-1], "custom:crash.js")
+        # The hook module's source never spawns a process or evaluates JS.
+        source = (ROOT / "audit" / "lib" / "dynamic" / "common.py").read_text()
+        for forbidden in ("subprocess", "eval(", "exec(", "os.system"):
+            self.assertNotIn(forbidden, source)
+
+    def test_duplicate_and_builtin_requests_load_once(self):
+        records = self._resolve([str(self.hook), str(self.hook)])
+        self.assertEqual(len(records), 1)
+        builtin = D.resolve_custom_hooks(
+            [str(ROOT / "audit" / "frida" / "01_crypto.js")],
+            cfg={"frida": {"custom_hook_dirs": ["audit/frida"]}},
+        )
+        js, loaded = D.load_scripts(["01_crypto"], {}, custom=builtin)
+        self.assertEqual([n for n in loaded if str(n).startswith("custom:")], [])
+        # A bare string is one path, not an iterable of characters.
+        as_string = self._resolve(str(self.hook))
+        self.assertEqual([r["name"] for r in as_string], ["my_hook.js"])
+
+    def test_bootstrap_util_cannot_be_reloaded_as_a_custom_hook(self):
+        # _util.js re-initializes its top-level installer registry on
+        # evaluation: loading it again as a "custom" hook (after the built-ins
+        # registered) would wipe their registrations and make the session read
+        # as unmeasured.  The loaders must treat it as built-in payload.
+        util = D.resolve_custom_hooks(
+            [str(ROOT / "audit" / "frida" / "_util.js")],
+            cfg={"frida": {"custom_hook_dirs": ["audit/frida"]}},
+        )
+        js, loaded = D.load_scripts(["01_crypto"], {}, custom=util)
+        self.assertEqual([n for n in loaded if str(n).startswith("custom:")], [])
+        # The util still appears exactly once in the assembled bundle.
+        self.assertEqual(js.count("__INSTALLERS = []"), 1)
+
+    def test_load_scripts_order_keeps_util_opts_bridge_builtin_custom_boot(self):
+        records = self._resolve([str(self.hook)])
+        js, loaded = D.load_scripts(["01_crypto", "02_storage"], {"spoof": True},
+                                    custom=records)
+        parts = js.split("\n;\n")
+        opts_part = next(i for i, p in enumerate(parts) if p.startswith("globalThis.__SEC"))
+        bridge_part = next(i for i, p in enumerate(parts)
+                           if "defineProperty(globalThis, 'Java'" in p)
+        crypto_part = next(i for i, p in enumerate(parts)
+                           if "01_crypto.js - cipher/hash" in p)
+        storage_part = next(i for i, p in enumerate(parts) if "02_storage" in p)
+        custom_part = next(i for i, p in enumerate(parts) if self.MARKER in p)
+        boot_part = next(i for i, p in enumerate(parts)
+                         if "bootstrap (must run last)" in p)
+        self.assertEqual(
+            [0, opts_part, bridge_part, crypto_part, storage_part, custom_part, boot_part],
+            sorted([0, opts_part, bridge_part, crypto_part, storage_part, custom_part, boot_part]),
+        )
+        self.assertEqual(boot_part, len(parts) - 1, "the bootstrap must stay last")
+        self.assertEqual(
+            loaded, ["java-bridge", "01_crypto", "02_storage", "custom:my_hook.js"])
+
+    def test_runtime_state_stamps_provenance_into_findings(self):
+        # The driver's persisted runtime record carries the provenance, which
+        # is what the consolidated run manifest entry is built from.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td) / "dynamic"
+            records = self._resolve([str(self.hook)])
+            runtime_state = {"attach_requested": True}
+            prov = D.custom_hook_provenance(records)
+            if prov is not None:
+                runtime_state["custom_hooks"] = prov
+            D._persist(outdir, [], runtime_state=runtime_state)
+            doc = C.read_json(outdir / "findings.json")
+            stamped = doc["runtime"]["custom_hooks"]
+            self.assertEqual(stamped[0]["sha256"],
+                             hashlib.sha256(self.hook.read_bytes()).hexdigest())
+            self.assertNotIn("content", stamped[0])
+
+    def test_cli_accepts_repeatable_hook_flag_and_validates_empties(self):
+        p = A.build_parser()
+        for subcmd in ("dynamic", "all"):
+            parsed = p.parse_args([subcmd, "--hook", "a.js", "--hook", "b.js"])
+            self.assertEqual(parsed.hook, ["a.js", "b.js"])
+            parsed_none = p.parse_args([subcmd])
+            self.assertIsNone(parsed_none.hook)
+        # Empty values parse (the flag is a plain append) and are refused by
+        # the CLI validator before any stage runs.  The --apk must exist so
+        # the refusal is provably the hook check, not the earlier APK check;
+        # die() prints the reason to stderr and exits 2.
+        with tempfile.TemporaryDirectory() as td:
+            real_apk = Path(td) / "real.apk"
+            real_apk.write_bytes(b"PK\x03\x04")
+            for subcmd in ("dynamic", "all"):
+                parsed = p.parse_args([subcmd, "--apk", str(real_apk), "--hook", "   "])
+                with mock.patch.object(C, "err") as m_err:
+                    with self.assertRaises(SystemExit) as ctx:
+                        A._validate_cli_args(parsed)
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("--hook", " ".join(str(c.args[0]) for c in m_err.call_args_list))
+
+
 if __name__ == "__main__":
     unittest.main()

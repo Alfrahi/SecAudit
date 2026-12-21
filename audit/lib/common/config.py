@@ -205,6 +205,9 @@ KNOWN_CONFIG_SCHEMA = {
         "checksums": (dict,),
         "hooks": (list,),
         "spawn_timeout_sec": (int,),
+        "custom_hook_dirs": (list,),
+        "max_custom_hook_bytes": (int,),
+        "max_custom_hooks": (int,),
     },
     "scan": {
         "skip_thirdparty_paths": (list,),
@@ -305,6 +308,8 @@ KNOWN_CONFIG_SCHEMA = {
         "explain_score_in_report": (bool,),
         "include_comment_only": (bool,),
         "trust_legacy_artefacts": (bool,),
+        "analyst_review": (bool,),
+        "bundle_max_artefact_bytes": (int,),
     },
     # Assessment profiles for --coverage-profile: name -> profile definition.
     # The per-profile shape is validated below (required stage list, optional
@@ -717,6 +722,18 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"report.trust_legacy_artefacts expected bool, got {type(tla).__name__}"
                 )
+        if "analyst_review" in rep:
+            ar = rep["analyst_review"]
+            if not isinstance(ar, bool):
+                warnings.append(
+                    f"report.analyst_review expected bool, got {type(ar).__name__}"
+                )
+        if "bundle_max_artefact_bytes" in rep:
+            bmax = rep["bundle_max_artefact_bytes"]
+            if isinstance(bmax, bool) or not isinstance(bmax, int) or bmax <= 0:
+                warnings.append(
+                    f"report.bundle_max_artefact_bytes expected positive integer, got {bmax!r}"
+                )
 
     cache_cfg = cfg.get("cache")
     if isinstance(cache_cfg, dict):
@@ -803,6 +820,28 @@ def validate_config(cfg: dict) -> list[str]:
                 f"dynamic.max_events_per_hook ({max_hook}) is above dynamic.max_events "
                 f"({max_total}); it will be clamped to {max_total}"
             )
+
+    frida_cfg = cfg.get("frida")
+    if isinstance(frida_cfg, dict):
+        roots = frida_cfg.get("custom_hook_dirs")
+        if roots is not None:
+            if not isinstance(roots, list):
+                warnings.append(
+                    f"frida.custom_hook_dirs expected list, got {type(roots).__name__}"
+                )
+            else:
+                for entry in roots:
+                    if not isinstance(entry, str) or not entry.strip():
+                        warnings.append(
+                            f"frida.custom_hook_dirs entries must be non-empty directory paths, got {entry!r}"
+                        )
+        for fkey, fmin in (("max_custom_hook_bytes", 1), ("max_custom_hooks", 1)):
+            if fkey in frida_cfg and frida_cfg[fkey] is not None:
+                fval = frida_cfg[fkey]
+                if isinstance(fval, bool) or not isinstance(fval, int) or fval < fmin:
+                    warnings.append(
+                        f"frida.{fkey} expected positive integer, got {fval!r}"
+                    )
 
     # Assessment profiles: each entry needs a lowercase name and a non-empty
     # required-stage list; anything else in the record is free-form prose
@@ -932,7 +971,19 @@ def default_config() -> dict:
             "dex_max_total_bytes": 134217728,
             "dex_max_entries": 40,
         },
-        "frida": {"checksums": {}, "hooks": list(DEFAULT_FRIDA_HOOKS)},
+        "frida": {
+            "checksums": {},
+            "hooks": list(DEFAULT_FRIDA_HOOKS),
+            # Trusted roots a --hook custom Frida script may resolve inside
+            # (relative entries resolve against the toolkit root).  Custom
+            # hooks are device-side instrumentation only: the scripts are
+            # read as text, hashed into the run manifest, and concatenated
+            # into the agent bundle sent to the device — never executed on
+            # the host.
+            "custom_hook_dirs": ["audit/frida"],
+            "max_custom_hook_bytes": 262144,
+            "max_custom_hooks": 16,
+        },
         "scan": {
             "skip_thirdparty_paths": [],
             "thirdparty_weight": 0.5,
@@ -1147,6 +1198,14 @@ def default_config() -> dict:
             # running over them would mint new evidence labelled as this
             # target's, which no trust override should mint.
             "trust_legacy_artefacts": False,
+            # Opt-in rendering of the analyst review sidecar
+            # (work/<slug>/analyst_review.json): review verdicts annotate
+            # findings additively and never move the score, baseline, or gates.
+            "analyst_review": False,
+            # Per-artefact inclusion cap for evidence bundles; an oversized
+            # artefact is skipped and named in the bundle manifest's "skipped"
+            # list instead of being included or read unbounded into memory.
+            "bundle_max_artefact_bytes": 67108864,
         },
         # Assessment profiles: the shipped surface mirrors the code's built-ins
         # (lib/coverage.py BUILTIN_PROFILES) so an operator can copy and narrow

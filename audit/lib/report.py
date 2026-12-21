@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 
 # Module aliases kept available for callers that reach through the report
 # module (e.g. report.C.redact); the split submodules use the same objects.
+from . import analyst_review as AR
 from . import artifact_health as AH
 from . import assessment_context as AC
 from . import common as C
@@ -92,6 +93,7 @@ from .report_score import (
     partition_app_findings,
 )
 from .report_diff import (
+    DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES,
     compare_reports,
     export_evidence_bundle,
     format_compare_text,
@@ -121,6 +123,7 @@ from .report_render import (
     redact_finding,
     render,
     render_endpoint_section,
+    render_analyst_review_section,
     render_html,
     render_json,
     render_markdown,
@@ -662,6 +665,22 @@ def render_app(apk: Path, include_potential: bool = False,
     # evidence keep their previous report shape.
     endpoint_view = load_endpoint_evidence(slug, cfg=c)
     endpoint_section = RR.render_endpoint_section(endpoint_view)
+    # Analyst review sidecar (additive, opt-in): tester verdicts keyed by
+    # finding_id.  Loaded only when ``report.analyst_review`` is enabled, so
+    # reports for runs that never asked for review metadata stay byte-identical;
+    # loading it never mutates findings, the score, or the baseline — the
+    # renderers annotate only.
+    reviews: dict[str, dict] = {}
+    if bool(c.get("report.analyst_review", False)):
+        reviews = AR.load_analyst_reviews(app_base, cfg=c)
+    # Only §4's primary finding blocks carry per-finding review bullets; the
+    # section below must therefore account for every review not attached
+    # there — including verdicts recorded against suppressed, third-party,
+    # arbitrated, or Appendix-B findings, which would otherwise be invisible.
+    primary_ids = {str(f.get("finding_id") or "") for f in primary}
+    analyst_review_section = (
+        RR.render_analyst_review_section(reviews, primary_ids) if reviews else ""
+    )
     # The score's population is deliberately broader than §1's (leads and
     # third-party SDK findings carry weight); state the relationship next to
     # the score instead of leaving the reader to diff the numbers.  The
@@ -727,11 +746,16 @@ def render_app(apk: Path, include_potential: bool = False,
         **({"zap_capture": zap_capture} if zap_capture else {}),
         "framework": _framework_block(framework),
         "framework_limit": _framework_limit(framework, platform=platform_val),
-        "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",
+        "findings": "\n".join(
+            _block(f, i, cfg=c, review=reviews.get(str(f.get("finding_id") or "")))
+            for i, f in enumerate(primary, 1)
+        ) or "None.",
         "third_party": tp_section,
         "reachability_summary": reachability_summary,
         **({"endpoint_section": endpoint_section} if endpoint_section else {}),
         **({"endpoint_evidence": endpoint_view} if endpoint_view.get("has_evidence") else {}),
+        "analyst_review_section": analyst_review_section,
+        **({"analyst_reviews": [dict(rev) for _fid, rev in reviews.items()]} if reviews else {}),
         "third_party_limit": tp_limit,
         "static_limit": static_limit,
         "suppressed": sup_section,
@@ -1402,7 +1426,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     return ReportRunResult(0, outcomes)
 
 __all__ = [
-    "C", "CORR", "COV", "CE", "RC", "RM", "SC",
+    "C", "CORR", "COV", "CE", "RC", "RM", "SC", "AR",
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
@@ -1410,9 +1434,10 @@ __all__ = [
     "load_endpoint_evidence",
     "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
-    "render_endpoint_section",
+    "render_endpoint_section", "render_analyst_review_section",
     "render_html", "SarifValidationError", "SARIF_SCHEMA", "run", "build_json_report_doc",
     "compare_reports", "format_compare_text", "export_evidence_bundle",
+    "DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES",
     "explain_score", "format_explain_score_text",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",
     "_worst_severity", "_occurrence_count", "_clean_cell", "_format_weight",

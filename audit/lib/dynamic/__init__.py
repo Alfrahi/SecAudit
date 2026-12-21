@@ -59,20 +59,26 @@ from .. import schema as SC
 
 from .common import (
     PLATFORM_PROVIDERS,
+    DEFAULT_CUSTOM_HOOK_DIRS,
     DEFAULT_MAX_EVENTS,
     DEFAULT_MAX_EVENTS_PER_HOOK,
     EVENT_CAP_LIMIT,
+    MAX_CUSTOM_HOOK_BYTES,
+    MAX_CUSTOM_HOOKS,
     _APPEND_LOCK,
     _events_to,
     _persist,
     _provider_cache,
     _provider_failures,
     append_event,
+    custom_hook_provenance,
+    custom_hook_settings,
     drop_summary,
     event_caps,
     hook_runtime_states,
     platform_provider,
     register_platform_provider,
+    resolve_custom_hooks,
 )
 from .events import (
     _CONF_RANK,
@@ -166,6 +172,9 @@ __all__ = [
     "append_event", "drop_summary", "event_caps",
     "DEFAULT_MAX_EVENTS", "DEFAULT_MAX_EVENTS_PER_HOOK", "EVENT_CAP_LIMIT",
     "_APPEND_LOCK",
+    # Confined custom (operator-supplied) hook support.
+    "MAX_CUSTOM_HOOK_BYTES", "MAX_CUSTOM_HOOKS", "DEFAULT_CUSTOM_HOOK_DIRS",
+    "custom_hook_provenance", "custom_hook_settings", "resolve_custom_hooks",
     # Cross-platform event-classification contract.
     "PLATFORM_PROVIDERS", "platform_provider", "register_platform_provider",
     "_provider_cache", "_provider_failures",

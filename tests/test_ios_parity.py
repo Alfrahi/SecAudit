@@ -1,6 +1,7 @@
 """Unit & integration tests for opt-in iOS parity (.ipa, Info.plist, Mach-O, Entitlements, Frida)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import plistlib
 import shutil
@@ -4206,3 +4207,118 @@ class TestIosDynamicEventCaps(unittest.TestCase):
             self.assertEqual(rc, 0, rc)
             self.assertNotIn("event_truncation", findings,
                              "a session inside the caps is not a truncated one")
+
+
+class TestIosCustomHooks(unittest.TestCase):
+    """iOS custom hooks share the confined, hashed, device-only policy.
+
+    The resolver lives in the shared dynamic leaf (the iOS driver may not
+    import the Android driver), the scripts are appended after every built-in
+    iOS hook and before the bootstrap, and their provenance rides the same
+    persisted runtime record the Android driver uses.
+    """
+
+    MARKER = "/*IOS-CUSTOM-HOOK-PAYLOAD*/"
+
+    def setUp(self) -> None:
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.hook_dir = self.root / "ios-hooks"
+        self.hook_dir.mkdir()
+        self.hook = self.hook_dir / "my_ios_hook.js"
+        self.hook.write_text(self.MARKER + "\n", encoding="utf-8")
+        self.cfg = {"frida": {"custom_hook_dirs": [str(self.hook_dir)]}}
+
+    def tearDown(self) -> None:
+        self.td.cleanup()
+
+    def test_confinement_policy_is_shared_with_android(self):
+        with self.assertRaises(C.StageUnavailable):
+            D.resolve_custom_hooks([str(self.hook_dir / ".." / "x.js")], cfg=self.cfg)
+        with self.assertRaises(C.StageUnavailable):
+            D.resolve_custom_hooks([str(self.hook_dir / "missing.js")], cfg=self.cfg)
+        records = D.resolve_custom_hooks([str(self.hook)], cfg=self.cfg)
+        self.assertEqual(records[0]["sha256"],
+                         hashlib.sha256(self.hook.read_bytes()).hexdigest())
+        self.assertEqual(records[0]["content"], self.hook.read_text(encoding="utf-8"))
+
+    def test_custom_hooks_append_after_builtins_before_bootstrap(self):
+        records = D.resolve_custom_hooks([str(self.hook)], cfg=self.cfg)
+        bundle, loaded = IOS.load_ios_scripts(opts={}, include_objc_bridge=False,
+                                              custom=records)
+        self.assertIn("custom:my_ios_hook.js", loaded)
+        util_pos = bundle.find("function __send")
+        if util_pos < 0:
+            util_pos = 0
+        opts_pos = bundle.find("globalThis.__SEC")
+        keychain_pos = bundle.find("01_keychain")
+        custom_pos = bundle.find(self.MARKER)
+        boot_pos = bundle.rfind("// --- bootstrap (must run last) ---")
+        self.assertLess(util_pos, opts_pos, "the util bootstrap stays first")
+        self.assertLess(opts_pos, keychain_pos, "options stay before the hooks")
+        self.assertLess(keychain_pos, custom_pos, "custom hooks follow the built-ins")
+        self.assertLess(custom_pos, boot_pos, "the bootstrap stays last")
+
+    def test_builtin_ios_hook_is_not_loaded_twice(self):
+        builtin = D.resolve_custom_hooks(
+            [str(ROOT / "audit" / "frida" / "ios" / "01_keychain.js")],
+            cfg={"frida": {"custom_hook_dirs": ["audit/frida/ios"]}},
+        )
+        _bundle, loaded = IOS.load_ios_scripts(opts={}, include_objc_bridge=False,
+                                               custom=builtin)
+        self.assertEqual([n for n in loaded if str(n).startswith("custom:")], [])
+
+    def test_bootstrap_util_cannot_be_reloaded_as_a_custom_hook(self):
+        # _util_ios.js re-initializes its top-level state on evaluation, so a
+        # second copy as a "custom" hook must be skipped like a built-in.
+        util = D.resolve_custom_hooks(
+            [str(ROOT / "audit" / "frida" / "ios" / "_util_ios.js")],
+            cfg={"frida": {"custom_hook_dirs": ["audit/frida/ios"]}},
+        )
+        bundle, loaded = IOS.load_ios_scripts(opts={}, include_objc_bridge=False,
+                                              custom=util)
+        self.assertEqual([n for n in loaded if str(n).startswith("custom:")], [])
+        self.assertEqual(bundle.count("__IOS_INSTALLERS = []"), 1)
+
+    def test_provenance_matches_the_android_runtime_record_shape(self):
+        records = D.resolve_custom_hooks([str(self.hook)], cfg=self.cfg)
+        prov = D.custom_hook_provenance(records)
+        self.assertEqual(set(prov[0]), {"name", "path", "sha256", "bytes"})
+        self.assertNotIn("content", prov[0])
+
+    def test_driver_run_stamps_provenance_and_rejects_unsafe_paths(self):
+        # A mocked session: an unsafe --hook must fail the stage before any
+        # device work, and a valid one must stamp the persisted runtime record.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = C.Config({"paths": {"work": str(tmp / "work"),
+                                      "reports": str(tmp / "reports")},
+                            "frida": {"custom_hook_dirs": [str(self.hook_dir)]}})
+            ipa = tmp / "app.ipa"
+            ipa.write_bytes(b"PK\x03\x04ipa")
+
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 111
+            dev.attach.return_value = mock.MagicMock()
+            dev.attach.return_value.create_script.return_value = mock.MagicMock()
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                    mock.patch("time.sleep"):
+                with self.assertRaises(C.StageUnavailable):
+                    IOS.run_ios_dynamic([ipa], duration=0, cfg=cfg,
+                                        custom_hooks=[str(self.hook_dir / "nope.js")])
+                dev.spawn.assert_not_called()
+
+                good = self.hook_dir / "ok.js"
+                good.write_text("// ok\n", encoding="utf-8")
+                rc = IOS.run_ios_dynamic([ipa], duration=0, cfg=cfg,
+                                         custom_hooks=[str(good)])
+                self.assertEqual(rc, 0)
+            doc = C.read_json(tmp / "work" / "app" / "dynamic" / "findings.json")
+            stamped = doc["runtime"]["custom_hooks"]
+            self.assertEqual(stamped[0]["name"], "ok.js")
+            self.assertEqual(stamped[0]["sha256"],
+                             hashlib.sha256(good.read_bytes()).hexdigest())

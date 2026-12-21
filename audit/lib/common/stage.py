@@ -256,6 +256,12 @@ class StageResult:
     # network namespace ("netns") or with no namespace ("convention-only").
     # Absent for every other stage and for launches that never happened.
     network_isolation: str | None = None
+    # Dynamic-stage only: provenance (name, confined path, SHA-256, size) of
+    # the operator-supplied custom hook scripts loaded into the session.  The
+    # scripts are read and hashed by the driver before assembly, so these
+    # records describe the bytes actually delivered to the device.  Absent for
+    # every other stage and for runs that requested no custom hook.
+    custom_hooks: list[dict] | None = None
 
     def to_dict(self) -> dict:
         from .. import common as C
@@ -280,6 +286,8 @@ class StageResult:
             out["artefact_hashes"] = dict(self.artefact_hashes)
         if self.network_isolation is not None:
             out["network_isolation"] = str(self.network_isolation)
+        if self.custom_hooks is not None:
+            out["custom_hooks"] = [dict(h) for h in self.custom_hooks]
         return out
 
 
@@ -355,6 +363,7 @@ def record_stage_status(
     tool_versions: dict[str, str] | None = None,
     artefact_hashes: dict[str, str] | None = None,
     network_isolation: str | None = None,
+    custom_hooks: list[dict] | None = None,
     cfg: Config | dict | None = None,
 ) -> Path:
     """Write a per-stage status marker and update the consolidated run manifest."""
@@ -380,6 +389,7 @@ def record_stage_status(
         tool_versions=tool_versions,
         artefact_hashes=eff_hashes,
         network_isolation=network_isolation,
+        custom_hooks=custom_hooks,
         recorded_at=C.now_iso(),
     )
     with _locked_op(wd / ".manifest.lock", _MANIFEST_LOCK):

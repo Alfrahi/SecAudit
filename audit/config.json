@@ -86,7 +86,10 @@
       "14_ui_capture",
       "15_native_load",
       "16_analytics"
-    ]
+    ],
+    "custom_hook_dirs": ["audit/frida"],
+    "max_custom_hook_bytes": 262144,
+    "max_custom_hooks": 16
   },
   "scan": {
     "skip_thirdparty_paths": [
@@ -326,7 +329,9 @@
     "history_enabled": false,
     "explain_score_in_report": true,
     "include_comment_only": false,
-    "trust_legacy_artefacts": false
+    "trust_legacy_artefacts": false,
+    "analyst_review": false,
+    "bundle_max_artefact_bytes": 67108864
   },
   "coverage_profiles": {
     "android_static": {

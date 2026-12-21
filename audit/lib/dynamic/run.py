@@ -80,7 +80,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         no_clear: bool = False,
         exercise: str | None = None,
         proxy_engine: str = "zap",
-        attach: bool = False) -> int:
+        attach: bool = False,
+        custom_hooks: list[str] | None = None) -> int:
     import frida  # type: ignore
     from .. import aab as AAB
     from .. import assessment_context as AC
@@ -88,6 +89,12 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     from .. import zap as Z
 
     c = C.as_config(cfg)
+    # Custom hooks are validated before any device work: an unsafe or unusable
+    # script must fail the stage fast (StageUnavailable -> not_run) instead of
+    # starting a session the operator believes carries their instrumentation.
+    custom_records = DYN.resolve_custom_hooks(custom_hooks, cfg=c)
+    if custom_records:
+        C.log("custom hooks: " + ", ".join(str(r.get("name") or "") for r in custom_records))
     effective_exercise = DYN._resolve_exercise_mode(exercise if exercise is not None else c.get("dynamic.exercise", "none"))
     clear_data = (not no_clear) and (not attach) and bool(c.get("dynamic.clear_data", True))
     if attach and not no_clear and bool(c.get("dynamic.clear_data", True)):
@@ -253,6 +260,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             js, hooks = DYN.load_scripts(
                 c.get("frida.hooks", DYN.DEFAULT_HOOKS),
                 opts=run_opts,
+                custom=custom_records,
             )
             C.log(f"loaded hooks: {', '.join(hooks)}")
 
@@ -535,6 +543,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 # this (an unpin acceptance never reads as a baseline one).
                 "hook_mode": "unpin" if (opts or {}).get("unpin") else "baseline",
             }
+            # Provenance of any operator-supplied hook loaded into this
+            # session: name, confined path, SHA-256, and size, persisted under
+            # findings.json's ``runtime`` block so the consolidated run
+            # manifest can carry the same records.
+            custom_prov = DYN.custom_hook_provenance(custom_records)
+            if custom_prov is not None:
+                runtime_state["custom_hooks"] = custom_prov
             try:
                 if use_mitmproxy:
                     from .. import mitmproxy_plugin as MP

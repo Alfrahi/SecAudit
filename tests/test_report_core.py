@@ -2221,5 +2221,72 @@ class TestDeduplicationLogging(unittest.TestCase):
             self.assertNotIn("penalty=", md_no_explain.split("### 1.1", 1)[0])
 
 
+class TestAnalystReviewSchema(unittest.TestCase):
+    """The vendored review sidecar schema matches the loader's accepted shape."""
+
+    SCHEMA = ROOT / "audit" / "schemas" / "analyst-review-v1.schema.json"
+
+    def _validator(self):
+        import jsonschema
+
+        schema = json.loads(self.SCHEMA.read_text(encoding="utf-8"))
+        jsonschema.Draft7Validator.check_schema(schema)
+        return jsonschema.Draft7Validator(schema)
+
+    def test_schema_accepts_every_document_the_loader_accepts(self):
+        validator = self._validator()
+        doc = {
+            "schema_version": "1.0",
+            "reviews": [{
+                "finding_id": "0123abcd",
+                "verdict": "confirmed_exploitable",
+                "status": "final",
+                "reviewer": "tester",
+                "date": "2026-12-20",
+                "exploitation_context": "context",
+                "notes": "notes",
+                "reproduction_steps": ["step"],
+                "evidence_references": ["dynamic/events.json"],
+            }],
+        }
+        validator.validate(doc)
+        for verdict in ("confirmed", "not_exploitable", "false_positive", "needs_more_info"):
+            doc["reviews"][0]["verdict"] = verdict
+            validator.validate(doc)
+        # A minimal entry the loader keeps is also schema-valid.
+        validator.validate({"schema_version": "1.0",
+                            "reviews": [{"finding_id": "f", "verdict": "confirmed"}]})
+
+    def test_schema_rejects_documents_the_loader_drops(self):
+        import jsonschema
+
+        validator = self._validator()
+        for bad in (
+            {"reviews": []},                                        # no schema_version
+            {"schema_version": "2.0", "reviews": []},               # unknown version
+            {"schema_version": "1.0"},                              # no reviews list
+            {"schema_version": "1.0", "reviews": [{"verdict": "confirmed"}]},
+            {"schema_version": "1.0", "reviews": [{"finding_id": "f"}]},
+            {"schema_version": "1.0", "reviews": [{"finding_id": "f", "verdict": "sure"}]},
+            {"schema_version": "1.0", "reviews": [{"finding_id": "f", "verdict": "confirmed",
+                                                   "status": "published"}]},
+            {"schema_version": "1.0", "reviews": [{"finding_id": "f", "verdict": "confirmed",
+                                                   "date": "20-12-2026"}]},
+            {"schema_version": "1.0", "reviews": [{"finding_id": "f", "verdict": "confirmed",
+                                                   "unexpected": True}]},
+        ):
+            with self.assertRaises(jsonschema.ValidationError):
+                validator.validate(bad)
+
+    def test_loader_and_schema_agree_on_the_verdict_vocabulary(self):
+        # The module's runtime vocabulary is the schema's enum: neither side
+        # may drift from the other.
+        schema = json.loads(self.SCHEMA.read_text(encoding="utf-8"))
+        enum = schema["definitions"]["review"]["properties"]["verdict"]["enum"]
+        self.assertEqual(sorted(enum), sorted(R.AR.VERDICTS))
+        self.assertEqual(schema["definitions"]["review"]["properties"]["status"]["enum"],
+                         list(R.AR.REVIEW_STATUSES))
+
+
 if __name__ == "__main__":
     unittest.main()

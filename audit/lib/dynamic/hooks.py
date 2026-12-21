@@ -127,7 +127,18 @@ def _find_bridge() -> Path | None:
 BRIDGE = _find_bridge()
 
 
-def load_scripts(names: list[str], opts: dict | None = None) -> tuple[str, list[str]]:
+def load_scripts(names: list[str], opts: dict | None = None,
+                 *, custom: list[dict] | None = None) -> tuple[str, list[str]]:
+    """Assemble the Android Frida agent bundle in bootstrap order.
+
+    ``custom`` carries records from ``DYN.resolve_custom_hooks`` (validated,
+    already-read operator scripts); they are appended after every built-in
+    hook and always before the ``__boot()`` bootstrap, so a custom script
+    sees the same ``_util``/``__SEC``/Java-bridge environment the built-ins
+    do and can never reorder the bootstrap.  The content comes from the
+    resolver's single read, so the provenance hash recorded for the run is
+    the hash of the bytes actually sent to the device.
+    """
     parts, loaded = [], []
     util = (DYN.HOOK_DIR / "_util.js").read_text()
     parts.append(util)
@@ -141,13 +152,36 @@ def load_scripts(names: list[str], opts: dict | None = None) -> tuple[str, list[
         loaded.append("java-bridge")
     else:
         parts.append("send({hook:'_util', data:{event:'java_bridge_missing'}});")
+    builtin_paths: set[str] = set()
+    # The bootstrap utility is part of the built-in payload even though it is
+    # not a hook *name*: re-evaluating it as a "custom" hook would reset its
+    # top-level state (the installer registry) mid-bundle and leave the agent
+    # reporting zero installers.
+    util_p = DYN.HOOK_DIR / "_util.js"
+    if util_p.exists():
+        try:
+            builtin_paths.add(str(util_p.resolve()))
+        except OSError:
+            pass
     for n in names:
         p = DYN.HOOK_DIR / f"{n}.js"
         if p.exists():
             parts.append(p.read_text())
             loaded.append(n)
+            try:
+                builtin_paths.add(str(p.resolve()))
+            except OSError:
+                pass
         else:
             C.warn(f"hook not found: {p}")
+    for rec in custom or []:
+        if not isinstance(rec, dict) or not str(rec.get("content") or ""):
+            continue
+        if str(rec.get("path") or "") in builtin_paths:
+            C.info(f"custom hook {rec.get('name')} is already a built-in hook; skipped")
+            continue
+        parts.append(str(rec["content"]))
+        loaded.append(f"custom:{rec.get('name')}")
     parts.append("\n// bootstrap (must run last)\n"
                  "try { __boot(); } catch (e) { send({hook:'_util', data:{event:'boot_error', msg:String(e)}}); }\n")
     return "\n;\n".join(parts), loaded
