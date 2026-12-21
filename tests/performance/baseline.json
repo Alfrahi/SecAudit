@@ -1,0 +1,242 @@
+{
+  "captured_at": "2026-12-21T23:46:22Z",
+  "dynamic": "excluded",
+  "families": {
+    "calibration-fixtures": {
+      "apps": {
+        "com.secaudit.fixture": {
+          "apk": "apks/sec-fixture-vuln.apk",
+          "sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301"
+        },
+        "com.secaudit.fixture.clean": {
+          "apk": "apks/sec-fixture-clean.apk",
+          "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834"
+        },
+        "com.secaudit.fixture.obfuscated": {
+          "apk": "apks/sec-fixture-obfuscated.apk",
+          "sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab"
+        },
+        "com.secaudit.fixture.v1only": {
+          "apk": "apks/sec-fixture-v1only.apk",
+          "sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8"
+        }
+      },
+      "cold": {
+        "peak_rss_kb": {
+          "max": 851468.0,
+          "p50": 662628.0,
+          "p95": 850989.2
+        },
+        "rates": {
+          "error": 0,
+          "partial": 20,
+          "smali_fallback": 5,
+          "timeout": 0
+        },
+        "runs": 20,
+        "scan_bytes": {
+          "crossplatform_opaque_bytes": null,
+          "crossplatform_scanned_bytes": null,
+          "crossplatform_total_bytes": null,
+          "native_libraries_scanned": 0.0
+        },
+        "stages": {
+          "apkid": {
+            "durations": {
+              "max": 0.49,
+              "p50": 0.33,
+              "p95": 0.39
+            },
+            "worst_status": "ok"
+          },
+          "inventory": {
+            "durations": {
+              "max": 0.28,
+              "p50": 0.22,
+              "p95": 0.28
+            },
+            "worst_status": "ok"
+          },
+          "mobsf": {
+            "durations": {
+              "max": 0.25,
+              "p50": 0.16,
+              "p95": 0.24
+            },
+            "worst_status": "ok"
+          },
+          "report": {
+            "durations": {
+              "max": 0.73,
+              "p50": 0.52,
+              "p95": 0.7
+            },
+            "worst_status": "ok"
+          },
+          "sbom": {
+            "durations": {
+              "max": 0.08,
+              "p50": 0.07,
+              "p95": 0.08
+            },
+            "worst_status": "ok"
+          },
+          "sca": {
+            "durations": {
+              "max": 4.9,
+              "p50": 3.84,
+              "p95": 4.04
+            },
+            "worst_status": "partial"
+          },
+          "static": {
+            "durations": {
+              "max": 4.63,
+              "p50": 2.15,
+              "p95": 3.35
+            },
+            "worst_status": "ok"
+          }
+        },
+        "total_duration_sec": {
+          "max": 11.23,
+          "p50": 6.97,
+          "p95": 8.94
+        },
+        "work_disk_bytes": {
+          "max": 3043949.0,
+          "p50": 1737442.5,
+          "p95": 3043949.0
+        }
+      },
+      "dynamic": "excluded",
+      "role": "calibration",
+      "status": "measured",
+      "warm": {
+        "peak_rss_kb": {
+          "max": 531580.0,
+          "p50": 486146.0,
+          "p95": 517846.8
+        },
+        "rates": {
+          "error": 0,
+          "partial": 20,
+          "smali_fallback": 5,
+          "timeout": 0
+        },
+        "runs": 20,
+        "scan_bytes": {
+          "crossplatform_opaque_bytes": null,
+          "crossplatform_scanned_bytes": null,
+          "crossplatform_total_bytes": null,
+          "native_libraries_scanned": 0.0
+        },
+        "stages": {
+          "apkid": {
+            "durations": {
+              "max": 0.43,
+              "p50": 0.33,
+              "p95": 0.43
+            },
+            "worst_status": "ok"
+          },
+          "inventory": {
+            "durations": {
+              "max": 0.27,
+              "p50": 0.22,
+              "p95": 0.25
+            },
+            "worst_status": "ok"
+          },
+          "mobsf": {
+            "durations": {
+              "max": 0.22,
+              "p50": 0.17,
+              "p95": 0.21
+            },
+            "worst_status": "ok"
+          },
+          "report": {
+            "durations": {
+              "max": 0.71,
+              "p50": 0.54,
+              "p95": 0.68
+            },
+            "worst_status": "ok"
+          },
+          "sbom": {
+            "durations": {
+              "max": 0.1,
+              "p50": 0.07,
+              "p95": 0.08
+            },
+            "worst_status": "ok"
+          },
+          "sca": {
+            "durations": {
+              "max": 4.28,
+              "p50": 3.93,
+              "p95": 4.22
+            },
+            "worst_status": "partial"
+          },
+          "static": {
+            "durations": {
+              "max": 0.21,
+              "p50": 0.13,
+              "p95": 0.2
+            },
+            "worst_status": "ok"
+          }
+        },
+        "total_duration_sec": {
+          "max": 5.94,
+          "p50": 5.24,
+          "p95": 5.93
+        },
+        "work_disk_bytes": {
+          "max": 3043937.0,
+          "p50": 1737428.5,
+          "p95": 3043935.1
+        }
+      }
+    },
+    "production-scale": {
+      "reason": "no measured capture - gate not armed (a capture must run this family on the fixed host first)",
+      "role": "production-scale",
+      "status": "pending"
+    }
+  },
+  "gate": {
+    "p95_regression_fraction": 0.2,
+    "proposed": true
+  },
+  "host": {
+    "cores": 20,
+    "cpu": "12th Gen Intel(R) Core(TM) i9-12900H",
+    "kernel": "6.12.0-160000.42-default",
+    "python": "3.13.16",
+    "ram_gb": 31.0,
+    "system": "Linux x86_64"
+  },
+  "iterations": {
+    "cold": 5,
+    "warm": 5
+  },
+  "manifest_iterations": {
+    "cold": 5,
+    "warm": 5
+  },
+  "manifest_sha256": "cd09158b9e8f1c7abc02ff0288b70e9f83ac1df79e61aa4f0cb00153203294e3",
+  "mobsf": {
+    "cold_warm_separated": true,
+    "note": "MobSF re-serves its own previous scan of the same APK: the work-tree reset cannot clear the server-side scan cache, so the mobsf cold medians here are cached re-scans unless the operator empties that cache first (recreate the container or clear its scan store) before the capture. Cold/warm are still recorded separately, and the caveat travels with every baseline."
+  },
+  "schema": "performance-baseline-v1",
+  "tools": {
+    "apktool": "3.0.3",
+    "dependency-check": "13.0.0",
+    "jadx": "1.5.6",
+    "zap": "2.17.0"
+  }
+}

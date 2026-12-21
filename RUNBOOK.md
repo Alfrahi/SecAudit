@@ -550,3 +550,39 @@ not exercise.
 * The local checkout was one commit ahead of the published tip at drill time
   (a type-annotation-only promotion touching no pipeline path), so the drill
   reflects exactly what any machine cloning the repository receives today.
+
+## 11. Fixed performance host (design record, 2026-12-22)
+
+The family performance gate (`.github/workflows/perf-snapshot.yml`) needs the
+same kind of pre-provisioned self-hosted runner as the dynamic workflow (§9),
+but with the label **`perf`** instead of `emulator` — a fixed machine whose
+identity is what makes the committed baselines comparable. Register it exactly
+as in §9.2 (repo-scoped, `workflow_dispatch` + scheduled triggers only, never
+`pull_request`), with `runs-on: [self-hosted, perf]` instead of the emulator
+label, and keep the §5 workspace bring-up on it. It needs **no emulator and no
+GitHub secrets**; the MobSF container (§6) must be up because the measured
+pipeline includes the `mobsf` stage.
+
+What the job runs, in order (see audit/README.md → "Continuous assessment"):
+
+1. `observe_snapshot.py --perf` — fresh four-fixture perf medians (runs the
+   pipeline itself);
+2. `observe_snapshot.py --check` — gates the artifacts against the committed
+   snapshot (before the re-align step, which would otherwise make the check
+   vacuous);
+3. `observe_snapshot.py` — re-aligns the snapshot for the review artifact;
+4. `perf_capture.py --out work/perf-fresh.json --against
+   tests/performance/baseline.json` — the family capture (five cold + five
+   warm runs per measured app in `tests/performance/manifest.json`) and the
+   reviewed-regression gate (p95 beyond the baseline's proposed fraction, any
+   new stage timeout, a config-budget violation), which refuses a
+   host/toolchain/plan mismatch as a re-capture request (exit 2) instead of
+   comparing across environments.
+
+Host-relative, by design: after changing the host, toolchain or the measured
+app set, re-capture and commit the new baseline in a reviewed change —
+`perf_capture.py` refuses to compare when the recorded identity
+(cores/CPU/RAM/kernel/tool versions, iteration counts, manifest digest)
+differs. Committed baselines carry that identity next to every number, and a
+family without a measured baseline has no gate ("not armed", exit 0) — no
+performance claim is made before measurement.

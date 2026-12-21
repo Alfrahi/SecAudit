@@ -1,0 +1,117 @@
+{
+  "schema": "performance-manifest-v1",
+  "description": "Fixed-host cold/warm performance measurement plan. Each measured family records the real pipeline distributions (p50/p95/max wall-clock, peak process-tree RSS, end-of-run target work-directory size, scanned/opaque bytes, timeout/partial/error/fallback rates) for the stages it declares; a pending family is honestly unmeasured and has no gate. Numbers are committed only after an actual capture on the fixed host, next to the host/toolchain identity that produced them.",
+  "reset_procedure": [
+    "./sec-audit clean --yes --apk <apk> --work-dir <work-dir> (reclaims the target's intermediates and decode-cache entry)",
+    "delete <work-dir>/<package>/dynamic/ recursively (clean deliberately keeps it; preserved dynamic findings would re-render into the measured run)",
+    "delete <work-dir>/<package>/*.status.json (orphan markers would be read into the fresh run manifest as stages that ran)",
+    "delete <work-dir>/<package>/run_manifest.json (the measured run must write it fresh)"
+  ],
+  "iterations": {
+    "cold": 5,
+    "warm": 5
+  },
+  "mobsf": {
+    "cold_warm_separated": true,
+    "note": "MobSF re-serves its own previous scan of the same APK: the work-tree reset cannot clear the server-side scan cache, so the mobsf cold medians here are cached re-scans unless the operator empties that cache first (recreate the container or clear its scan store) before the capture. Cold/warm are still recorded separately, and the caveat travels with every baseline."
+  },
+  "dynamic": {
+    "default": "excluded",
+    "note": "the device-less pipeline never runs dynamic; a capture that measures it records the outcome under a separate never-gated key instead of folding device timing into host distributions"
+  },
+  "proposals": {
+    "p95_regression_fraction": 0.2,
+    "note": "PROPOSED thresholds, not a measured current tolerance: once a baseline is committed, a stage or total p95 above (1 + 0.2) x the baseline p95, any new stage timeout, or a stage p95 above its config.json budget is reported as a reviewed regression (exit 3). The threshold is recorded inside every baseline the capture writes, so a gate always flags at the threshold its numbers were committed with."
+  },
+  "families": [
+    {
+      "name": "calibration-fixtures",
+      "role": "calibration",
+      "status": "measured",
+      "description": "The four tracked synthetic fixtures: small, purpose-built apps whose distributions prove the measurement plumbing and arm the gate mechanics. They are NOT production-scale performance evidence - the production-scale family below stays pending until realistic apps are actually measured.",
+      "characteristics": [
+        "synthetic",
+        "small",
+        "pinned-sha256"
+      ],
+      "stages": [
+        "inventory",
+        "static",
+        "apkid",
+        "sca",
+        "sbom",
+        "mobsf",
+        "report"
+      ],
+      "apps": [
+        {
+          "apk": "apks/sec-fixture-vuln.apk",
+          "sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
+          "package": "com.secaudit.fixture",
+          "build": {
+            "builder": "audit/fixtures/build_testapk.sh vuln",
+            "min_sdk": 24,
+            "target_sdk": 30,
+            "notes": "deliberately vulnerable synthetic fixture exercising core rule detections"
+          }
+        },
+        {
+          "apk": "apks/sec-fixture-clean.apk",
+          "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+          "package": "com.secaudit.fixture.clean",
+          "build": {
+            "builder": "audit/fixtures/build_testapk.sh clean",
+            "min_sdk": 24,
+            "target_sdk": 35,
+            "notes": "well-written synthetic baseline verifying scanner precision"
+          }
+        },
+        {
+          "apk": "apks/sec-fixture-v1only.apk",
+          "sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+          "package": "com.secaudit.fixture.v1only",
+          "build": {
+            "builder": "audit/fixtures/build_testapk.sh v1only",
+            "min_sdk": 24,
+            "target_sdk": 29,
+            "notes": "vulnerable sources rebuilt with bundled JNI libraries and legacy v1-only signing"
+          }
+        },
+        {
+          "apk": "apks/sec-fixture-obfuscated.apk",
+          "sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+          "package": "com.secaudit.fixture.obfuscated",
+          "build": {
+            "builder": "audit/fixtures/build_testapk.sh obfuscated",
+            "min_sdk": 24,
+            "target_sdk": 30,
+            "notes": "corrupted DEX signature forcing the apktool smali fallback"
+          }
+        }
+      ]
+    },
+    {
+      "name": "production-scale",
+      "role": "production-scale",
+      "status": "pending",
+      "description": "Realistic large apps for the actual performance gate: multidex method counts, many third-party SDK packages, large native libraries, real cross-platform runtime artifacts (React Native / Flutter / Unity / .NET), and noisy finding volumes. Synthetic or explicitly authorized apps only - never a client APK. Build the fixtures, extend this family with pinned sha256 entries, flip it to measured, capture on the fixed host, and only then commit distributions and arm the gate.",
+      "characteristics": [
+        "multidex",
+        "many-sdk-packages",
+        "large-native-libraries",
+        "cross-platform-artifacts",
+        "noisy-findings"
+      ],
+      "stages": [
+        "inventory",
+        "static",
+        "apkid",
+        "sca",
+        "sbom",
+        "mobsf",
+        "report"
+      ],
+      "apps": []
+    }
+  ]
+}

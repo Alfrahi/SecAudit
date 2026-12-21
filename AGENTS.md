@@ -108,7 +108,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2729 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2809 passed,
   9 skipped (~5 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -605,6 +605,22 @@ discrepancy and fix the right doc — don't silently pick one.
   floors `mobsf` at 30s, so a cache-warm baseline cannot turn the first
   cold scan after a container recreate into a false regression.  The reset
   must drop `dynamic/` or preserved dynamic findings leak into the counts.
+- Family performance distributions (five cold + five warm runs per app) are
+  measured by `scripts/perf_capture.py` against the plan in
+  `tests/performance/manifest.json`; the committed
+  `tests/performance/baseline.json` carries p50/p95/max, process-tree RSS and
+  target-work-directory disk per stage and mode next to the host/toolchain
+  identity.
+  Non-obvious: the gate refuses to compare when identity, iteration counts or
+  the manifest digest differ (exit 2, re-capture — never a false regression);
+  a family without a measured baseline is "not armed" (exit 0, a named note —
+  no invented numbers); a new stage `timeout` always blocks (exit 3); the p95
+  fraction is *proposed*, recorded inside the baseline it compares; cold/warm
+  (and therefore MobSF's cache-hit caveat) never mix; capture mode reuses the
+  four-fixture reset via `observe_snapshot`, so the same `clean`-preserves-
+  markers gotcha applies. The scheduled `perf-snapshot` workflow runs the
+  fresh snapshots and the gate on the fixed `perf`-labelled runner (RUNBOOK
+  §11) and never on push/PR.
 
 ## Security boundaries
 

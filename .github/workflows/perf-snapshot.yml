@@ -1,0 +1,127 @@
+# Fixed-host performance snapshot + gate (design record in RUNBOOK.md §11).
+#
+# Runs ONLY on the self-hosted, perf-labelled runner documented in RUNBOOK.md
+# §11: the fixed host whose identity (cores/CPU/RAM/kernel/toolchain) the
+# committed baselines record.  Performance numbers are host-relative, so a
+# capture from any other machine is refused by the gate instead of compared
+# (exit 2, re-capture) - the runner label is what keeps the environment fixed.
+# The workspace must be pre-provisioned (tools/, .venv, .env, frida cache)
+# because this workflow deliberately provisions nothing - fetching the
+# toolchain would need a secret.  No GitHub secrets are read or required.
+# The checkout pins the default branch and disables both the workspace wipe
+# (clean: false - a clean checkout would delete tools/, .venv and .env from
+# the persistent workspace) and credential persistence.
+#
+# Never push- or PR-gated: a flaky performance capture must never gate a push
+# (same posture as device-smoke and pip-audit).  Two parts, in the documented
+# order (audit/README.md, "Continuous assessment"):
+#
+#   1. Fresh four-fixture operational snapshot: the perf capture runs the
+#      pipeline itself, --check gates the artifacts against the committed
+#      tests/observe/baseline.json (before the snapshot re-align step, which
+#      would otherwise make the check compare the artifacts against
+#      themselves), and the re-aligned snapshot is uploaded for review.
+#   2. Family performance capture: scripts/perf_capture.py measures every
+#      measured family in tests/performance/manifest.json (five cold + five
+#      warm runs per app) and gates the fresh document against
+#      tests/performance/baseline.json when one is committed.  Before the
+#      first measured baseline is committed the gate is honestly "not armed"
+#      (exit 0 with a named note) - no performance claim is made before
+#      measurement.
+#
+# Regression rules once a baseline exists: a stage/total p95 beyond the
+# baseline p95 plus the proposed fraction recorded IN the baseline, any new
+# stage timeout (always blocks), or a stage p95 above its config.json budget
+# - each reported as a reviewed regression (exit 3).  A fresh capture whose
+# host/toolchain/iteration identity differs from the committed baseline is a
+# re-capture request (exit 2), never a false regression.
+#
+# Artifact uploads are deliberately narrow: the two fresh measurement
+# documents only.  They carry no client data - the fixture packages are
+# reserved synthetic prefixes and the documents contain hashes, numbers and
+# host identity, never paths.  Aggregated workspace report files are excluded
+# on purpose: the persistent workspace may accumulate outputs from real
+# engagements, and only these two review documents may leave it.
+name: perf-snapshot
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 1 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  # One fixed host: a manual dispatch must queue behind the scheduled capture
+  # instead of racing it for the same machine.
+  group: perf-snapshot
+  cancel-in-progress: false
+
+jobs:
+  perf-snapshot:
+    # The fixed performance host registered per RUNBOOK.md §11 (pre-provisioned
+    # workspace, pinned toolchain, MobSF container up; §1/§2 record the host).
+    runs-on: [self-hosted, perf]
+    timeout-minutes: 180
+    steps:
+      - name: Check out the default branch (persistent workspace, no clean)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: main
+          clean: false
+          persist-credentials: false
+
+      - name: Print the host and toolchain identity
+        # The identity the baselines are attributed to must be visible in the
+        # job log: a drifted host shows up here before the gate refuses.
+        run: |
+          echo "kernel: $(uname -sr)"
+          echo "cpu: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed 's/^ *//')"
+          nproc
+          java -version
+
+      - name: Environment self-check
+        run: ./sec-audit preflight
+
+      - name: Fresh four-fixture perf capture (runs the pipeline)
+        # --perf runs the pipeline 3x cold per fixture and rewrites only the
+        # baseline's perf key; the committed fixtures section it gates against
+        # stays untouched, so the --check below stays non-vacuous.
+        run: |
+          .venv/bin/python scripts/observe_snapshot.py --perf
+
+      - name: Gate the four-fixture snapshot against the committed baseline
+        # Exit 3 fails the job on a documented regression; exit 2 on missing
+        # or corrupt artifacts also fails - a snapshot the gate cannot read
+        # must never pass silently, so every step stays blocking.  This
+        # runs BEFORE the re-align step: re-aligning first would overwrite
+        # the committed fixtures section and make the check compare the
+        # artifacts against themselves.
+        run: |
+          .venv/bin/python scripts/observe_snapshot.py --check
+
+      - name: Re-align the operational snapshot with the fresh artifacts
+        # Review copy only: the rewritten baseline is uploaded below so a
+        # maintainer can diff it, but nothing here is committed by the job.
+        run: |
+          .venv/bin/python scripts/observe_snapshot.py
+
+      - name: Capture family performance distributions
+        run: |
+          .venv/bin/python scripts/perf_capture.py \
+            --out work/perf-fresh.json \
+            --against tests/performance/baseline.json
+
+      # Triage evidence lands even on red runs; the job still fails - this is
+      # an artifact step, not error suppression.
+      - name: Upload the fresh measurement documents
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: perf-snapshot-artifacts
+          path: |
+            work/perf-fresh.json
+            tests/observe/baseline.json
+          if-no-files-found: warn
+          retention-days: 14

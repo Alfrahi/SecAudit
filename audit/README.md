@@ -3723,6 +3723,60 @@ versions by id rather than by line numbers that shift with every build.
   .venv/bin/python scripts/observe_snapshot.py --check         # exit 3 on regression
   ```
 
+* **Family performance distributions and gate:** `scripts/perf_capture.py`
+  measures what the medians above do not, per app family declared in
+  `tests/performance/manifest.json` (schema-validated, fail-closed): five
+  **cold** and five **warm** pipeline runs per app (the manifest documents the
+  reset procedure — the same one the four-fixture capture uses — and cold
+  runs reset while warm runs reuse the previous state), aggregated into
+  p50/p95/max per stage and total, peak child **process-tree RSS** (sampled
+  from `/proc`, the concurrent sum — the kernel's waited-children maximum
+  would understate a multi-process analyzer), the end-of-run size of the
+  **target's work directory** (bytes and file count — the shared decode cache
+  is bounded by `cache.max_bytes` and LRU-evicted, so it is not attributed per
+  run), **scanned/opaque byte**
+  coverage extracted from the run's `static.json` (`null` when a field was
+  never recorded — never 0), and **timeout/partial/error/smali-fallback
+  rates**.  Cold and warm are separate distributions by construction, so the
+  MobSF warm-cache caveat above applies to the `mobsf` medians within each
+  mode and travels with every baseline.  The capture writes one measurement
+  document (default `tests/performance/baseline.json`) carrying the
+  **host/toolchain identity** (cores/CPU/RAM/kernel/system/Python + resolved
+  tool versions), the iteration counts and the manifest digest it was planned
+  from, sanitized before it touches disk (every string through the canonical
+  redactor; absolute host paths and credential-shaped keys are refused, not
+  committed).  A family the manifest declares but has not measured is
+  recorded as *pending* — honestly unmeasured, never a number.  The gate
+  (`--check FRESH BASELINE`, or `--against` after a capture) enforces, per
+  family and per mode:
+
+  * a stage/total **p95 beyond the baseline p95 plus the *proposed* fraction
+    recorded in the baseline** (20% by default — a proposal pending measured
+    operating history, not a measured current tolerance) → exit 3, reviewed
+    regression;
+  * any **new stage `timeout`** → always exit 3, whatever the durations say;
+  * a stage p95 above its `config.json` **budget** (the enforcement ceiling)
+    → exit 3.
+
+  A fresh capture whose recorded identity (host, toolchain, iteration counts,
+  manifest digest) differs from the committed baseline is refused with a
+  **re-capture** request (exit 2) — foreign-host artifacts are never compared
+  as regressions.  A committed baseline that a fresh capture lacks, or a
+  malformed document, is also exit 2.  Before the first measured baseline is
+  committed the gate is **not armed** (exit 0 with a named note): no
+  performance claim is made before measurement.  Newly measured families and
+  fresh-only stages are notes for review, never failures.  The scheduled
+  `perf-snapshot` workflow (fixed self-hosted runner, RUNBOOK §11) runs the
+  fresh four-fixture snapshot above plus this capture, and gates both against
+  the committed baselines; it never runs on push or PR:
+
+  ```bash
+  .venv/bin/python scripts/perf_capture.py \
+      --out work/perf-fresh.json \
+      --against tests/performance/baseline.json   # capture + gate (0/2/3)
+  # review work/perf-fresh.json, then commit it as the new baseline to arm the gate
+  ```
+
 ## Emulator notes
 
 * Headless (`-no-window`) boots **crash** this emulator build (SIGSEGV in QEMU,
@@ -3959,7 +4013,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2729 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2809 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
