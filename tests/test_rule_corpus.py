@@ -364,9 +364,29 @@ class TestNativeRuleCorpus(unittest.TestCase):
             [_corpus_elf(dynsyms=(("__stack_chk_fail", False),))],
         ),
         "NATIVE-HARDENING-NO-FORTIFY": (
-            [_corpus_elf(dynsyms=(("__stack_chk_fail", False), ("strcpy", False), ("memcpy", False)))],
             [
-                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("__strcpy_chk", False), ("memcpy", False))),
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("strcpy", False), ("memcpy", False))),
+                # Mixed library: one imported fortified variant does not clear
+                # the unfortified import of a different function.
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("sprintf", False), ("__strcpy_chk", False))),
+                # A defined/exported *_chk symbol alone proves nothing about
+                # imports and must not clear the unfortified call.
+                _corpus_elf(
+                    dynsyms=(("__stack_chk_fail", False), ("strcpy", False)),
+                    symtab_symbols=(("my_custom_chk", True),),
+                ),
+            ],
+            [
+                # Fully fortified import set: no unfortified imports at all.
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("__strcpy_chk", False), ("__memcpy_chk", False))),
+                # Per-function pairing: each unfortified import ships its own
+                # imported fortified counterpart (the toolchain emits both when
+                # some call sites cannot be bounded).
+                _corpus_elf(dynsyms=(
+                    ("__stack_chk_fail", False),
+                    ("strcpy", False), ("__strcpy_chk", False),
+                    ("memcpy", False), ("__memcpy_chk", False),
+                )),
                 _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("helper", True))),
             ],
         ),

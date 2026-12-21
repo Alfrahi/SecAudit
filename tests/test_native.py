@@ -477,7 +477,8 @@ class TestNativeElfAnalysis(unittest.TestCase):
         assert unhard_info is not None and hard_info is not None
 
         unhard_ids = {h["rule_id"] for h in NAT.evaluate_elf(unhard_info)}
-        hard_ids = {h["rule_id"] for h in NAT.evaluate_elf(hard_info)}
+        hard_hits = NAT.evaluate_elf(hard_info)
+        hard_ids = {h["rule_id"] for h in hard_hits}
 
         self.assertTrue({
             "NATIVE-HARDENING-EXEC-STACK",
@@ -497,8 +498,19 @@ class TestNativeElfAnalysis(unittest.TestCase):
         self.assertNotIn("NATIVE-HARDENING-RPATH", hard_ids)
         self.assertNotIn("NATIVE-HARDENING-NOT-STRIPPED", hard_ids)
         self.assertNotIn("NATIVE-HARDENING-NO-CANARY", hard_ids)
-        self.assertNotIn("NATIVE-HARDENING-NO-FORTIFY", hard_ids)
         self.assertIn("NATIVE-JNI-EXPORT", hard_ids)
+
+        # The hardened build does emit __memcpy_chk for the bounded stack
+        # buffer, but the strcpy destination (a plain function parameter) has
+        # no knowable bound, so gcc still emits a plain strcpy call and the
+        # import table records it.  Fortify pairing therefore reports that one
+        # residual unfortified import instead of letting the __memcpy_chk
+        # symbol silence every unfortified import in the binary.
+        self.assertIn("__memcpy_chk", hard_info.imported_base_symbols)
+        self.assertIn("strcpy", hard_info.imported_base_symbols)
+        self.assertNotIn("__strcpy_chk", hard_info.imported_base_symbols)
+        fort_hit = next(h for h in hard_hits if h["rule_id"] == "NATIVE-HARDENING-NO-FORTIFY")
+        self.assertIn("without imported fortified counterpart (strcpy)", fort_hit["detail"])
 
     def test_mismatched_root_dir_and_non_dynamic_pie_edge_cases(self):
         # Mismatched root_dir must not raise ValueError; old-toolchain PIE (ET_DYN + PT_INTERP without DF_1_PIE)
@@ -540,6 +552,93 @@ class TestNativeElfAnalysis(unittest.TestCase):
         assert info is not None
         ids = {h["rule_id"] for h in NAT.evaluate_elf(info)}
         self.assertNotIn("NATIVE-HARDENING-NO-FORTIFY", ids)
+
+    def _fortify_hits(self, info: NAT.ElfInfo) -> list[dict]:
+        return [h for h in NAT.evaluate_elf(info) if h["rule_id"] == "NATIVE-HARDENING-NO-FORTIFY"]
+
+    def test_fortify_pairing_is_per_function_against_imported_symbols(self):
+        # Fortify evidence is paired per function from the import table only:
+        # one imported fortified variant must never globally clear unfortified
+        # imports of other functions, and a *_chk symbol that is only defined or
+        # exported locally never proves fortification at all.
+        # Mixed library: __strcpy_chk is imported while sprintf has no imported
+        # __sprintf_chk counterpart, so the unfortified sprintf import survives.
+        mixed = _build_synthetic_elf(
+            dyn_symbols=(("__stack_chk_fail", False), ("sprintf", False), ("__strcpy_chk", False)),
+        )
+        p_mixed = self._write_lib("arm64-v8a", "libmixed.so", mixed)
+        info_mixed = NAT.parse_elf(p_mixed, root_dir=self.lib_dir)
+        self.assertIsNotNone(info_mixed)
+        assert info_mixed is not None
+        hits = self._fortify_hits(info_mixed)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("without imported fortified counterpart (sprintf)", hits[0]["detail"])
+        self.assertIn("no imported __sprintf_chk counterpart", hits[0]["snippet"])
+        self.assertNotIn("strcpy", hits[0]["detail"])
+
+        # A foreign fortified import (for a different function) clears nothing.
+        foreign = _build_synthetic_elf(
+            dyn_symbols=(("__stack_chk_fail", False), ("strcpy", False), ("__memcpy_chk", False)),
+        )
+        p_foreign = self._write_lib("arm64-v8a", "libforeign.so", foreign)
+        info_foreign = NAT.parse_elf(p_foreign, root_dir=self.lib_dir)
+        self.assertIsNotNone(info_foreign)
+        assert info_foreign is not None
+        hits = self._fortify_hits(info_foreign)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("(strcpy)", hits[0]["detail"])
+
+        # A defined/exported *_chk symbol alone (symtab, never imported) also
+        # leaves the unfortified import reported.
+        local = _build_synthetic_elf(
+            dyn_symbols=(("__stack_chk_fail", False), ("strcpy", False)),
+            symtab_symbols=(("my_custom_chk", True),),
+        )
+        p_local = self._write_lib("arm64-v8a", "liblocalchk.so", local)
+        info_local = NAT.parse_elf(p_local, root_dir=self.lib_dir)
+        self.assertIsNotNone(info_local)
+        assert info_local is not None
+        self.assertIn("my_custom_chk", info_local.all_base_symbols)
+        hits = self._fortify_hits(info_local)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("(strcpy)", hits[0]["detail"])
+
+        # Quiet negatives: a fully fortified import set, and an unfortified
+        # import whose own fortified counterpart is imported with it (the
+        # toolchain emits both when some call sites cannot be bounded).
+        for name, syms in (
+            ("libfullyfortified.so", (
+                ("__stack_chk_fail", False), ("__memcpy_chk", False), ("__strcpy_chk", False), ("__sprintf_chk", False),
+            )),
+            ("libpaired.so", (
+                ("__stack_chk_fail", False), ("strcpy", False), ("__strcpy_chk", False),
+                ("memcpy", False), ("__memcpy_chk", False),
+            )),
+        ):
+            with self.subTest(lib=name):
+                raw = _build_synthetic_elf(dyn_symbols=syms)
+                p = self._write_lib("arm64-v8a", name, raw)
+                info = NAT.parse_elf(p, root_dir=self.lib_dir)
+                self.assertIsNotNone(info)
+                assert info is not None
+                self.assertEqual(self._fortify_hits(info), [])
+
+        # When an unfortified import is reported alongside a paired sibling,
+        # the finding discloses the pairing instead of silently dropping it.
+        disclosed = _build_synthetic_elf(
+            dyn_symbols=(
+                ("__stack_chk_fail", False), ("sprintf", False),
+                ("strcpy", False), ("__strcpy_chk", False),
+            ),
+        )
+        p_disc = self._write_lib("arm64-v8a", "libdisclosed.so", disclosed)
+        info_disc = NAT.parse_elf(p_disc, root_dir=self.lib_dir)
+        self.assertIsNotNone(info_disc)
+        assert info_disc is not None
+        hits = self._fortify_hits(info_disc)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("(sprintf)", hits[0]["detail"])
+        self.assertIn("paired with their imported __*_chk variant: strcpy", hits[0]["detail"])
 
     def test_crafted_sh_link_and_unresolved_dynsym_guards(self):
         # Pointing SHT_SYMTAB.sh_link at a non-SHT_STRTAB section (.dynamic) must not forge Java_* names.

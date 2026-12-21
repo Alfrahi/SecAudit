@@ -756,14 +756,24 @@ def findings_from_analyses(
     apk_name: str,
     *,
     limit: int = DEFAULT_MAX_FINDINGS,
+    timed_out: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Convert per-library Rizin inspection dicts into raw SecAudit findings + metadata."""
+    """Convert per-library Rizin inspection dicts into raw SecAudit findings + metadata.
+
+    ``timed_out`` carries member paths the engine never produced output for
+    (per-library or stage timeout); they count as unverified output so a
+    timeout-degraded run is disclosed, never read as a clean negative.
+    """
     raw_findings: list[dict[str, Any]] = []
     by_key: dict[tuple[str, str], dict[str, Any]] = {}
     rizin_version = ""
     inspected_metadata: list[dict[str, Any]] = []
     parse_errors = 0
     scanner_errors: list[str] = []
+    # Libraries whose engine output could not be characterized against the
+    # expected ``ij;iij`` structure (recognized info block + imports list).
+    unverified_libraries: list[str] = []
+    timed_out_libraries = [str(m) for m in (timed_out or [])]
 
     def _add(item: dict[str, Any]) -> None:
         entity = item.get("entity") if isinstance(item.get("entity"), dict) else {}
@@ -791,6 +801,7 @@ def findings_from_analyses(
             parse_errors += 1
             msg = C.redact(str(entry["scanner_error"]))[:220]
             scanner_errors.append(msg)
+            unverified_libraries.append(member_path)
             C.warn(f"rizin: {msg}")
             continue
 
@@ -826,6 +837,13 @@ def findings_from_analyses(
         bin_info = info.get("bin") if isinstance(info.get("bin"), dict) else info
         if not rizin_version and core_info.get("version"):
             rizin_version = str(core_info.get("version") or "").strip()[:32]
+
+        # A response counts as characterized only when both halves of the
+        # ``ij;iij`` contract arrived: an info block with engine facts and an
+        # imports list (possibly empty — a genuine no-import negative).  A
+        # missing half is partial output, never a silent negative.
+        if not info or not isinstance(entry.get("imports"), list):
+            unverified_libraries.append(member_path)
 
         inspected_metadata.append(
             {
@@ -884,6 +902,62 @@ def findings_from_analyses(
                 }
             )
 
+    # Output conformance: a run whose libraries all characterized cleanly
+    # (complete ij;iij structure with engine-version evidence) may legitimately
+    # report zero findings.  Scanner errors, responses missing half of the
+    # expected structure, or a run with no engine-version evidence at all must
+    # never read as a clean bill, so they are recorded in metadata *and* emitted
+    # as an explicit finding.  The structure is only *required* where a
+    # supported-version contract establishes it; an unknown version is disclosed
+    # rather than rejected so valid output from an unrecorded engine still lands.
+    if unverified_libraries or timed_out_libraries or (lib_results and not rizin_version):
+        reasons: list[str] = []
+        if scanner_errors:
+            reasons.append(f"{len(scanner_errors)} scanner error(s)")
+        if unverified_libraries:
+            reasons.append(
+                f"{len(unverified_libraries)} library/libraries without a verifiable ij;iij output structure"
+            )
+        if timed_out_libraries:
+            reasons.append(
+                f"{len(timed_out_libraries)} library/libraries timed out before inspection completed"
+            )
+        if lib_results and not rizin_version:
+            reasons.append("no engine version evidence")
+        affected = sorted({Path(m).name or m for m in [*unverified_libraries, *timed_out_libraries]})
+        sample = ", ".join(affected[:10])
+        evidence = (
+            f"Rizin native inspection incomplete for {apk_name}: {'; '.join(reasons)}"
+            + (f" (libraries: {sample})" if sample else "")
+            + ". Findings from this engine may be missing; empty output is not proof of a clean result."
+        )
+        _add(
+            {
+                "rule_id": "RIZIN-SCAN-INCOMPLETE",
+                "title": "Rizin native analysis incomplete or unverifiable",
+                "severity": "info",
+                "confidence": "confirmed",
+                "masvs": "MASVS-RESILIENCE-3",
+                "cwe": "CWE-1059",
+                "location": apk_name,
+                "locations": [{"file": apk_name, "snippet": C.redact("; ".join(reasons))[:200]}],
+                "entity": {"type": "file", "id": f"unverified:{apk_name}"},
+                "evidence": C.redact(evidence),
+                "snippet": C.redact("; ".join(reasons))[:200],
+                "origin": "app",
+                "remediation": (
+                    "Re-run with a supported rizin version and adequate "
+                    "analyzers.rizin timeout_sec/max_output_bytes so every bundled "
+                    "library returns a complete ij;iij inspection."
+                ),
+                "verify": (
+                    "Compare metadata.scanner_errors, metadata.libraries_unverified, and "
+                    "metadata.timed_out_libraries in findings.rizin.json against the bundled "
+                    "library count, then re-run the plugin."
+                ),
+            }
+        )
+
     raw_findings.sort(
         key=lambda r: (
             _SEV_ORDER.get(str(r.get("severity") or "info").lower(), 4),
@@ -924,6 +998,7 @@ def findings_from_analyses(
         "libraries_inspected": len(inspected_metadata),
         "parse_errors": parse_errors,
         "scanner_errors": scanner_errors[:20],
+        "libraries_unverified": unverified_libraries[:20],
         "libraries": inspected_metadata,
         "truncated": truncated,
     }
@@ -1019,6 +1094,7 @@ def scan_apk(
         lib_results,
         apk_path.name,
         limit=find_cap,
+        timed_out=timed_out_libs,
     )
     meta.update(extract_stats)
     if timed_out_libs:

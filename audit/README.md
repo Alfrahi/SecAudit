@@ -2218,7 +2218,14 @@ declarations and the iOS-capable set in sync.
   execution, banned unbounded string functions, weak crypto/PRNG imports,
   dynamic `dlopen` loaders, and `ptrace` anti-debug indicators while skipping
   well-known third-party framework runtimes when configured (`skip_thirdparty: true`),
-  redacts all output via `common.redact()`, and writes `findings.rizin.json`. Run
+  redacts all output via `common.redact()`, and writes `findings.rizin.json`.
+  Per-library output is characterized against the expected `ij;iij` structure
+  (info block + imports list, empty imports being a valid negative): scanner
+  errors, timed-out or partial responses, or a run without engine-version
+  evidence are recorded in `metadata.scanner_errors` /
+  `metadata.libraries_unverified` / `metadata.timed_out_libraries` and surfaced
+  as an explicit `RIZIN-SCAN-INCOMPLETE` finding so empty engine output can
+  never read as a clean result. Run
   directly via `./sec-audit plugins --name rizin --apk <apk>`.
 * **Optional Exodus tracker data plugin (`exodus`):** disabled by default
   (`analyzers.exodus.enabled: false`). Runs strictly as a data-only offline
@@ -3734,7 +3741,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2585 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2590 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

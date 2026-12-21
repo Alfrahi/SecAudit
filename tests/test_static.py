@@ -22,6 +22,7 @@ from lib import native as NAT
 from lib import report as R
 from lib import rules_code as RC
 from lib import static as S
+from lib import static_scan_native as SN
 
 
 class TestCoverageMarkers(unittest.TestCase):
@@ -657,6 +658,84 @@ class TestScanLoopDeadlineCancellation(unittest.TestCase):
         )
         self.assertTrue(str(cov.get("interrupted") or "").startswith(
             "stage deadline exceeded while scanning native libraries"))
+
+
+class TestNativeStringOccurrencePrecision(unittest.TestCase):
+    """Multiple rule matches inside one native string keep distinct evidence."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.lib_dir = Path(self.td.name) / "lib" / "arm64-v8a"
+        self.lib_dir.mkdir(parents=True)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def test_multiple_matches_in_one_string_preserve_occurrences(self):
+        # One printable string run carrying two distinct cleartext endpoints
+        # counts two occurrences, each with its own evidence fragment.  A
+        # fragment repeated verbatim within the same run counts once (it adds
+        # no distinct evidence) and, as the run's only distinct match, keeps
+        # rendering the full string.
+        payload = (
+            b"\x7fELF"
+            b"http://one.example.org/a and http://two.example.org/b\x00"
+            b"http://dup.example.org/x plus http://dup.example.org/x\x00"
+        )
+        (self.lib_dir / "libmulti.so").write_bytes(payload)
+        findings = S.scan_native(self.lib_dir)
+        matched = [f for f in findings if f.rule_id == "NATIVE-CLEARTEXT"]
+        self.assertEqual(len(matched), 1)
+        f = matched[0]
+        self.assertEqual(f.extra["occurrences"], 3)
+        locs = f.extra["locations"]
+        self.assertEqual(len(locs), 3)
+        snippets = {ln["snippet"] for ln in locs}
+        self.assertEqual(
+            snippets,
+            {
+                "http://one.example.org",
+                "http://two.example.org",
+                "http://dup.example.org/x plus http://dup.example.org/x",
+            },
+        )
+
+    def test_single_match_keeps_full_string_snippet(self):
+        # A string that matches exactly once keeps rendering the whole string
+        # as its evidence, unchanged from the pre-occurrence behavior.
+        (self.lib_dir / "libsingle.so").write_bytes(
+            b"\x7fELF\x00http://solo.example.org/only-path\x00"
+        )
+        findings = S.scan_native(self.lib_dir)
+        matched = [f for f in findings if f.rule_id == "NATIVE-CLEARTEXT"]
+        self.assertEqual(len(matched), 1)
+        f = matched[0]
+        self.assertEqual(f.extra["occurrences"], 1)
+        self.assertEqual(f.extra["locations"][0]["snippet"], "http://solo.example.org/only-path")
+        self.assertEqual(f.snippet, "http://solo.example.org/only-path")
+
+    def test_oversized_match_run_counts_every_occurrence_with_bounded_evidence(self):
+        # A single printable run carrying more distinct matches than the
+        # per-string evidence bound records the first fragments individually
+        # and the remainder as one aggregate entry, while occurrences stays
+        # the exact match count.
+        run = b" ".join(f"http://h{i}.example.org".encode("ascii") for i in range(70))
+        (self.lib_dir / "libflood.so").write_bytes(b"\x7fELF\x00" + run + b"\x00")
+        cfg = C.Config({"report": {"evidence_locations": 200}})
+        findings = S.scan_native(self.lib_dir, cfg=cfg)
+        matched = [f for f in findings if f.rule_id == "NATIVE-CLEARTEXT"]
+        self.assertEqual(len(matched), 1)
+        f = matched[0]
+        self.assertEqual(f.extra["occurrences"], 70)
+        # 64 fragment entries + 1 aggregate entry for the remaining 6.
+        self.assertEqual(len(f.extra["locations"]), SN._MAX_MATCH_ENTRIES_PER_STRING + 1)
+        self.assertIn("70 literal(s)", f.evidence)
+        self.assertFalse(f.extra["locations_truncated"])
+        # The aggregate entry renders the shared run string, not a fragment.
+        self.assertTrue(
+            f.extra["locations"][-1]["snippet"].startswith("http://h0.example.org"),
+            f.extra["locations"][-1],
+        )
 
 
 class TestToolOutputLogRedaction(unittest.TestCase):

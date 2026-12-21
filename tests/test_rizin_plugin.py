@@ -379,6 +379,7 @@ class TestRizinPlugin(unittest.TestCase):
         self.assertEqual(meta["rizin_version"], "0.7.3")
         self.assertEqual(meta["parse_errors"], 2)
         self.assertEqual(len(meta["scanner_errors"]), 1)
+        self.assertEqual(meta["libraries_unverified"], ["lib/arm64-v8a/libbig.so"])
 
         rule_ids = {f["rule_id"] for f in raw}
         self.assertEqual(
@@ -390,6 +391,10 @@ class TestRizinPlugin(unittest.TestCase):
                 "RIZIN-DYNAMIC-LOADER-IMPORT",
                 "RIZIN-ANTI-DEBUG-IMPORT",
                 "RIZIN-CORRUPT-ELF",
+                # The scanner_error on libbig.so is a measurement gap, so the
+                # run is never silently clean even though other libraries
+                # produced import findings.
+                "RIZIN-SCAN-INCOMPLETE",
             },
         )
         # scanner_error must NOT emit RIZIN-CORRUPT-ELF
@@ -397,12 +402,20 @@ class TestRizinPlugin(unittest.TestCase):
         self.assertEqual(len(corrupt), 1)
         self.assertEqual(corrupt[0]["entity"]["id"], "libbroken.so")
 
-        # Only rand()/srand() without MD5/SHA1/DES/RC4 must emit 0 weak-crypto findings
-        prng_only, _ = RZ.findings_from_analyses(
+        incomplete = next(f for f in raw if f["rule_id"] == "RIZIN-SCAN-INCOMPLETE")
+        self.assertIn("1 scanner error(s)", incomplete["evidence"])
+        self.assertIn("libbig.so", incomplete["evidence"])
+
+        # Only rand()/srand() without MD5/SHA1/DES/RC4 must emit 0 weak-crypto
+        # findings.  The response carries no info block, so the run also
+        # discloses that its output could not be characterized instead of
+        # reading as a clean negative.
+        prng_only, prng_meta = RZ.findings_from_analyses(
             [{"member": "lib/arm64-v8a/libui.so", "abi": "arm64-v8a", "imports": [{"name": "rand"}, {"name": "srand"}, {"name": "random"}]}],
             "sample.apk",
         )
-        self.assertEqual(prng_only, [])
+        self.assertEqual([f["rule_id"] for f in prng_only], ["RIZIN-SCAN-INCOMPLETE"])
+        self.assertEqual(prng_meta["libraries_unverified"], ["lib/arm64-v8a/libui.so"])
 
         # Multi-ABI system import merges into a single library finding with 2 ABI locations
         cmd_f = next(f for f in raw if f["rule_id"] == "RIZIN-COMMAND-EXEC-IMPORT")
@@ -444,7 +457,11 @@ class TestRizinPlugin(unittest.TestCase):
             SC.validate_finding(SC.from_plugin(f, engine="rizin", artefact=RZ.ARTEFACT_NAME))
 
         loaded = RL.load_findings(wd, cfg=C.Config(self._cfg()))
-        self.assertEqual({f["rule_id"] for f in loaded}, rule_ids)
+        # The fake runner characterizes every library (info + imports), so the
+        # persisted artefact is fully verified and emits no incompleteness
+        # marker — only the direct call above, with its injected scanner error,
+        # carries RIZIN-SCAN-INCOMPLETE.
+        self.assertEqual({f["rule_id"] for f in loaded}, rule_ids - {"RIZIN-SCAN-INCOMPLETE"})
         self.assertIn("rizin", RR._PROVENANCE_ICONS)
         self.assertIn("rizin", RR._SOURCE_DISPLAY_ORDER)
         badge = RR._format_source({"source": "rizin", "sources": ["rizin"]})
@@ -473,6 +490,8 @@ class TestRizinPlugin(unittest.TestCase):
             doc_partial = RZ.scan_apk(self.apk, cfg=self._cfg(), workdir=wd, runner=_partial_timeout_runner)
         self.assertTrue(doc_partial["findings"])
         self.assertEqual(doc_partial["metadata"]["timed_out_libraries"], ["lib/arm64-v8a/libbroken.so"])
+        # The timed-out library is a measurement gap, not a clean negative.
+        self.assertIn("RIZIN-SCAN-INCOMPLETE", {f["rule_id"] for f in doc_partial["findings"]})
 
         # All libraries timing out -> stage raises RizinStageError(outcome="timeout")
         def _all_timeout_runner(_so, member, _bin, _t, _cap):
@@ -493,6 +512,113 @@ class TestRizinPlugin(unittest.TestCase):
                     workdir=wd,
                 )
         self.assertEqual(ctx.exception.outcome, "timeout")
+
+    def test_output_conformance_characterized_empty_quiet_partial_explicit(self):
+        # A fully characterized run (complete ij;iij structure per library with
+        # engine-version evidence) may legitimately report zero findings and
+        # stays quiet: an empty imports list is a genuine no-import negative.
+        wd = self.work / "com.example.conform"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.conform", "sha256": "cafebabe" * 8})
+
+        def _runner(_so, member, _bin, _t, _cap):
+            return {
+                "member": member,
+                "abi": "arm64-v8a",
+                "info": {"core": {"version": "0.7.4"}, "bin": {"arch": "arm", "bits": 64}},
+                "imports": [],
+            }
+
+        with mock.patch.object(RZ, "rizin_bin", return_value="/usr/bin/rizin"):
+            doc = RZ.scan_apk(self.apk, cfg=self._cfg(), workdir=wd, runner=_runner)
+        self.assertEqual(doc["findings"], [])
+        self.assertEqual(doc["metadata"]["libraries_unverified"], [])
+        self.assertEqual(doc["metadata"]["rizin_version"], "0.7.4")
+
+        raw, meta = RZ.findings_from_analyses(
+            [
+                {"member": "lib/arm64-v8a/libnoimports.so", "abi": "arm64-v8a",
+                 "info": {"core": {"version": "0.7.4"}}, "imports": []},
+            ],
+            "sample.apk",
+        )
+        self.assertEqual(raw, [])
+        self.assertEqual(meta["libraries_unverified"], [])
+
+        # A scanner error on the only library must never read as a clean run:
+        # the marker finding names the gap and metadata records the library.
+        def _error_runner(_so, member, _bin, _t, _cap):
+            return {"scanner_error": f"rizin exited 1 on {member}: parse failure"}
+
+        with mock.patch.object(RZ, "rizin_bin", return_value="/usr/bin/rizin"):
+            doc_err = RZ.scan_apk(self.apk, cfg=self._cfg(), workdir=wd, runner=_error_runner)
+        markers = [f for f in doc_err["findings"] if f["rule_id"] == "RIZIN-SCAN-INCOMPLETE"]
+        self.assertEqual(len(markers), 1)
+        self.assertEqual(markers[0]["confidence"], "confirmed")
+        self.assertIn("libnative.so", markers[0]["evidence"])
+        # Three app libraries are extracted (the bundled flutter runtime is
+        # third-party-skipped) and every one failed, so all are recorded.
+        self.assertEqual(len(doc_err["metadata"]["libraries_unverified"]), 3)
+        self.assertEqual(doc_err["metadata"]["parse_errors"], 3)
+        self.assertEqual(
+            [f["rule_id"] for f in doc_err["findings"]],
+            ["RIZIN-SCAN-INCOMPLETE"],
+        )
+        for f in doc_err["findings"]:
+            SC.validate_finding(SC.from_plugin(f, engine="rizin", artefact=RZ.ARTEFACT_NAME))
+
+        # Partial output (imports list missing while the info block arrived)
+        # is disclosed, not silently treated as a no-import negative.
+        raw_partial, meta_partial = RZ.findings_from_analyses(
+            [
+                {"member": "lib/arm64-v8a/libpartial.so", "abi": "arm64-v8a",
+                 "info": {"core": {"version": "0.7.4"}}},
+            ],
+            "sample.apk",
+        )
+        self.assertEqual([f["rule_id"] for f in raw_partial], ["RIZIN-SCAN-INCOMPLETE"])
+        self.assertEqual(meta_partial["libraries_unverified"], ["lib/arm64-v8a/libpartial.so"])
+
+        # A run with characterized structure but zero engine-version evidence
+        # cannot claim a supported-version contract, so empty output stays
+        # explicit instead of reading as clean.
+        raw_nover, meta_nover = RZ.findings_from_analyses(
+            [
+                {"member": "lib/arm64-v8a/libnover.so", "abi": "arm64-v8a",
+                 "info": {"bin": {"arch": "arm", "bits": 64}}, "imports": []},
+            ],
+            "sample.apk",
+        )
+        self.assertEqual([f["rule_id"] for f in raw_nover], ["RIZIN-SCAN-INCOMPLETE"])
+        self.assertIn("no engine version evidence", raw_nover[0]["evidence"])
+        self.assertEqual(meta_nover["rizin_version"], "")
+
+        # Engine absent -> the stage is unavailable, never a fabricated result.
+        cfg_missing = self._cfg({"analyzers": {"rizin": {"enabled": True, "binary": "/nonexistent/rizin-bin"}}})
+        with self.assertRaises(RZ.RizinStageError) as ctx_absent:
+            RZ.scan_apk(self.apk, cfg=cfg_missing, workdir=wd)
+        self.assertEqual(ctx_absent.exception.outcome, "unavailable")
+
+        # A library whose inspection times out produces no output at all: the
+        # run discloses the gap instead of reading as a clean negative for
+        # that library.
+        def _partial_runner(_so, member, _bin, _t, _cap):
+            if "libbroken" in member:
+                raise RZ.RizinStageError(f"rizin timed out analyzing {member}", outcome="timeout")
+            return {
+                "member": member,
+                "abi": "arm64-v8a",
+                "info": {"core": {"version": "0.7.4"}, "bin": {"arch": "arm", "bits": 64}},
+                "imports": [],
+            }
+
+        with mock.patch.object(RZ, "rizin_bin", return_value="/usr/bin/rizin"):
+            doc_to = RZ.scan_apk(self.apk, cfg=self._cfg(), workdir=wd, runner=_partial_runner)
+        to_markers = [f for f in doc_to["findings"] if f["rule_id"] == "RIZIN-SCAN-INCOMPLETE"]
+        self.assertEqual(len(to_markers), 1)
+        self.assertIn("timed out", to_markers[0]["evidence"])
+        self.assertIn("libbroken.so", to_markers[0]["evidence"])
+        self.assertEqual(doc_to["metadata"]["timed_out_libraries"], ["lib/arm64-v8a/libbroken.so"])
 
     def test_runner_outcomes_workdir_containment_and_public_cli_integration(self):
         import importlib.util

@@ -1685,7 +1685,7 @@ NATIVE_RULES = [
         cwe="CWE-120",
         confidence="potential",
         kind="elf",
-        note="Best-effort symbol heuristic: unfortified memory/string/stdio imports (e.g. memcpy/strcpy/sprintf) appear without any *_chk fortified variants (compile-time known buffer bounds or optimization choices affect *_chk emission).",
+        note="Best-effort import-table heuristic: each unfortified memory/string/stdio import (e.g. memcpy/strcpy/sprintf) is reported unless its own __<func>_chk fortified counterpart is also imported; call sites are not inspected and compile-time known buffer bounds or optimization choices affect *_chk emission.",
     ),
     dict(
         id="NATIVE-HARDENING-RPATH",

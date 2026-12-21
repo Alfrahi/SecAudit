@@ -813,16 +813,29 @@ def evaluate_elf(info: ElfInfo) -> list[dict]:
             f"[{info.abi}] stack protector canary symbol (__stack_chk_fail) not referenced",
         )
 
+    # Fortify is paired per function against the *imported* symbol table only:
+    # a plain import of f is exempted solely when its own __f_chk counterpart is
+    # also imported, which demonstrates the toolchain emits fortified variants
+    # for that function (remaining plain imports then correspond to call sites
+    # fortify cannot bound, such as unknown destination sizes).  A *_chk symbol
+    # that is merely defined locally or exported - or a fortified counterpart of
+    # a different function - never clears an unfortified import, and call sites
+    # themselves are not inspected.
     unfortified = sorted(s for s in info.imported_base_symbols if s in _UNFORTIFIED_LIBC_FUNCS)
-    fortified = sorted(
-        s for s in info.all_base_symbols if s.endswith("_chk") and not s.startswith("__stack_chk")
-    )
-    if info.symbols_resolved and unfortified and not fortified:
-        sample = ", ".join(unfortified[:10])
+    unpaired = [s for s in unfortified if f"__{s}_chk" not in info.imported_base_symbols]
+    paired = [s for s in unfortified if f"__{s}_chk" in info.imported_base_symbols]
+    if info.symbols_resolved and unpaired:
+        sample = ", ".join(unpaired[:10])
+        detail = (
+            f"{hdr_ctx}; unfortified libc imports without imported fortified counterpart ({sample})"
+        )
+        if paired:
+            detail += f"; imports paired with their imported __*_chk variant: {', '.join(paired[:10])}"
         _add(
             "NATIVE-HARDENING-NO-FORTIFY",
-            f"{hdr_ctx}; unfortified imports ({sample}) without *_chk",
-            f"[{info.abi}] unfortified libc imports: {sample}; *_chk symbols absent",
+            detail,
+            f"[{info.abi}] unfortified libc imports: {sample}; "
+            f"no imported __{unpaired[0]}_chk counterpart",
         )
 
     if info.rpath or info.runpath:

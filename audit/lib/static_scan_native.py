@@ -17,6 +17,13 @@ from .static_common import _cov_sink, _effective_cfg, _evidence_locations_cap
 # read cap lives in the ELF parser so scanner and parser always agree.
 _NATIVE_MAX_BYTES = NAT.NATIVE_MAX_BYTES
 
+# Evidence entries recorded per (printable string run, rule): every distinct
+# match is counted toward the finding's occurrences, but a single run carrying
+# an unreasonable number of distinct matches records only the first fragments
+# individually and the remainder as one aggregate entry, so a crafted blob
+# cannot amplify scanner memory without bound.
+_MAX_MATCH_ENTRIES_PER_STRING = 64
+
 
 def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
     """Printable ASCII runs, the same heuristic `strings(1)` applies."""
@@ -221,8 +228,37 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
         n_origin, n_sdk = _classify_native_origin(lib.name, unity_present=unity_present)
         for s in _ascii_strings(data):
             for entry in RC.NATIVE_COMPILED:
-                if entry["regex_c"].search(s):
-                    hits.setdefault((entry["id"], n_origin, n_sdk), []).append({"lib": rel, "string": s})
+                # Every distinct match inside one printable string run is its
+                # own occurrence with its own evidence fragment; a fragment
+                # repeated verbatim within the same run adds no distinct
+                # evidence and is counted once.  The fragment is carried on the
+                # hit only when the run matched more than once, so single-match
+                # snippets keep rendering the full string.
+                frags: list[str] = []
+                seen_frags: set[str] = set()
+                overflow = 0
+                for m in entry["regex_c"].finditer(s):
+                    frag = m.group(0)
+                    if frag in seen_frags:
+                        continue
+                    seen_frags.add(frag)
+                    if len(frags) < _MAX_MATCH_ENTRIES_PER_STRING:
+                        frags.append(frag)
+                    else:
+                        overflow += 1
+                if not frags:
+                    continue
+                for frag in frags:
+                    hit = {"lib": rel, "string": s}
+                    if len(frags) > 1:
+                        hit["match"] = frag
+                    hits.setdefault((entry["id"], n_origin, n_sdk), []).append(hit)
+                if overflow:
+                    # Remaining distinct matches are counted, not dropped;
+                    # the aggregate entry renders the shared string.
+                    hits.setdefault((entry["id"], n_origin, n_sdk), []).append(
+                        {"lib": rel, "string": s, "count": overflow}
+                    )
         libs_processed += 1
     if cov is not None:
         native_cov = _native_coverage_skeleton(len(libs), native_enabled=native_enabled)
@@ -284,6 +320,12 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                 f"native scan could not resolve symbols for {elf_unresolved_symbols} ELF library/libraries; symbol-based hardening checks were skipped"
             )
         cov["native_scan"] = native_cov
+    def _loc_text(ln: dict) -> str:
+        # Literal-rule hits that matched more than once inside one string run
+        # carry their matched fragment; render that instead of the shared
+        # surrounding string so each location shows distinct evidence.
+        return str(ln.get("match") or ln["string"])
+
     out: list[RM.Finding] = []
     for (rule_id, n_origin, n_sdk), locs in hits.items():
         rule = next((r for r in RC.NATIVE_RULES if r["id"] == rule_id), None)
@@ -292,7 +334,7 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             continue
         meta = RC.RULE_META.get(rule_id, {})
         libs_hit = sorted({ln["lib"] for ln in locs})
-        first = C.redact(locs[0]["string"])[:300]
+        first = C.redact(_loc_text(locs[0]))[:300]
         cap = _evidence_locations_cap(cfg=c)
         is_elf_rule = any("facts" in ln for ln in locs)
         if is_elf_rule:
@@ -323,12 +365,16 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                 **({"sdk_package": n_sdk} if n_sdk else {}),
             }
         else:
-            evidence = (f"{len(locs)} literal(s) in {len(libs_hit)} library(ies); "
+            # Literal occurrences are counted per match, not per evidence
+            # entry: an overflow aggregate entry stands in for the matches
+            # beyond the per-string evidence bound.
+            occurrences = sum(int(ln.get("count", 1)) for ln in locs)
+            evidence = (f"{occurrences} literal(s) in {len(libs_hit)} library(ies); "
                         f"impact: {rule.get('note', '')}")
             extra_payload = {
-                "occurrences": len(locs),
+                "occurrences": occurrences,
                 "libraries": libs_hit,
-                "locations": [{"file": ln["lib"], "snippet": C.redact(ln["string"])[:200]}
+                "locations": [{"file": ln["lib"], "snippet": C.redact(_loc_text(ln))[:200]}
                               for ln in locs[:cap]],
                 "locations_truncated": len(locs) > cap,
                 "engine": "native",

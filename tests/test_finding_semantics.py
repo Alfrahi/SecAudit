@@ -94,7 +94,7 @@ class TestKindMapping(unittest.TestCase):
 
     def test_coverage_gaps_and_measurement_markers(self):
         for rid in ("DYN-COVERAGE-GAP", "DYN-HOOK-ERROR", "RIZIN-FINDINGS-TRUNCATED",
-                    "ANDROGUARD-CORRUPT-DEX"):
+                    "RIZIN-SCAN-INCOMPLETE", "ANDROGUARD-CORRUPT-DEX"):
             self.assertEqual(
                 self._kind(_static_raw(rule_id=rid, title=rid, location="runtime"),
                            engine="dynamic"),
