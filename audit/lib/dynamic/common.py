@@ -326,6 +326,95 @@ def drop_summary(counters: dict[str, Any] | None) -> dict[str, Any]:
         out["dropped_by_hook"] = by_hook
     return out
 
+def _persist_endpoints(
+    outdir: Path,
+    events: list[dict],
+    *,
+    identity: dict[str, Any] | None = None,
+    runtime_state: dict[str, Any] | None = None,
+    exercise_coverage: dict[str, Any] | None = None,
+) -> None:
+    """Derive and write the session's sanitized endpoint observations.
+
+    Best-effort and additive: a derivation or write failure is logged and
+    leaves no file (the same stale-file discipline as observations.json, so a
+    previous run's endpoint evidence can never read as this run's), but it
+    never marks the run partial — findings.json remains the authoritative
+    dynamic result, and the endpoint artefact is review evidence alongside it.
+    The artefact carries the same identity block as findings.json, so the
+    report loader verifies it against the current target before use.
+    """
+    # Imported here so the platform provider registry is populated before the
+    # iOS translation leaf is needed, and so this shared leaf keeps its lazy
+    # import contract with the facade.
+    from .. import network_evidence as NE
+
+    rt = runtime_state if isinstance(runtime_state, dict) else {}
+    ident = identity if isinstance(identity, dict) else {}
+    target_block = ident.get("target") if isinstance(ident.get("target"), dict) else {}
+    run_block = ident.get("run") if isinstance(ident.get("run"), dict) else {}
+    run_id = str(run_block.get("run_id") or "")
+    run_mode = str(rt.get("hook_mode") or "")
+    # Platform from the events themselves: iOS sessions carry ios_* hooks and
+    # deliberately record no exerciser coverage, so the unexercised gap must
+    # not fire there.
+    platform = ("ios" if any(
+        isinstance(ev, dict) and str(ev.get("hook") or "").startswith("ios_")
+        for ev in events
+    ) else "android")
+    try:
+        endpoints = NE.collect_endpoint_observations(
+            events,
+            target=target_block,
+            run_id=run_id,
+            pid=rt.get("pid"),
+            process=str(rt.get("process") or ""),
+            run_mode=run_mode,
+        )
+        gaps = NE.session_gaps(
+            endpoints,
+            runtime_state=rt,
+            exercise_coverage=exercise_coverage,
+            platform=platform,
+        )
+        by_transport: dict[str, int] = {}
+        by_source: dict[str, int] = {}
+        trust_behaviors: dict[str, int] = {}
+        for rec in endpoints:
+            by_transport[str(rec.get("transport") or "")] = \
+                by_transport.get(str(rec.get("transport") or ""), 0) + 1
+            by_source[str(rec.get("source") or "")] = \
+                by_source.get(str(rec.get("source") or ""), 0) + 1
+            behavior = ""
+            if isinstance(rec.get("trust"), dict):
+                behavior = str(rec["trust"].get("behavior") or "")
+            if behavior:
+                trust_behaviors[behavior] = trust_behaviors.get(behavior, 0) + 1
+        doc = {
+            "schema_version": NE.ENDPOINT_SCHEMA_VERSION,
+            "source": "frida",
+            "run_mode": run_mode or None,
+            "endpoints": endpoints,
+            "counts": {
+                "endpoints": len(endpoints),
+                "by_transport": by_transport,
+                "by_source": by_source,
+                "trust_behaviors": trust_behaviors,
+            },
+            "gaps": gaps,
+            "generated_at": C.now_iso(),
+        }
+        if isinstance(identity, dict) and identity:
+            doc = {**doc, "assessment": C.redact_data(identity)}
+        C.write_json(outdir / "endpoints.json", C.redact_data(doc))
+    except Exception as exc:
+        try:
+            (outdir / "endpoints.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+        C.err(f"dynamic: failed to persist endpoint evidence: {C.redact(str(exc))[:160]}")
+
+
 def _persist(
     outdir: Path,
     events: list[dict],
@@ -437,6 +526,8 @@ def _persist(
         except OSError:
             pass
         C.err(f"dynamic: failed to persist observations: {C.redact(str(exc))[:160]}")
+    _persist_endpoints(outdir, events, identity=identity, runtime_state=runtime_state,
+                       exercise_coverage=exercise_coverage)
     if partial:
         # findings.json may already be on disk from before this failure, so
         # rewrite it with the flag rather than letting the two disagree.

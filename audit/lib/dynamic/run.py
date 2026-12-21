@@ -530,6 +530,10 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 "attach_requested": True,
                 "attached": False,
                 "agent_loaded": False,
+                # Which TLS hook mode this session ran under: endpoint and
+                # trust evidence keys its controlled-pairing verdicts on
+                # this (an unpin acceptance never reads as a baseline one).
+                "hook_mode": "unpin" if (opts or {}).get("unpin") else "baseline",
             }
             try:
                 if use_mitmproxy:
@@ -601,6 +605,11 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             spawned_pid,
                             {"pid": spawned_pid, "ppid": None, "uid": "", "name": package},
                         )
+                # Observed process identity for endpoint evidence: which PID
+                # and process the session actually attached to (stamped only
+                # once a session exists, never from a failed attach).
+                runtime_state["pid"] = int(pid) if pid else None
+                runtime_state["process"] = package
                 main_session = session
 
                 if child_gating_requested and attach_dev is not None and not attach:

@@ -36,6 +36,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 import weakref
 from contextlib import contextmanager
 from pathlib import Path
@@ -1980,6 +1981,40 @@ def _rule_templates() -> dict[str, dict[str, Any]]:
     }
 
 
+def _endpoint_observations(
+    flows: list[dict[str, Any]],
+    *,
+    assessment: dict[str, Any],
+    capture_id: str,
+) -> list[dict[str, Any]]:
+    """Sanitized shared-model endpoint records over the normalized flows.
+
+    Attribution stays at capture level: a live capture observes everything
+    the device proxy carried, so each record names the capture window and the
+    target identity block the artefact was produced under — never an
+    invented per-flow app attribution.  Failures degrade to fewer records;
+    they never fail the scan.
+    """
+    from . import network_evidence as NE
+
+    target = assessment.get("target") if isinstance(assessment.get("target"), dict) else {}
+    run_block = assessment.get("run") if isinstance(assessment.get("run"), dict) else {}
+    run_id = str(run_block.get("run_id") or "")
+    out: list[dict[str, Any]] = []
+    for flow in flows:
+        try:
+            rec = NE.from_mitmproxy_flow(
+                flow, target=target, run_id=run_id, capture_id=capture_id,
+            )
+        except Exception as exc:
+            C.warn(f"mitmproxy: endpoint observation skipped: {C.redact(str(exc))[:120]}")
+            continue
+        if rec is not None:
+            out.append(rec)
+    merged, _truncated = NE.merge_observations(out)
+    return merged
+
+
 def findings_from_flows(
     flows: list[dict[str, Any]],
     *,
@@ -2278,6 +2313,18 @@ def _write_passive_artefacts(
 ) -> dict[str, Any]:
     findings, meta = findings_from_flows(flows, package=package, cfg=cfg)
 
+    # One opaque window id per persisted analysis pass: endpoint records carry
+    # it (with the target identity block) so a join never merges two
+    # observations whose provenance cannot be told apart.  The flows
+    # themselves are already sanitized (query/header/body values withheld at
+    # capture time); the shared model keeps that guarantee for the endpoint
+    # view.
+    capture_id = uuid.uuid4().hex
+    assessment = AC.assessment_block(workdir, apk=apk_path, cfg=cfg)
+    endpoints = _endpoint_observations(
+        flows, assessment=assessment, capture_id=capture_id,
+    )
+
     passive_rel = Path(PASSIVE_RECORD_REL)
     passive_path = workdir / passive_rel
     passive_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2287,6 +2334,7 @@ def _write_passive_artefacts(
         "mode": DEFAULT_MODE,
         "offline": is_offline,
         "capture_source": capture_source,
+        "capture_id": capture_id,
         "mitmproxy_version": mitm_version,
         "package": package,
         "flows_analyzed": len(flows),
@@ -2294,7 +2342,9 @@ def _write_passive_artefacts(
         "flows_truncated": len(flows) > DEFAULT_MAX_RECORDED_FLOWS,
         "hosts": meta["hosts_observed"],
         "flows": flows[:DEFAULT_MAX_RECORDED_FLOWS],
+        "endpoints": endpoints,
         "live": live_meta,
+        "assessment": assessment,
         "generated_at": C.now_iso(),
     })
     C.write_json(passive_path, passive_doc)
@@ -2305,6 +2355,7 @@ def _write_passive_artefacts(
         "mode": DEFAULT_MODE,
         "offline": is_offline,
         "capture_source": capture_source,
+        "capture_id": capture_id,
         "mitmproxy_version": mitm_version,
         # Bare file name, like every other plugin artefact: full host paths
         # (usernames, layout) must not persist into CI-compared artefacts.
@@ -2313,17 +2364,19 @@ def _write_passive_artefacts(
         "passive_artefact": PASSIVE_RECORD_REL,
         "flows_analyzed": len(flows),
         "hosts_observed": meta["hosts_observed"],
+        "endpoints": endpoints,
         "findings": findings,
         "counts": meta["counts"],
         "total_before_cap": meta["total_before_cap"],
         "truncated": meta["truncated"],
-        "assessment": AC.assessment_block(workdir, apk=apk_path, cfg=cfg),
+        "assessment": assessment,
         "generated_at": C.now_iso(),
     })
     C.write_json(workdir / ARTEFACT_NAME, out_doc)
     C.ok(
         f"{apk_path.name}: mitmproxy passive analyzed {len(flows)} flow(s), "
         f"{len(findings)} finding(s)"
+        + (f", {len(endpoints)} endpoint(s)" if endpoints else "")
     )
     return out_doc
 

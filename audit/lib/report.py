@@ -70,6 +70,7 @@ from .report_arbitrate import (
 from .report_load import (
     _backfill_metadata,
     _corroborate_webview_trust,
+    load_endpoint_evidence,
     load_findings,
     load_findings_with_diagnostics,
 )
@@ -119,6 +120,7 @@ from .report_render import (
     RenderResult,
     redact_finding,
     render,
+    render_endpoint_section,
     render_html,
     render_json,
     render_markdown,
@@ -654,6 +656,12 @@ def render_app(apk: Path, include_potential: bool = False,
     # states the attribution that actually happened.
     zap_art = C.read_json(C.work_dir(cfg=c) / slug / "dynamic" / "zap" / "zap_passive.json") or {}
     zap_capture = zap_art.get("capture") if isinstance(zap_art.get("capture"), dict) else None
+    # Sanitized endpoint evidence (additive): runtime hooks + passive proxy
+    # captures joined through their recorded target/capture identity.  The
+    # section renders only when evidence exists, so runs without network
+    # evidence keep their previous report shape.
+    endpoint_view = load_endpoint_evidence(slug, cfg=c)
+    endpoint_section = RR.render_endpoint_section(endpoint_view)
     # The score's population is deliberately broader than §1's (leads and
     # third-party SDK findings carry weight); state the relationship next to
     # the score instead of leaving the reader to diff the numbers.  The
@@ -722,6 +730,8 @@ def render_app(apk: Path, include_potential: bool = False,
         "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",
         "third_party": tp_section,
         "reachability_summary": reachability_summary,
+        **({"endpoint_section": endpoint_section} if endpoint_section else {}),
+        **({"endpoint_evidence": endpoint_view} if endpoint_view.get("has_evidence") else {}),
         "third_party_limit": tp_limit,
         "static_limit": static_limit,
         "suppressed": sup_section,
@@ -809,6 +819,7 @@ def build_json_report_doc(
     ts_iso = C.now_iso()
     eng_info = _engagement_info(cfg=c)
     target_identity = AC.current_target(C.work_dir(cfg=c) / slug, cfg=c).to_dict()
+    endpoint_view = load_endpoint_evidence(slug, cfg=c)
     context: dict[str, Any] = {
         "pkg": inv.get("package") or slug,
         **({"platform": platform_val} if platform_val == "ios" else {}),
@@ -842,6 +853,10 @@ def build_json_report_doc(
         "positive_findings": [redact_finding(f) for f in pos],
         "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
         "refuted_findings_list": [redact_finding(f) for f in refuted],
+        # Additive sanitized endpoint evidence (records, gaps, controlled
+        # pinning verdict); omitted entirely when the run produced none, so
+        # pre-endpoint consumers see an unchanged payload shape.
+        **({"endpoint_evidence": endpoint_view} if endpoint_view.get("has_evidence") else {}),
     }
     plugins_status = COV.plugin_status_notes(C.work_dir(cfg=c) / slug, cfg=c, platform=platform_val)
     if compact_json:
@@ -1392,8 +1407,10 @@ __all__ = [
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
     "load_findings_with_diagnostics",
+    "load_endpoint_evidence",
     "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
+    "render_endpoint_section",
     "render_html", "SarifValidationError", "SARIF_SCHEMA", "run", "build_json_report_doc",
     "compare_reports", "format_compare_text", "export_evidence_bundle",
     "explain_score", "format_explain_score_text",

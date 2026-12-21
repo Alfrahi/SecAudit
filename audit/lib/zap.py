@@ -887,6 +887,40 @@ def manual_capture(target: dict | None = None) -> dict:
     }
 
 
+def _endpoint_observations(
+    attributed: list,
+    cap: dict,
+) -> list[dict]:
+    """Sanitized endpoint observations derived from *attributed* alerts only.
+
+    Unattributed device/background traffic never becomes an endpoint record:
+    the join policy attributes proxy evidence to the target through the same
+    host-join the alerts themselves went through, so the endpoint list cannot
+    grow an app attribution the alert list does not already carry.  Each
+    record carries the capture window's identity; values (query, header,
+    body) are withheld by the shared model.
+    """
+    from . import network_evidence as NE
+
+    target = cap.get("target") if isinstance(cap.get("target"), dict) else None
+    run_block = cap.get("run") if isinstance(cap.get("run"), dict) else {}
+    run_id = str(run_block.get("run_id") or "")
+    capture_id = str(cap.get("capture_id") or "")
+    out: list[dict] = []
+    for a in attributed:
+        try:
+            rec = NE.from_zap_alert(
+                a, target=target, run_id=run_id, capture_id=capture_id,
+            )
+        except Exception as exc:
+            C.warn(f"ZAP: endpoint observation skipped: {C.redact(str(exc))[:120]}")
+            continue
+        if rec is not None:
+            out.append(rec)
+    merged, _truncated = NE.merge_observations(out)
+    return merged
+
+
 def _write_capture_artefact(
     outdir: Path,
     cap: dict,
@@ -912,16 +946,21 @@ def _write_capture_artefact(
         "evidence_hosts": evidence_host_count,
         "unattributed_hosts": unattributed_hosts[:_UNATTRIBUTED_HOSTS_SAMPLE],
     }
+    # Additive endpoint view over the attributed alerts; an artefact reader
+    # from before this block ignores it like any unknown key.
+    endpoints = _endpoint_observations(attributed, cap)
     C.write_json(outdir / "zap_passive.json",
                  {"schema_version": SC.SCHEMA_VERSION,
                   "scanners": scanners,
                   "sites": C.redact_data(sites),
                   "alerts": C.redact_data(attributed),
+                  "endpoints": C.redact_data(endpoints),
                   "generated_at": C.now_iso(),
                   "capture": C.redact_data(cap)})
     C.ok(
         f"ZAP: {len(attributed)} passive alert(s) attributed to the target "
         f"({cap['counts']['raw_alerts']} raw, {len(unattributed)} unattributed)"
+        + (f", {len(endpoints)} endpoint(s)" if endpoints else "")
     )
 
 

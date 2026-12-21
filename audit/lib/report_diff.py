@@ -628,6 +628,7 @@ def _allowed_bundle_files(wd: Path, *, exclude: Path | None = None) -> list[Path
     dyn_dir = wd / "dynamic"
     if dyn_dir.is_dir() and not dyn_dir.is_symlink():
         _add(dyn_dir / "findings.json")
+        _add(dyn_dir / "endpoints.json")
         for sub in sorted(dyn_dir.iterdir()):
             if sub.is_dir() and not sub.is_symlink():
                 for jf in sorted(sub.glob("*.json")):

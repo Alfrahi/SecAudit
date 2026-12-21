@@ -264,6 +264,11 @@ def run_ios_dynamic(
             "mode": "attach" if use_attach else "spawn",
             "attached": False,
             "agent_loaded": False,
+            # Which TLS hook mode this session ran under (the iOS SSL hooks
+            # honour the same unpin opt-in as Android); endpoint and trust
+            # evidence keys its controlled-pairing verdicts on this.
+            "hook_mode": "unpin" if (opts or {}).get("unpin") else "baseline",
+            "process": bundle_id,
         }
         if via_proxy:
             runtime_state["proxy"] = {
@@ -358,6 +363,9 @@ def run_ios_dynamic(
                         )
                         session = dev.attach(pid)
             runtime_state["attached"] = session is not None
+            # Observed process identity for endpoint evidence (stamped only
+            # once a session exists, never from a failed attach/spawn).
+            runtime_state["pid"] = int(pid) if pid else None
 
             script = session.create_script(js)
             script.on("message", DYN_COMMON._events_to(

@@ -573,3 +573,257 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
     ``load_findings_with_diagnostics``.
     """
     return load_findings_with_diagnostics(slug, cfg)[0]
+
+
+# Sanitized endpoint evidence is additive review evidence alongside the core
+# result documents: its health is recorded in the endpoint view's own metadata
+# (and the artefact carries the same identity block as the dynamic findings it
+# was derived from), but a malformed endpoint artefact degrades the endpoint
+# section — it must not fail report integrity the way a truncated
+# dynamic/findings.json does, because the findings document itself remains
+# the authoritative dynamic result.
+_ENDPOINT_ARTEFACT = "dynamic/endpoints.json"
+
+
+def _endpoint_pairing(
+    base: Path, cur: AC.TargetIdentity, c: C.Config | dict
+) -> tuple[str, str, dict]:
+    """Pairing verdict and final proxy state from the dynamic findings document.
+
+    The endpoint artefact is derived from the same session as
+    ``dynamic/findings.json`` (one persist step writes both), so its
+    loadability is paired to that document exactly like the runtime
+    observations are: quarantined findings mean quarantined session evidence.
+    The same document carries the driver's *final* proxy state (stamped after
+    the export attempt), which is what the proxy-lifecycle gaps derive from —
+    the persist-time view read ``exported=False`` by construction, so only
+    this stamped state can distinguish a failed export from a successful one.
+    """
+    dyn_health, dyn_doc = AH.read_artefact(base, "dynamic/findings.json", list_key="findings")
+    if dyn_health.get("status") == AH.STATUS_MISSING:
+        return AC.LEGACY, "no dynamic findings document exists to pair the endpoint artefact to", {}
+    verdict, reason = AC.compare_target(AC.doc_target_identity(dyn_doc), cur)
+    runtime = dyn_doc.get("runtime") if isinstance(dyn_doc, dict) else {}
+    proxy = runtime.get("proxy") if isinstance(runtime, dict) and isinstance(runtime.get("proxy"), dict) else {}
+    if dyn_health.get("status") not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        return (verdict or AC.LEGACY), (reason or "the dynamic findings document is not usable evidence"), proxy
+    if AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=c):
+        return verdict, reason or "the paired dynamic findings document is not current evidence", proxy
+    return AC.FRESH, "", proxy
+
+
+def _endpoint_list(val: Any) -> list:
+    """The record list an artefact key holds, [] for any other shape.
+
+    The ZAP and mitmproxy artefacts are read without a list key (their
+    endpoints block is additive), so a mangled scalar there must degrade to
+    no records rather than raise out of the loader.
+    """
+    return val if isinstance(val, list) else []
+
+
+def _persisted_session_gaps(doc: dict) -> list[dict]:
+    """The session gaps an endpoint artefact recorded, proxy gaps excluded.
+
+    Proxy-lifecycle gaps are derived at load time from the dynamic findings
+    document's final stamped proxy state, which is authoritative: the
+    persist step runs before the export, so an artefact written by an older
+    build can carry a proxy gap the final state disproves (a successful
+    export recorded as failed).  Persisted copies of those two gaps are
+    therefore dropped here, never double-rendered against the derived ones.
+    """
+    from . import network_evidence as NE
+
+    proxy_gap_names = {NE.GAP_PROXY_NOT_APPLIED, NE.GAP_PROXY_EXPORT_FAILED}
+    out: list[dict] = []
+    for g in _endpoint_list(doc.get("gaps")):
+        if not isinstance(g, dict) or not g.get("gap"):
+            continue
+        if str(g.get("gap")) in proxy_gap_names:
+            continue
+        out.append(g)
+    return out
+
+
+def _gate_endpoint_records(
+    artefact: str,
+    health: dict,
+    records: Any,
+    verdict: str,
+    reason: str,
+    cur: AC.TargetIdentity,
+    c: C.Config | dict,
+) -> list[dict]:
+    """Apply one identity verdict to an endpoint record list."""
+    n = len(records) if isinstance(records, list) else 0
+    if verdict == AC.FRESH:
+        return [r for r in records if isinstance(r, dict)]
+    if AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=c):
+        health["status"] = AH.STATUS_STALE_TARGET
+        health["reason"] = AH.cap_reason(reason or verdict)
+        health["dropped"] = n
+        C.warn(f"{artefact}: {reason or verdict}; dropping {n} endpoint record(s)")
+        return []
+    # legacy/unverified: loaded with a visible note, like uncomparable evidence.
+    C.warn(f"{artefact}: {reason or 'identity could not be verified'}; "
+           "loading endpoint records without target verification")
+    return [r for r in records if isinstance(r, dict)]
+
+
+def load_endpoint_evidence(
+    slug: str, cfg: C.Config | dict | None = None
+) -> dict:
+    """Load the sanitized endpoint-observation view for one app.
+
+    Purely additive over the existing loader: returns a redacted,
+    schema-versioned view dict — ``endpoints`` (records merged per source),
+    ``gaps`` (explicit coverage gaps), ``pinning`` (the controlled
+    custom-pinning verdict), ``sources``/``counts`` (per-engine bookkeeping)
+    and ``health`` (per-artefact load outcomes) — or an empty-view marker
+    when no endpoint evidence exists.  Records join only through the identity
+    their producer recorded (target/capture/run): proxy evidence stays
+    capture-scoped and is never promoted into app attribution here.
+    """
+    from . import network_evidence as NE
+
+    c = C.as_config(cfg)
+    base = C.work_dir(cfg=c) / slug
+    cur = AC.current_target(base, cfg=c)
+    view: dict[str, Any] = {
+        "schema_version": NE.ENDPOINT_SCHEMA_VERSION,
+        "endpoints": [],
+        "gaps": [],
+        "pinning": {"verdict": "not_established", "basis": NE.PIN_BASIS_NONE, "pin_hosts": []},
+        "sources": {},
+        "counts": {},
+        "health": {},
+        "has_evidence": False,
+    }
+    records: list[dict] = []
+    gaps: list[dict] = []
+
+    # 1. Frida-derived session evidence (identity-paired to dynamic findings).
+    # The pairing read also yields the run's *final* proxy state, whose
+    # lifecycle gaps apply whether or not an endpoint artefact exists (an
+    # older run with a failed export has no endpoint artefact at all) — but
+    # only while the paired session itself is usable evidence: a quarantined
+    # session's proxy health is quarantined with it.
+    verdict, reason, final_proxy = _endpoint_pairing(base, cur, c)
+    if not AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=c):
+        gaps.extend(NE.proxy_gaps(final_proxy))
+    health, doc = AH.read_artefact(base, _ENDPOINT_ARTEFACT, list_key="endpoints")
+    health["core"] = False
+    view["health"][_ENDPOINT_ARTEFACT] = {
+        "status": health.get("status"),
+        "declared": health.get("declared"),
+    }
+    if health.get("status") in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        # The artefact's own recorded identity is checked too, so a copy
+        # written into the wrong work directory cannot pass through the
+        # pairing verdict above.
+        own = AC.compare_target(AC.doc_target_identity(doc), cur)
+        if AC.quarantine_verdict(own[0], identity_recorded=cur.identity_recorded, cfg=c):
+            verdict, reason = own
+        recs = _gate_endpoint_records(
+            _ENDPOINT_ARTEFACT, health, _endpoint_list(doc.get("endpoints")),
+            verdict, reason, cur, c,
+        )
+        records.extend(recs)
+        gaps.extend(_persisted_session_gaps(doc))
+        view["health"][_ENDPOINT_ARTEFACT]["accepted"] = len(recs)
+        view["health"][_ENDPOINT_ARTEFACT]["pairing"] = verdict
+    elif health.get("status") != AH.STATUS_MISSING:
+        C.warn(f"{_ENDPOINT_ARTEFACT}: {health.get('reason') or health.get('status')}; "
+               "endpoint evidence unavailable")
+
+    # 2. ZAP proxy evidence (already host-join-attributed at export time; the
+    # capture block's target identity is re-verified at load).  Read without a
+    # list key: an artefact from before the additive endpoints block is valid
+    # evidence that simply carries no endpoint records.
+    zap_health, zap_doc = AH.read_artefact(
+        base, "dynamic/zap/zap_passive.json", list_key=None)
+    zap_ep_health = {
+        "status": zap_health.get("status"),
+        "declared": None,
+    }
+    view["health"]["dynamic/zap/zap_passive.json#endpoints"] = zap_ep_health
+    if zap_health.get("status") in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        cap = zap_doc.get("capture") if isinstance(zap_doc.get("capture"), dict) else {}
+        cap_target = cap.get("target") if isinstance(cap.get("target"), dict) else None
+        if isinstance(cap_target, dict) and str(cap_target.get("package") or "").strip():
+            cur_pkg = cur.package
+            art_pkg = str(cap_target.get("package") or "").strip()
+            art_sha = AC._sha256_hex(cap_target.get("sha256"))
+            mismatch = bool(cur_pkg) and art_pkg != cur_pkg
+            if not mismatch and art_sha and cur.known:
+                mismatch = art_sha not in cur.accepted_hashes
+            if mismatch:
+                zap_ep_health["status"] = AH.STATUS_STALE_TARGET
+                zap_ep_health["reason"] = f"endpoint records captured for {art_pkg!r}, not this target"
+                C.warn(f"zap: {zap_ep_health['reason']}; dropping proxy endpoint records")
+            else:
+                recs = [r for r in _endpoint_list(zap_doc.get("endpoints"))
+                        if isinstance(r, dict)]
+                records.extend(recs)
+                zap_ep_health["accepted"] = len(recs)
+        else:
+            zap_ep_health["reason"] = "capture block records no target identity; endpoint records load unverified"
+            C.warn("zap: " + zap_ep_health["reason"])
+            recs = [r for r in _endpoint_list(zap_doc.get("endpoints"))
+                    if isinstance(r, dict)]
+            records.extend(recs)
+            zap_ep_health["accepted"] = len(recs)
+        counts = cap.get("counts") if isinstance(cap.get("counts"), dict) else {}
+        unattr = counts.get("unattributed_alerts")
+        if isinstance(unattr, int) and not isinstance(unattr, bool) and unattr > 0:
+            gaps.append({
+                "gap": NE.GAP_PROXY_UNATTRIBUTED,
+                "reason": f"{unattr} proxy alert(s) were kept as unattributed device/background traffic",
+            })
+
+    # 3. mitmproxy observer evidence (capture-scoped identity block).  Same
+    # tolerant read as the ZAP artefact: no endpoints block is a valid legacy
+    # artefact, not a malformed one.
+    mp_health, mp_doc = AH.read_artefact(
+        base, "dynamic/mitmproxy/mitmproxy_passive.json", list_key=None)
+    mp_ep_health = {
+        "status": mp_health.get("status"),
+        "declared": None,
+    }
+    view["health"]["dynamic/mitmproxy/mitmproxy_passive.json#endpoints"] = mp_ep_health
+    if mp_health.get("status") in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        verdict, reason = AC.compare_target(AC.doc_target_identity(mp_doc), cur)
+        recs = _gate_endpoint_records(
+            "dynamic/mitmproxy/mitmproxy_passive.json#endpoints",
+            mp_ep_health, _endpoint_list(mp_doc.get("endpoints")),
+            verdict, reason, cur, c,
+        )
+        records.extend(recs)
+        mp_ep_health["accepted"] = len(recs)
+    elif mp_health.get("status") != AH.STATUS_MISSING:
+        C.warn("dynamic/mitmproxy/mitmproxy_passive.json: "
+               f"{mp_health.get('reason') or mp_health.get('status')}; "
+               "observer endpoint evidence unavailable")
+
+    merged, truncated = NE.merge_observations(records)
+    view["endpoints"] = merged
+    view["has_evidence"] = bool(merged)
+    if truncated:
+        view["truncated"] = True
+    view["gaps"] = gaps
+    view["pinning"] = NE.pin_verdict(merged)
+    sources: dict[str, int] = {}
+    transports: dict[str, int] = {}
+    for rec in merged:
+        src = str(rec.get("source") or "")
+        sources[src] = sources.get(src, 0) + 1
+        tr = str(rec.get("transport") or "")
+        transports[tr] = transports.get(tr, 0) + 1
+    view["sources"] = sources
+    view["counts"] = {
+        "endpoints": len(merged),
+        "by_source": sources,
+        "by_transport": transports,
+        "occurrences": sum(int(r.get("occurrences") or 1) for r in merged),
+    }
+    return C.redact_data(view)

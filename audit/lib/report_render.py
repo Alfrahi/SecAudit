@@ -142,7 +142,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 
 {findings}
 {third_party}
-{reachability_summary}
+{reachability_summary}{endpoint_section}
 ## 5. Methodology
 
 1. Inventory: certificate + manifest metadata (`audit inventory`).
@@ -210,7 +210,7 @@ the app (for example encrypted Mach-O binary or biometric Keychain ACLs in use).
 
 {findings}
 {third_party}
-{reachability_summary}
+{reachability_summary}{endpoint_section}
 ## 5. Methodology
 
 1. Inventory: Info.plist, provisioning entitlements, and Mach-O binary metadata (`audit inventory --platform ios`).
@@ -355,6 +355,159 @@ def _zap_scope_note(
     boundary = _zap_capture_boundary_note(capture if isinstance(capture, dict) else {})
     # The report templates already close the sentence after the placeholder.
     return f"{note}. Capture boundary: {boundary}" if boundary else note
+
+
+# Bounded rendering for the endpoint section, mirroring the evidence caps:
+# a chatty capture must not be able to inflate the report without limit.
+_ENDPOINT_ROWS_SHOWN = 25
+_ENDPOINT_GAP_LINES_SHOWN = 10
+
+_TRUST_BEHAVIOR_LABELS: dict[str, str] = {
+    "chain_accepted_platform": "platform trust accepted (normal)",
+    "chain_accepted_custom": "custom trust manager accepted (chain validity unknown)",
+    "chain_rejected_platform": "platform trust rejected",
+    "chain_rejected_custom": "custom trust manager rejected",
+    "hostname_mismatch_accepted": "hostname mismatch accepted",
+    "hostname_verified": "hostname verified",
+    "pin_check_active": "pin set validated (accepted)",
+    "pin_check_failed": "pin set rejected the chain",
+    "app_challenge_rejected": "app rejected the TLS challenge (not pin proof)",
+    "verification_disabled": "TLS verification disabled",
+    "bypassed_by_unpin": "validation bypassed by unpin mode",
+    "webview_ssl_error_proceeded": "WebView proceeded through SSL error",
+    "webview_ssl_error_cancelled": "WebView cancelled on SSL error",
+    "trust_observed": "trust decision observed",
+}
+
+_PINNING_PROSE = {
+    "custom_pinning_enforced": (
+        "custom certificate pinning **enforced**: the controlled evidence shows a pin "
+        "set being evaluated (or a known-valid chain rejected by the app's own trust "
+        "logic in the baseline run and accepted once validation was neutralised)"
+    ),
+    "custom_pinning_failed": (
+        "custom certificate pinning **rejected** a presented chain (pin check failed); "
+        "the pin set exists and enforced itself during the session"
+    ),
+    "not_established": (
+        "custom pinning **not established**: no controlled trust evidence was recorded. "
+        "An unpin-mode acceptance alone, a successful proxy exchange, or a cancelled "
+        "challenge is never a pinning conclusion — controlled baseline/unpin pairs or "
+        "direct pin validation are required"
+    ),
+}
+
+
+def _endpoint_row(rec: dict) -> str:
+    method = str(rec.get("method") or "")
+    scheme = str(rec.get("scheme") or "")
+    host = str(rec.get("host") or "")
+    port = rec.get("port")
+    host_part = f"{host}:{port}" if port else host
+    endpoint = f"{scheme}://{host_part}" if scheme else host_part
+    trust = rec.get("trust") if isinstance(rec.get("trust"), dict) else {}
+    if not endpoint and not trust.get("behavior"):
+        # Neither an endpoint nor a trust decision: nothing renderable.
+        return ""
+    if not endpoint:
+        # A significant trust decision the event could not tie to a host
+        # (a pin rejection, a verification disablement): rendered with a
+        # placeholder endpoint so the evidence stays visible.
+        endpoint = "—"
+    behavior = _TRUST_BEHAVIOR_LABELS.get(
+        str(trust.get("behavior") or ""), _clean_cell(str(trust.get("behavior") or "")))
+    outcome_bits: list[str] = []
+    phase = str(rec.get("phase") or "")
+    if phase:
+        outcome_bits.append(phase)
+    outcome = str(rec.get("outcome") or "")
+    if outcome:
+        outcome_bits.append(outcome)
+    if rec.get("status_code") is not None:
+        outcome_bits.append(f"HTTP {rec.get('status_code')}")
+    if rec.get("transport") == "non_http":
+        outcome_bits.append("non-HTTP transport")
+    run_mode = str(rec.get("run_mode") or "")
+    sources = str(rec.get("source") or "")
+    occ = int(rec.get("occurrences") or 1)
+    occ_bit = f" ({occ} obs)" if occ > 1 else ""
+    template = str(rec.get("path_template") or "")
+    return (
+        f"| {_clean_cell(method) or '—'} | {_clean_cell(endpoint)}{occ_bit} "
+        f"| {_clean_cell(template) or '—'} "
+        f"| {_clean_cell(', '.join(outcome_bits)) or '—'} "
+        f"| {_clean_cell(behavior) or '—'} | {_clean_cell(run_mode) or '—'} "
+        f"| {_clean_cell(sources)} |"
+    )
+
+
+def render_endpoint_section(view: dict | None) -> str:
+    """Render the sanitized endpoint-observation section, '' without evidence.
+
+    Additive by contract: no endpoint artefacts (or an evidence-free view)
+    render nothing, so reports without runtime/proxy network evidence are
+    byte-identical to earlier runs.
+    """
+    if not isinstance(view, dict) or not view.get("has_evidence"):
+        return ""
+    rows = [r for r in (view.get("endpoints") or []) if isinstance(r, dict)]
+    if not rows:
+        return ""
+    # Deterministic order: hostname, then template, then method — so the same
+    # evidence renders identically across runs.
+    rows.sort(key=lambda r: (
+        str(r.get("host") or ""), str(r.get("path_template") or ""),
+        str(r.get("method") or ""), str(r.get("source") or "")))
+    shown = rows[:_ENDPOINT_ROWS_SHOWN]
+    more = len(rows) - len(shown)
+    lines = [
+        "#### Endpoint observations (sanitized)",
+        "",
+        "Shared view over the runtime hooks and the passive proxy captures. Query,",
+        "authorization and cookie **values** and request-body contents are never",
+        "recorded; paths are normalized templates and proxy rows remain capture-scoped,",
+        "not per-host app attribution.",
+        "",
+        "| Method | Endpoint | Path template | Outcome | TLS trust behavior | Run | Source |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    lines.extend(r for r in (_endpoint_row(rec) for rec in shown) if r)
+    if more > 0:
+        lines.append("")
+        lines.append(f"_…and {more} further distinct endpoint(s) (capped at {_ENDPOINT_ROWS_SHOWN} rows)._")
+    if view.get("truncated"):
+        from . import network_evidence as NE
+        lines.append("")
+        lines.append(
+            f"_The merged endpoint list itself was truncated at "
+            f"{NE.MAX_ENDPOINTS} records; some observations are not shown._")
+    pin = view.get("pinning") if isinstance(view.get("pinning"), dict) else {}
+    prose = _PINNING_PROSE.get(str(pin.get("verdict") or "not_established"))
+    if prose:
+        pin_hosts = pin.get("pin_hosts") or []
+        host_bit = ""
+        if pin_hosts:
+            host_bit = f" (hosts: {', '.join(str(h) for h in pin_hosts[:5])})"
+        basis = str(pin.get("basis") or "")
+        basis_bit = f" — basis: `{basis}`" if basis else ""
+        lines.append("")
+        lines.append(f"**Pinning verdict:** {prose}{host_bit}{basis_bit}.")
+    gaps = [g for g in (view.get("gaps") or []) if isinstance(g, dict) and g.get("gap")]
+    if gaps:
+        from . import network_evidence as NE
+        lines.append("")
+        lines.append("**Coverage gaps:**")
+        for g in gaps[:_ENDPOINT_GAP_LINES_SHOWN]:
+            reason = _clean_cell(NE.gap_label(str(g.get("gap"))))
+            detail = _clean_cell(str(g.get("reason") or ""))
+            lines.append(f"- {reason}" + (f" ({detail})" if detail else ""))
+        hidden = len(gaps) - _ENDPOINT_GAP_LINES_SHOWN
+        if hidden > 0:
+            lines.append(f"- …and {hidden} further gap(s)")
+    # The template inlines this section directly after the reachability
+    # summary, so the leading blank line is the section's own separation —
+    # the same pattern the optional coverage sections use.
+    return "\n" + "\n".join(lines) + "\n"
 
 
 def _active(findings: list[dict]) -> list[dict]:
@@ -985,6 +1138,7 @@ class _SafeDict(dict):
         "dynamic_coverage",
         "static_limit",
         "reachability_summary",
+        "endpoint_section",
         "score_explanation",
         "score_population",
         "masvs_population_note",
@@ -1007,6 +1161,7 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "appendix_b",
     "third_party",
     "reachability_summary",
+    "endpoint_section",
     "suppressed",
     "arbitration_section",
     "sbom_section",
@@ -1103,6 +1258,11 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     "coverage_data",
     "reachability_data",
     "dynamic_coverage_data",
+    # Emitted as the documented top-level endpoint_evidence block; the
+    # pre-rendered markdown section and a metadata copy of it would both
+    # duplicate it.
+    "endpoint_evidence",
+    "endpoint_section",
 })
 
 
@@ -1178,6 +1338,12 @@ def render_json(
         for f in (raw_ctx.get("refuted_findings_list") or [])
         if isinstance(f, dict)
     ]
+    # Sanitized endpoint evidence (records, gaps, controlled pinning verdict)
+    # in both JSON modes, like the positive/sdk/refuted buckets: consumers of
+    # either format see the same evidence population.  Absent entirely when
+    # the run produced none.
+    if isinstance(raw_ctx.get("endpoint_evidence"), dict):
+        doc["endpoint_evidence"] = redact_finding(raw_ctx["endpoint_evidence"])
     if compact:
         return json.dumps(doc, separators=(",", ":"), default=str)
     return json.dumps(doc, indent=2, default=str)

@@ -2725,6 +2725,59 @@ targets still run and the stage declares its failure by raising
 manifest records exactly which targets could not be scanned — while a
 Ctrl-C saves the current target and then stops the whole stage.
 
+### Endpoint evidence (sanitized, shared model)
+
+Every producer of network evidence — the runtime hooks, the ZAP passive
+capture and the optional mitmproxy observer — maps what it saw into one
+sanitized endpoint-observation model (`audit/lib/network_evidence.py`), so
+endpoint evidence can be reviewed and reproduced without holding secrets:
+
+- **Records** carry method, scheme, host, port, a normalized *path template*
+  (UUIDs/identifiers fold to `{uuid}`/`{id}`/`{hash}`/`{token}`), the query
+  parameter **names** (never values), the lifecycle phase
+  (`constructed`/`attempt`/`outcome` — a send attempt is retained even when
+  no response ever completed), the observed status/outcome when the producer
+  had one, and the identity a join needs: target, capture window, run id,
+  PID/process, source engine and a content-derived evidence id. Every record
+  states its redaction contract explicitly (`query_values`/`header_values`/
+  `body_values` withheld).
+- **Artefacts** are additive: the dynamic persist step writes
+  `dynamic/endpoints.json` (identity-stamped like `findings.json`, preserved
+  by `clean`), the ZAP export adds an `endpoints` list derived from the
+  *attributed* alerts only, and the mitmproxy passive artefact adds its own
+  (already-sanitized) flow-derived list plus the assessment identity block.
+  Readers from before these blocks ignore them.
+- **Join policy**: records join only through the identity their producer
+  recorded — the loader re-verifies each artefact's target identity (and the
+  ZAP capture block's) before use, quarantines foreign/stale evidence the
+  same way findings are quarantined, and keeps each row's engine provenance.
+  Proxy rows stay capture-scoped: a host seen only by the proxy is never
+  promoted into app attribution by the model.
+- **TLS trust behavior** is classified per event (platform trust
+  accepted/rejected, custom trust manager accepted with unknown chain
+  validity, hostname mismatch accepted, pin set validated/rejected, app
+  challenge rejected, verification disabled, unpin-mode bypass). The
+  controlled **custom-pinning verdict** is derived only from direct pin
+  validation or from a baseline/unpin run pair against a chain whose
+  public-trust validity is known — an unpin-mode acceptance alone, a
+  successful proxy exchange, or a cancelled challenge is recorded
+  explicitly as *not* a pinning conclusion.
+- **Gaps** are named, never silently absent: no traffic observed (hooks
+  fired, nothing classified), session not measured (hooks never
+  installed/fired — a capture failure, not a clean run), proxy requested but
+  never applied (bypass), proxy export failed, unattributed proxy traffic,
+  non-HTTP transports (socket-level endpoints with no HTTP request), and
+  unexercised traffic (`dynamic.exercise=none`, Android only).
+
+The report renders this as an additive **Endpoint observations** section
+(rows, pinning verdict, gaps) only when evidence exists — runs without
+network evidence render byte-identically to before — and the JSON report
+carries the same view as a top-level `endpoint_evidence` block. The
+controlled scenarios themselves live in the test suite
+(`tests/test_network_evidence.py`), driven by real loopback HTTP/TLS servers
+over the synthetic fixture PKI (`tests/fixtures/netevidence/`); they need no
+device and no external network.
+
 ## Reports
 
 `report` renders, per app: `reports/<slug>-report.{md,json,sarif,html}` (format selected via `--format`),
@@ -3741,7 +3794,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2590 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2662 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
