@@ -749,7 +749,7 @@ def validate_config(cfg: dict) -> list[str]:
     if isinstance(scan_cfg, dict):
         xplat_cfg = scan_cfg.get("crossplatform")
         if isinstance(xplat_cfg, dict):
-            for xk in ("max_file_bytes", "max_total_bytes", "chunk_bytes", "max_decompressed_bytes"):
+            for xk in ("max_file_bytes", "max_total_bytes", "chunk_bytes", "max_decompressed_bytes", "max_total_decompressed_bytes"):
                 if xk in xplat_cfg and xplat_cfg[xk] is not None:
                     xv = xplat_cfg[xk]
                     if isinstance(xv, bool) or not isinstance(xv, int) or xv <= 0:

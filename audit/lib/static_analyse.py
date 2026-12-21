@@ -61,7 +61,7 @@ def _rules_digest() -> str:
 # occurrence prose.  1.5 adds the focused component-to-sink flow pass: a new
 # CHAIN-* finding family and the ``focused_flows`` model in static.json that
 # the rule digest cannot see.
-ANALYZER_VERSION = "static/1.5"
+ANALYZER_VERSION = "static/1.6"
 
 
 def static_analyzer_version() -> str:

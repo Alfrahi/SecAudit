@@ -32,6 +32,11 @@ XPLAT_MAX_FILE_BYTES = 64 * 1024 * 1024
 XPLAT_MAX_TOTAL_BYTES = 128 * 1024 * 1024
 XPLAT_CHUNK_BYTES = 1024 * 1024
 XPLAT_MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024
+# Aggregate ceiling on expanded XALZ output across a whole scan. Per-entry
+# decompression stays capped by ``XPLAT_MAX_DECOMPRESSED_BYTES``; this bounds
+# the total work so thousands of compressed entries cannot multiply the
+# intended resource profile.
+XPLAT_MAX_TOTAL_DECOMPRESSED_BYTES = 2 * XPLAT_MAX_TOTAL_BYTES
 XPLAT_MAX_XABA_ENTRIES = 4096
 XPLAT_CONFIG_MAX_BYTES = 4 * 1024 * 1024
 XPLAT_MAX_WEB_FILES = 256
@@ -43,23 +48,51 @@ _DOTNET_BSJB_MAGIC = b"BSJB"
 
 _PRINTABLE_ASCII_RE = re.compile(rb"[\x20-\x7e]{6,512}")
 _PRINTABLE_UTF16LE_RE = re.compile(rb"(?:[\x20-\x7e]\x00){6,512}")
-_HTTP_URL_RE = re.compile(r"http://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,220}")
+# Scheme is matched case-insensitively (minified/obfuscated bundles and
+# hand-written code both uppercase it) and the charset deliberately excludes
+# whitespace so a match always ends at a token boundary. ``wss://`` never
+# matches the ws pattern (the next char after ``ws`` is ``s``, not ``:``).
+_HTTP_URL_RE = re.compile(r"(?i)http://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,220}")
+_WS_URL_RE = re.compile(r"(?i)ws://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,220}")
+# Sensitive key-name suffixes. ``auth`` is bounded: bare ``auth`` is accepted
+# only at the end of the key (``userAuth``), otherwise it must be followed by a
+# credential noun (``authToken``, ``auth_key``), so ``author_id`` never matches.
+_CRED_KEY_SUFFIX = (
+    r"(?:key|secret|token|password|passwd|credential|api_?key|access_?key"
+    r"|auth[_-]?(?:token|key|creds?|code|header|credential|secret|data)"
+    r"|auth(?![A-Za-z0-9_]))"
+)
 _JS_KV_SECRET_RE = re.compile(
-    r"""(?i)(?:^|(?<=[^A-Za-z0-9_]))['"]?([A-Za-z_][A-Za-z0-9_]{1,48}(?:key|secret|token|password|passwd|auth|credential|api_?key|access_?key)[A-Za-z0-9_]{0,24})['"]?\s*[:=]\s*['"]([^'"\n\\]{8,180})['"]"""
+    r"""(?i)(?:^|(?<=[^A-Za-z0-9_]))['"]?([A-Za-z_][A-Za-z0-9_]{1,48}"""
+    + _CRED_KEY_SUFFIX
+    + r"""[A-Za-z0-9_]{0,24})['"]?\s*[:=]\s*['"]([^'"\n\\]{8,180})['"]"""
 )
 _BINARY_KV_SECRET_RE = re.compile(
-    r"""(?i)\b([A-Za-z_][A-Za-z0-9_]{1,48}(?:key|secret|token|password|passwd|auth|credential|api_?key|access_?key)[A-Za-z0-9_]{0,24})\b\s*[:=]\s*['"]?([^\s'"\\]{8,180})['"]?"""
+    r"""(?i)\b([A-Za-z_][A-Za-z0-9_]{1,48}"""
+    + _CRED_KEY_SUFFIX
+    + r"""[A-Za-z0-9_]{0,24})\b\s*[:=]\s*['"]?([^\s'"\\]{8,180})['"]?"""
 )
-_JS_ASYNC_STORAGE_RE = re.compile(
-    r"""AsyncStorage\.(?:setItem|multiSet|getItem)\s*\(\s*(?:\[\s*\[\s*)?['"]([^'"\n\\]{2,120})['"]"""
+# AsyncStorage persistence is split by operation: writes persist a value into
+# unencrypted storage, reads only reference it.
+_JS_ASYNC_STORAGE_WRITE_RE = re.compile(
+    r"""AsyncStorage\.(?:setItem|multiSet|mergeItem)\s*\(\s*(?:\[\s*\[\s*)?['"]([^'"\n\\]{2,120})['"]"""
 )
-_WEB_STORAGE_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\.(?:setItem|getItem)\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
+_JS_ASYNC_STORAGE_READ_RE = re.compile(
+    r"""AsyncStorage\.(?:getItem|multiGet)\s*\(\s*(?:\[\s*\[\s*)?['"]([^'"\n\\]{2,120})['"]"""
+)
+_WEB_STORAGE_WRITE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\.setItem\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
     re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\s*\[\s*['"]([^'"\n\\]{2,120})['"]\s*\]\s*="""),
     re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\.([A-Za-z_][A-Za-z0-9_]{2,80})\s*="""),
-    re.compile(r"""(?:Preferences|Storage|CapacitorStorage)\.(?:set|get)\s*\(\s*\{\s*key\s*:\s*['"]([^'"\n\\]{2,120})['"]"""),
-    re.compile(r"""NativeStorage\.(?:setItem|getItem)\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
-    _JS_ASYNC_STORAGE_RE,
+    re.compile(r"""(?:Preferences|Storage|CapacitorStorage)\.set\s*\(\s*\{\s*key\s*:\s*['"]([^'"\n\\]{2,120})['"]"""),
+    re.compile(r"""NativeStorage\.setItem\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
+    _JS_ASYNC_STORAGE_WRITE_RE,
+)
+_WEB_STORAGE_READ_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\.getItem\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
+    re.compile(r"""(?:Preferences|Storage|CapacitorStorage)\.get\s*\(\s*\{\s*key\s*:\s*['"]([^'"\n\\]{2,120})['"]"""),
+    re.compile(r"""NativeStorage\.getItem\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
+    _JS_ASYNC_STORAGE_READ_RE,
 )
 _KNOWN_TOKEN_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("stripe", re.compile(r"\b(?:sk|pk)_live_[0-9A-Za-z]{16,}\b")),
@@ -73,7 +106,10 @@ _KNOWN_TOKEN_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _SENSITIVE_STORAGE_KEY_RE = re.compile(
-    r"(?i)(?:token|jwt|auth|session|secret|password|passwd|pin|credential|api[_-]?key|refresh|private)"
+    r"(?i)(?:token|jwt|session|secret|password|passwd|credential|api[_-]?key|refresh|private"
+    # Short ambiguous words only count as a whole key segment, so "pin_code"
+    # and "auth_token" stay sensitive while "pinch_zoom" and "author" do not.
+    r"|(?:^|[_-])(?:auth|pin)(?:$|[_0-9-]))"
 )
 
 _BENIGN_HTTP_HOSTS = frozenset({
@@ -143,6 +179,26 @@ _VENDOR_MINIFIED_NAME_RE = re.compile(
 )
 
 _WEB_ASSET_EXTS = (".js", ".mjs", ".cjs", ".html", ".htm", ".json")
+
+# Published extraction-depth vocabulary, ordered weakest to strongest. The
+# extractors here stop at ``api-usage``: string/config recovery plus known-API
+# call arguments (e.g. storage keys). ``control/data-flow`` is listed so the
+# ceiling is visible; it is never claimed from strings alone and semantic
+# recovery is explicitly out of scope for this module.
+_XPLAT_DEPTH_ORDER = ("fingerprint", "strings/config", "api-usage", "control/data-flow")
+_XPLAT_DEPTH_BY_KIND: dict[str, str] = {
+    "rn_bundle": "api-usage",
+    "flutter_so": "strings/config",
+    "flutter_blob": "strings/config",
+    "unity_meta": "strings/config",
+    "unity_so": "strings/config",
+    "xamarin_blob": "strings/config",
+    "xamarin_dll": "strings/config",
+    "cordova_config": "strings/config",
+    "cordova_web": "api-usage",
+    "capacitor_config": "strings/config",
+    "capacitor_web": "api-usage",
+}
 
 CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
     "XPLAT-RN-HERMES": {
@@ -807,7 +863,7 @@ def decompress_xalz(blob: bytes, *, max_out: int = XPLAT_MAX_DECOMPRESSED_BYTES)
     return out
 
 
-def _xplat_caps(cfg: C.Config | dict | None) -> tuple[int, int, int, int]:
+def _xplat_caps(cfg: C.Config | dict | None) -> tuple[int, int, int, int, int]:
     c = _effective_cfg(cfg)
     raw = c.get("scan.crossplatform", {}) or {}
     if not isinstance(raw, dict):
@@ -820,7 +876,15 @@ def _xplat_caps(cfg: C.Config | dict | None) -> tuple[int, int, int, int]:
         max_decomp = min(XPLAT_MAX_DECOMPRESSED_BYTES, max(1024, int(raw_decomp)))
     else:
         max_decomp = min(XPLAT_MAX_DECOMPRESSED_BYTES, max(max_file * 4, 65536))
-    return max_file, max_total, chunk_bytes, max_decomp
+    raw_total_decomp = raw.get("max_total_decompressed_bytes")
+    if raw_total_decomp is not None:
+        # A tighter aggregate than the per-entry cap is honoured: the aggregate
+        # budget is what bounds total expanded output, so it must not be
+        # silently raised back to the per-entry cap.
+        max_total_decomp = min(XPLAT_MAX_TOTAL_DECOMPRESSED_BYTES, max(1, int(raw_total_decomp)))
+    else:
+        max_total_decomp = XPLAT_MAX_TOTAL_DECOMPRESSED_BYTES
+    return max_file, max_total, chunk_bytes, max_decomp, max_total_decomp
 
 
 def _mk_xplat(
@@ -859,7 +923,9 @@ def _valid_cleartext_url(url: str) -> bool:
         parsed = urlparse(u)
     except Exception:
         return False
-    if parsed.scheme != "http":
+    # urlparse normalises the scheme to lowercase, so uppercase literals
+    # written into a bundle still validate here.
+    if parsed.scheme not in ("http", "ws"):
         return False
     if _is_loopback_origin(u):
         return False
@@ -869,7 +935,7 @@ def _valid_cleartext_url(url: str) -> bool:
     if host in _BENIGN_HTTP_HOSTS or any(host.endswith("." + b) for b in _BENIGN_HTTP_HOSTS):
         return False
     if "." not in host:
-        return False
+        return _valid_single_label_host(parsed)
     labels = host.split(".")
     if any(not lbl or not re.match(r"^[a-z0-9-]+$", lbl) for lbl in labels):
         return False
@@ -879,6 +945,67 @@ def _valid_cleartext_url(url: str) -> bool:
         if not all(lbl.isdigit() and 0 <= int(lbl) <= 255 for lbl in labels):
             return False
     return True
+
+
+# Placeholder words that template and example code use as bare single-label
+# hosts. Accepting them unconditionally would flood reports without pointing
+# at a real intranet endpoint.
+_PLACEHOLDER_HOSTS = frozenset({
+    "host",
+    "hostname",
+    "domain",
+    "server",
+    "example",
+    "sample",
+    "test",
+    "foo",
+    "bar",
+    "baz",
+    "qux",
+    "value",
+    "path",
+    "base",
+    "endpoint",
+    "url",
+    "uri",
+    "placeholder",
+    "invalid",
+})
+
+
+def _valid_single_label_host(parsed: Any) -> bool:
+    """Guardrails for intranet single-label hosts (``http://intranet/api``).
+
+    A bare single-label URL with no port, path, or query is treated as a
+    placeholder and dropped; real intranet endpoints almost always carry one
+    of those. The host itself must look like a name, not a number.
+    """
+    host = parsed.hostname or ""
+    if not re.match(r"^[a-z0-9][a-z0-9-]*$", host) or host.isdigit():
+        return False
+    if host in _PLACEHOLDER_HOSTS:
+        return False
+    try:
+        if parsed.port:
+            return True
+    except ValueError:
+        return False
+    path = (parsed.path or "").rstrip("/")
+    return bool(path) or bool(parsed.query)
+
+
+def _collect_cleartext_urls(text: str, seen_urls: list[str]) -> None:
+    """Append unique, valid cleartext ``http``/``ws`` URLs, preserving first-seen case."""
+    seen_lower = {u.lower() for u in seen_urls}
+    for url_re in (_HTTP_URL_RE, _WS_URL_RE):
+        for m_url in url_re.finditer(text):
+            raw_url = m_url.group(0).rstrip(".,;:'\")]}<>")
+            if not _valid_cleartext_url(raw_url):
+                continue
+            if raw_url.lower() in seen_lower:
+                continue
+            seen_lower.add(raw_url.lower())
+            seen_urls.append(raw_url)
 
 
 def _is_loopback_origin(url_or_origin: str) -> bool:
@@ -1151,6 +1278,108 @@ def _snippet_around(
     return C.redact(win)[:160]
 
 
+class _JsCommentStripper:
+    """Stateful, conservative remover of JS comments from streamed text.
+
+    Blanks ``//`` line comments and ``/* */`` block comments only outside
+    string literals, tracking quote state (including escapes and template
+    literals, treated opaquely) across chunk boundaries so a comment split
+    over a streaming boundary is still removed. Newlines inside comments are
+    preserved, keeping line numbering of surviving evidence stable.
+
+    A ``://`` sequence is never treated as a comment opener, so ``http://``
+    inside code survives even where the string tracker cannot help. A
+    trailing code-context ``/`` is deferred to the next feed so an opener
+    split across a chunk boundary (``…/`` | ``/ …`` or ``…/`` | ``* …``) is
+    still recognised; ``flush()`` releases it at end of input.
+
+    The stripper prefers under-stripping: ambiguous sequences pass through
+    unchanged, so a false negative here is a retained comment, never lost
+    string content.
+    """
+
+    __slots__ = ("_in_line", "_in_block", "_quote", "_escape", "_prev", "_pending", "_slash_prev")
+
+    def __init__(self) -> None:
+        self._in_line = False
+        self._in_block = False
+        self._quote = ""
+        self._escape = False
+        self._prev = ""
+        self._pending = ""
+        self._slash_prev = ""
+
+    def feed(self, text: str) -> str:
+        if not text:
+            return ""
+        text = self._pending + text
+        self._pending = ""
+        out: list[str] = []
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            nxt = text[i + 1] if i + 1 < n else ""
+            if self._in_line:
+                if ch == "\n":
+                    self._in_line = False
+                    out.append(ch)
+                else:
+                    out.append(" ")
+            elif self._in_block:
+                if ch == "*" and nxt == "/":
+                    self._in_block = False
+                    out.append("  ")
+                    i += 2
+                    self._prev = "/"
+                    continue
+                out.append("\n" if ch == "\n" else " ")
+            elif self._quote:
+                out.append(ch)
+                if self._escape:
+                    self._escape = False
+                elif ch == "\\":
+                    self._escape = True
+                elif ch == self._quote:
+                    self._quote = ""
+            else:
+                if ch in ("'", '"', "`"):
+                    self._quote = ch
+                    out.append(ch)
+                elif ch == "/" and nxt == "/" and self._prev != ":":
+                    self._in_line = True
+                    out.append("  ")
+                    i += 2
+                    self._prev = "/"
+                    continue
+                elif ch == "/" and nxt == "*":
+                    self._in_block = True
+                    out.append("  ")
+                    i += 2
+                    self._prev = "/"
+                    continue
+                else:
+                    if ch == "/":
+                        # Remember the context so a deferred trailing slash
+                        # restores it for the "://" check at the next feed.
+                        self._slash_prev = self._prev
+                    out.append(ch)
+            self._prev = ch
+            i += 1
+        if out and out[-1] == "/" and not (self._in_line or self._in_block or self._quote):
+            # Defer a trailing bare code-context "/" so "//" or "/*" split
+            # across feeds is recognised at the next feed's start.
+            self._pending = "/"
+            self._prev = self._slash_prev
+            out.pop()
+        return "".join(out)
+
+    def flush(self) -> str:
+        """Release a deferred trailing slash at end of input."""
+        pending, self._pending = self._pending, ""
+        return pending
+
+
 def _scan_text_line(
     line: str,
     line_no: int,
@@ -1165,10 +1394,7 @@ def _scan_text_line(
     scan_urls: bool = True,
 ) -> None:
     if scan_urls:
-        for m_url in _HTTP_URL_RE.finditer(line):
-            raw_url = m_url.group(0).rstrip(".,;:'\")]}<>")
-            if _valid_cleartext_url(raw_url) and raw_url not in seen_urls:
-                seen_urls.append(raw_url)
+        _collect_cleartext_urls(line, seen_urls)
 
     for tok_kind, tok_re in _KNOWN_TOKEN_RES:
         for m_tok in tok_re.finditer(line):
@@ -1308,10 +1534,7 @@ def _scan_binary_strings_into(
     secret_findings: list[RM.Finding],
 ) -> None:
     for s in strings:
-        for m_url in _HTTP_URL_RE.finditer(s):
-            raw_url = m_url.group(0).rstrip(".,;:'\")]}<>")
-            if _valid_cleartext_url(raw_url) and raw_url not in seen_urls:
-                seen_urls.append(raw_url)
+        _collect_cleartext_urls(s, seen_urls)
         for tok_kind, tok_re in _KNOWN_TOKEN_RES:
             for m_tok in tok_re.finditer(s):
                 cand = m_tok.group(0)
@@ -1397,75 +1620,137 @@ def _scan_binary_strings(
     )
 
 
-def _collect_asyncstorage_keys(text: str, keys: list[str]) -> None:
-    for m in _JS_ASYNC_STORAGE_RE.finditer(text):
+def _collect_asyncstorage_keys(text: str, write_keys: list[str], read_keys: list[str]) -> None:
+    """Collect AsyncStorage keys split by operation; written keys win over read-only."""
+    for m in _JS_ASYNC_STORAGE_WRITE_RE.finditer(text):
         key_name = m.group(1).strip()
-        if key_name and key_name not in keys:
-            keys.append(key_name)
+        if key_name and key_name not in write_keys:
+            write_keys.append(key_name)
+    for m in _JS_ASYNC_STORAGE_READ_RE.finditer(text):
+        key_name = m.group(1).strip()
+        if key_name and key_name not in write_keys and key_name not in read_keys:
+            read_keys.append(key_name)
 
 
-def _finalize_asyncstorage_findings(keys: list[str], *, rel_path: str, cap_locs: int) -> list[RM.Finding]:
-    if not keys:
+def _finalize_asyncstorage_findings(
+    write_keys: list[str],
+    read_keys: list[str],
+    *,
+    rel_path: str,
+    cap_locs: int,
+) -> list[RM.Finding]:
+    read_only = [k for k in read_keys if k not in write_keys]
+    if not write_keys and not read_only:
         return []
-    sensitive = [k for k in keys if _SENSITIVE_STORAGE_KEY_RE.search(k)]
-    sev = "medium" if sensitive else "info"
-    summary_keys = ", ".join(sensitive[:5] if sensitive else keys[:5])
+    if write_keys:
+        # A write persists the value into unencrypted on-device storage; that
+        # is the claim MASVS-STORAGE-1 covers. Reads alone never persist.
+        primary = write_keys
+        sensitive = [k for k in write_keys if _SENSITIVE_STORAGE_KEY_RE.search(k)]
+        sev = "medium" if sensitive else "info"
+        op = "written"
+    else:
+        primary = read_only
+        sensitive = [k for k in read_only if _SENSITIVE_STORAGE_KEY_RE.search(k)]
+        sev = "info"
+        op = "read (no write observed)"
+    summary_keys = ", ".join(sensitive[:5] if sensitive else primary[:5])
     return [
         _mk_xplat(
             "XPLAT-RN-ASYNCSTORAGE",
             "likely",
             (
-                f"{len(keys)} AsyncStorage key(s) referenced in {rel_path}"
+                f"{len(primary)} AsyncStorage key(s) {op} in {rel_path}"
                 f"{f' (sensitive: {summary_keys})' if sensitive else f' ({summary_keys})'}"
             ),
             location=rel_path,
             severity=sev,
             extra={
-                "keys": keys[:cap_locs],
+                "keys": primary[:cap_locs],
+                "write_keys": write_keys[:cap_locs],
+                "read_keys": read_only[:cap_locs],
                 "sensitive_keys": sensitive[:cap_locs],
-                "occurrences": len(keys),
+                "storage_operation": op,
+                "occurrences": len(write_keys) + len(read_only),
             },
         )
     ]
 
 
 def _asyncstorage_findings(text: str, *, rel_path: str, cap_locs: int) -> list[RM.Finding]:
-    keys: list[str] = []
-    _collect_asyncstorage_keys(text, keys)
-    return _finalize_asyncstorage_findings(keys, rel_path=rel_path, cap_locs=cap_locs)
+    write_keys: list[str] = []
+    read_keys: list[str] = []
+    _collect_asyncstorage_keys(text, write_keys, read_keys)
+    return _finalize_asyncstorage_findings(write_keys, read_keys, rel_path=rel_path, cap_locs=cap_locs)
 
 
-def _collect_web_storage_keys(text: str, sensitive_keys: list[str]) -> None:
-    for pat in _WEB_STORAGE_PATTERNS:
+def _collect_web_storage_keys(text: str, write_keys: list[str], read_keys: list[str]) -> None:
+    """Collect sensitive WebView/plugin storage keys split by write vs read."""
+    for pat in _WEB_STORAGE_WRITE_PATTERNS:
         for m in pat.finditer(text):
             key_name = m.group(1).strip()
-            if key_name and _SENSITIVE_STORAGE_KEY_RE.search(key_name) and key_name not in sensitive_keys:
-                sensitive_keys.append(key_name)
+            if key_name and _SENSITIVE_STORAGE_KEY_RE.search(key_name) and key_name not in write_keys:
+                write_keys.append(key_name)
+    for pat in _WEB_STORAGE_READ_PATTERNS:
+        for m in pat.finditer(text):
+            key_name = m.group(1).strip()
+            if (
+                key_name
+                and _SENSITIVE_STORAGE_KEY_RE.search(key_name)
+                and key_name not in write_keys
+                and key_name not in read_keys
+            ):
+                read_keys.append(key_name)
 
 
 def _finalize_web_storage_findings(
-    sensitive_keys: list[str],
+    write_keys: list[str],
+    read_keys: list[str],
     *,
     rel_path: str,
     rule_id: str,
     cap_locs: int,
 ) -> list[RM.Finding]:
-    if not sensitive_keys:
-        return []
-    summary = ", ".join(sensitive_keys[:5])
-    return [
-        _mk_xplat(
-            rule_id,
-            "likely",
-            f"{len(sensitive_keys)} sensitive unencrypted storage key(s) in {rel_path}: {summary}",
-            location=rel_path,
-            severity="medium",
-            extra={
-                "sensitive_keys": sensitive_keys[:cap_locs],
-                "occurrences": len(sensitive_keys),
-            },
+    read_only = [k for k in read_keys if k not in write_keys]
+    out: list[RM.Finding] = []
+    if write_keys:
+        summary = ", ".join(write_keys[:5])
+        out.append(
+            _mk_xplat(
+                rule_id,
+                "likely",
+                f"{len(write_keys)} sensitive unencrypted storage key(s) written in {rel_path}: {summary}",
+                location=rel_path,
+                severity="medium",
+                extra={
+                    "sensitive_keys": write_keys[:cap_locs],
+                    "storage_operation": "write",
+                    "occurrences": len(write_keys),
+                },
+            )
         )
-    ]
+    if read_only:
+        # Reads do not persist anything by themselves, so this stays an
+        # informational pointer rather than an unencrypted-storage claim.
+        summary = ", ".join(read_only[:5])
+        out.append(
+            _mk_xplat(
+                rule_id,
+                "likely",
+                (
+                    f"{len(read_only)} sensitive storage key(s) read but never written in {rel_path}: "
+                    f"{summary} (read-only; no unencrypted write observed)"
+                ),
+                location=rel_path,
+                severity="info",
+                extra={
+                    "read_keys": read_only[:cap_locs],
+                    "storage_operation": "read",
+                    "occurrences": len(read_only),
+                },
+            )
+        )
+    return out
 
 
 def _stream_text_scan(
@@ -1495,18 +1780,20 @@ def _stream_text_scan(
     seen_urls: list[str] = []
     seen_secrets: set[tuple[str, str]] = set()
     secret_findings: list[RM.Finding] = []
-    storage_keys: list[str] = []
+    storage_write_keys: list[str] = []
+    storage_read_keys: list[str] = []
     bytes_read = 0
     line_no = 1
     carry = ""
     single_line_limit = max(chunk_bytes, 65536)
+    js_strip = _JsCommentStripper()
 
     def _process_segment(seg: str, *, advance_lines: bool) -> None:
         nonlocal line_no
         if rn_asyncstorage:
-            _collect_asyncstorage_keys(seg, storage_keys)
+            _collect_asyncstorage_keys(seg, storage_write_keys, storage_read_keys)
         elif storage_rule:
-            _collect_web_storage_keys(seg, storage_keys)
+            _collect_web_storage_keys(seg, storage_write_keys, storage_read_keys)
         lines = seg.splitlines()
         if advance_lines:
             for line in lines:
@@ -1543,7 +1830,7 @@ def _stream_text_scan(
                     break
                 bytes_read += len(raw)
                 remaining -= len(raw)
-                text_chunk = decoder.decode(raw, final=(remaining == 0))
+                text_chunk = js_strip.feed(decoder.decode(raw, final=(remaining == 0)))
                 buf = carry + text_chunk
                 if remaining > 0:
                     last_nl = buf.rfind("\n")
@@ -1562,8 +1849,13 @@ def _stream_text_scan(
     except OSError:
         return [], bytes_read
 
+    # Release a deferred trailing slash; it can never complete a match on
+    # its own but keeps the stripped stream complete for the final segment.
+    tail_extra = js_strip.flush()
     if carry:
-        _process_segment(carry, advance_lines=True)
+        _process_segment(carry + tail_extra, advance_lines=True)
+    elif tail_extra:
+        _process_segment(tail_extra, advance_lines=True)
 
     out = secret_findings + _finalize_cleartext_finding(
         seen_urls,
@@ -1573,10 +1865,16 @@ def _stream_text_scan(
         cap_locs=cap_locs,
     )
     if rn_asyncstorage:
-        out += _finalize_asyncstorage_findings(storage_keys, rel_path=rel_path, cap_locs=cap_locs)
+        out += _finalize_asyncstorage_findings(
+            storage_write_keys, storage_read_keys, rel_path=rel_path, cap_locs=cap_locs
+        )
     elif storage_rule:
         out += _finalize_web_storage_findings(
-            storage_keys, rel_path=rel_path, rule_id=storage_rule, cap_locs=cap_locs
+            storage_write_keys,
+            storage_read_keys,
+            rel_path=rel_path,
+            rule_id=storage_rule,
+            cap_locs=cap_locs,
         )
     return out, bytes_read
 
@@ -1627,7 +1925,8 @@ def _stream_binary_scan(
     seen_urls: list[str] = []
     seen_tokens: set[str] = set()
     secret_findings: list[RM.Finding] = []
-    async_keys: list[str] = []
+    async_write_keys: list[str] = []
+    async_read_keys: list[str] = []
     found_markers: list[str] = []
     bytes_read = 0
     extracted_bytes = 0
@@ -1674,7 +1973,7 @@ def _stream_binary_scan(
                 strs = extra_us + strs
 
         if collect_asyncstorage and strs:
-            _collect_asyncstorage_keys("\n".join(strs), async_keys)
+            _collect_asyncstorage_keys("\n".join(strs), async_write_keys, async_read_keys)
 
         _scan_binary_strings_into(
             strs,
@@ -1696,7 +1995,9 @@ def _stream_binary_scan(
         from_binary=True,
     )
     if collect_asyncstorage:
-        out += _finalize_asyncstorage_findings(async_keys, rel_path=rel_path, cap_locs=cap_locs)
+        out += _finalize_asyncstorage_findings(
+            async_write_keys, async_read_keys, rel_path=rel_path, cap_locs=cap_locs
+        )
     if stats_out is not None:
         stats_out["extracted_bytes"] = extracted_bytes
     return out, bytes_read, found_markers
@@ -1759,8 +2060,14 @@ def _scan_xaba_blob(
     min_len: int,
     cap_locs: int,
     stats_out: dict[str, int] | None = None,
+    decomp_budget: dict[str, int] | None = None,
 ) -> tuple[list[RM.Finding], int, int]:
     """Unpack a Xamarin/MAUI ``XABA`` assembly store safely under bounded caps.
+
+    ``decomp_budget`` is a scan-wide mutable accumulator with the keys
+    ``remaining`` (aggregate expanded-output budget), ``total`` (bytes
+    decompressed so far) and ``truncated`` (entries skipped because the
+    aggregate budget ran out). Per-entry caps still apply on top of it.
 
     Returns ``(findings, raw_bytes_scanned, skipped_cap_bytes)``.
     """
@@ -1845,6 +2152,8 @@ def _scan_xaba_blob(
     user_scanned = 0
     xalz_decompressed = 0
     xalz_errors = 0
+    xalz_truncated = 0
+    xalz_decompressed_bytes = 0
     user_names: list[str] = []
     entry_findings: list[RM.Finding] = []
     extracted_bytes = 0
@@ -1877,9 +2186,21 @@ def _scan_xaba_blob(
                     if len(entry_raw) < data_sz:
                         xalz_errors += 1
                         continue
+                    declared_len = struct.unpack_from("<I", entry_raw, 8)[0]
+                    if decomp_budget is not None and declared_len > decomp_budget["remaining"]:
+                        # Aggregate expanded-output budget spent: skip rather
+                        # than decompress past the intended resource profile.
+                        decomp_budget["truncated"] += 1
+                        xalz_truncated += 1
+                        skipped_cap += data_sz
+                        continue
                     try:
                         pe_blob = decompress_xalz(entry_raw, max_out=max_decomp)
                         xalz_decompressed += 1
+                        xalz_decompressed_bytes += len(pe_blob)
+                        if decomp_budget is not None:
+                            decomp_budget["total"] += len(pe_blob)
+                            decomp_budget["remaining"] = max(0, decomp_budget["remaining"] - len(pe_blob))
                     except ValueError as exc:
                         C.warn(f"xamarin XALZ decompression skipped for {rel_path}:{entry_name}: {exc}")
                         xalz_errors += 1
@@ -1918,6 +2239,12 @@ def _scan_xaba_blob(
             f"Xamarin/.NET XABA store at {rel_path} unpacked: {local_count} entries "
             f"({user_scanned} user scanned, {xalz_decompressed} XALZ decompressed, "
             f"{bcl_skipped} BCL skipped, {f_size} bytes)"
+            + (
+                f"; {xalz_truncated} XALZ entr(y/ies) skipped at the aggregate "
+                f"decompressed-output cap"
+                if xalz_truncated
+                else ""
+            )
         ),
         location=rel_path,
         extra={
@@ -1931,13 +2258,18 @@ def _scan_xaba_blob(
                 "user_scanned": user_scanned,
                 "xalz_decompressed": xalz_decompressed,
                 "xalz_errors": xalz_errors,
+                "xalz_truncated": xalz_truncated,
+                "xalz_decompressed_bytes": xalz_decompressed_bytes,
                 "bcl_skipped": bcl_skipped,
                 "user_assemblies": user_names[:cap_locs],
             },
         },
     )
+    if xalz_truncated:
+        info_finding.extra["decompression_truncated"] = True
     if stats_out is not None:
         stats_out["extracted_bytes"] = min(min(f_size, raw_scanned), extracted_bytes)
+        stats_out["decompressed_bytes"] = xalz_decompressed_bytes
     return [info_finding] + entry_findings, min(f_size, raw_scanned), skipped_cap
 
 
@@ -2257,10 +2589,19 @@ def _iter_bounded_web_assets(
     return hits[:max_files]
 
 
-def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
-    """Return deterministic ``(kind, rel_path, Path)`` entries for cross-platform assets."""
+def _collect_xplat_artifacts(root: Path, framework: dict | None = None) -> list[tuple[str, str, Path]]:
+    """Return deterministic ``(kind, rel_path, Path)`` entries for cross-platform assets.
+
+    Collection is gated on per-framework corroboration so a generic artifact
+    (a ``.bundle`` data file, an unrelated ``assets/www`` directory, a loose
+    ``*.dll``) is never scanned under framework-specific rules: an artifact is
+    collected when a framework-specific marker names it (well-known path or
+    file name, format magic, sibling manifest/config) or when the manifest
+    fingerprint already identified that runtime.
+    """
     out: list[tuple[str, str, Path]] = []
     seen_paths: set[Path] = set()
+    fw_name = str((framework or {}).get("name") or "")
 
     def _add(kind: str, p: Path) -> None:
         if p in seen_paths or not _is_safe_regular_file(p, root):
@@ -2278,25 +2619,34 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
     assets_dir = root / "assets"
     if assets_dir.is_dir() and not assets_dir.is_symlink():
         for p in _iter_bounded_files(assets_dir, exts=(".bundle", ".jsbundle", ".hbc")):
-            _add("rn_bundle", p)
+            head, _, _ = _read_bounded(p, 512)
+            # Generic bundle-named files need format or fingerprint corroboration;
+            # the well-known names above are themselves the RN marker.
+            if fw_name == "react-native" or inspect_hermes_header(head) is not None:
+                _add("rn_bundle", p)
     for p in _iter_bounded_files(root, exts=(".jsbundle",), max_depth=3, max_entries=500):
-        _add("rn_bundle", p)
+        head, _, _ = _read_bounded(p, 512)
+        if fw_name == "react-native" or inspect_hermes_header(head) is not None:
+            _add("rn_bundle", p)
 
-    # Flutter snapshots & assets (scan engine binary first so BoringSSL/engine metadata merges cleanly)
+    # Flutter snapshots & assets: application-owned artifacts (AOT snapshot,
+    # iOS App framework, kernel blob) are queued before the engine library so
+    # engine bytes can never consume the shared scan budget before app logic.
     lib_dir = root / "lib"
-    for so in sorted(lib_dir.glob("*/libflutter.so")) + sorted(lib_dir.glob("*/libapp.so")) if lib_dir.is_dir() and not lib_dir.is_symlink() else []:
-        _add("flutter_so", so)
-    for ios_flutter in (
-        root / "Frameworks" / "Flutter.framework" / "Flutter",
-        root / "Frameworks" / "App.framework" / "App",
-    ):
-        _add("flutter_so", ios_flutter)
+    if lib_dir.is_dir() and not lib_dir.is_symlink():
+        for so in sorted(lib_dir.glob("*/libapp.so")):
+            _add("flutter_so", so)
+    _add("flutter_so", root / "Frameworks" / "App.framework" / "App")
     for kblob in (
         root / "assets" / "flutter_assets" / "kernel_blob.bin",
         root / "Frameworks" / "App.framework" / "flutter_assets" / "kernel_blob.bin",
         root / "flutter_assets" / "kernel_blob.bin",
     ):
         _add("flutter_blob", kblob)
+    if lib_dir.is_dir() and not lib_dir.is_symlink():
+        for so in sorted(lib_dir.glob("*/libflutter.so")):
+            _add("flutter_so", so)
+    _add("flutter_so", root / "Frameworks" / "Flutter.framework" / "Flutter")
 
     # Unity IL2CPP metadata & engine libs
     for um in (
@@ -2311,17 +2661,34 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
 
     # Xamarin/.NET MAUI assemblies & XABA blobs: prioritize XABA blobs and non-BCL app assemblies
     # before framework BCL DLLs so BCL libraries cannot starve user assemblies.
+    # Blob-named files need format corroboration (XABA/XALZ magic, a sibling
+    # assemblies.manifest) or the manifest fingerprint; an "assemblies/"
+    # directory is itself the MAUI layout marker for the DLLs it contains.
     for blob_dir in (root, root / "assemblies", root / "Assemblies", root / "assets", root / "assets" / "assemblies"):
         if blob_dir.is_dir() and not blob_dir.is_symlink():
             for blob_cand in sorted(blob_dir.glob("assemblies*.blob")):
-                _add("xamarin_blob", blob_cand)
+                head, _, _ = _read_bounded(blob_cand, 512)
+                if (
+                    fw_name == "xamarin"
+                    or inspect_xamarin_blob(head) is not None
+                    or (blob_dir / "assemblies.manifest").is_file()
+                ):
+                    _add("xamarin_blob", blob_cand)
 
     dlls: list[Path] = []
     for dll_base in (root / "assemblies", root / "Assemblies", root / "assets" / "assemblies"):
         if dll_base.is_dir() and not dll_base.is_symlink():
             dlls.extend(_iter_bounded_files(dll_base, exts=(".dll",), max_depth=3, max_entries=2000))
     for root_dll in sorted(root.glob("*.dll"))[:512]:
-        if _is_safe_regular_file(root_dll, root):
+        if not _is_safe_regular_file(root_dll, root):
+            continue
+        head, _, _ = _read_bounded(root_dll, 512)
+        # A loose root-level DLL is only attributed to Xamarin when it carries
+        # CLI metadata (PE header plus BSJB) or XALZ compression, or when the
+        # manifest fingerprint already identified the runtime.
+        if fw_name == "xamarin" or (
+            (head[:2] == b"MZ" and b"BSJB" in head) or head.startswith(b"XALZ")
+        ):
             dlls.append(root_dll)
     dlls = sorted(set(dlls))
     user_dlls = [d for d in dlls if not _is_xamarin_bcl(d)]
@@ -2332,19 +2699,44 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
             break
 
     # Cordova configuration & web assets (Android + iOS layouts; config.xml prioritized before web files)
+    # A widget-rooted config.xml, a bundled cordova.js/cordova_plugins.js, or
+    # the manifest fingerprint corroborates the www/ tree; an unrelated
+    # assets/www directory is not scanned under Cordova rules.
+    cordova_cfg_found = False
     for cordova_cfg in (root / "res" / "xml" / "config.xml", root / "config.xml"):
         if _is_cordova_config_xml(cordova_cfg, root):
+            cordova_cfg_found = True
             _add("cordova_config", cordova_cfg)
     for www_dir in (root / "assets" / "www", root / "www"):
         if www_dir.is_dir() and not www_dir.is_symlink():
+            if not (
+                cordova_cfg_found
+                or fw_name == "cordova"
+                or any((www_dir / shim).is_file() for shim in ("cordova.js", "cordova_plugins.js"))
+            ):
+                continue
             for p in _iter_bounded_web_assets(www_dir, root=root):
                 _add("cordova_web", p)
 
     # Capacitor configuration & web assets (Android + iOS layouts; capacitor.config.json before web files)
+    # The config file name is itself the Capacitor marker; the web tree needs
+    # the config to parse as a JSON object (or the fingerprint) so an
+    # unrelated assets/public directory is not scanned under Capacitor rules.
+    capacitor_cfg_ok = False
     for cap_cfg in (root / "assets" / "capacitor.config.json", root / "capacitor.config.json"):
+        if not _is_safe_regular_file(cap_cfg, root):
+            continue
         _add("capacitor_config", cap_cfg)
+        if not capacitor_cfg_ok:
+            blob, _, _ = _read_bounded(cap_cfg, XPLAT_CONFIG_MAX_BYTES)
+            try:
+                capacitor_cfg_ok = isinstance(json.loads(blob.decode("utf-8", errors="replace")), dict)
+            except ValueError:
+                capacitor_cfg_ok = False
     for public_dir in (root / "assets" / "public", root / "public"):
         if public_dir.is_dir() and not public_dir.is_symlink():
+            if not (capacitor_cfg_ok or fw_name == "capacitor"):
+                continue
             for p in _iter_bounded_web_assets(public_dir, root=root):
                 _add("capacitor_web", p)
 
@@ -2363,15 +2755,19 @@ def scan_crossplatform(
     if not ap or not Path(ap).exists():
         return []
     root = Path(ap)
-    artifacts = _collect_xplat_artifacts(root)
+    artifacts = _collect_xplat_artifacts(root, framework)
     is_opaque_fw = bool(framework and framework.get("opaque"))
     if not artifacts and not is_opaque_fw:
         return []
 
     c = _effective_cfg(cfg)
-    max_file_bytes, max_total_bytes, chunk_bytes, max_decomp = _xplat_caps(c)
+    max_file_bytes, max_total_bytes, chunk_bytes, max_decomp, max_total_decomp = _xplat_caps(c)
     min_ent, min_len, _, _ = _get_secrets_config(c)
     cap_locs = _evidence_locations_cap(c)
+    # Scan-wide aggregate budget for expanded XALZ output; shared by the XABA
+    # store unpacker and every standalone XALZ assembly so thousands of
+    # compressed entries cannot multiply the intended resource profile.
+    decomp_budget = {"remaining": max_total_decomp, "total": 0, "truncated": 0}
 
     findings: list[RM.Finding] = []
     remaining_budget = max_total_bytes
@@ -2705,6 +3101,7 @@ def scan_crossplatform(
                     min_len=min_len,
                     cap_locs=cap_locs,
                     stats_out=bstats,
+                    decomp_budget=decomp_budget,
                 )
                 _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0), skip_b=blob_skipped)
                 if any(f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" for f in blob_findings):
@@ -2747,28 +3144,48 @@ def scan_crossplatform(
             if head.startswith(b"XALZ") and len(head) >= 12:
                 raw_dll, _, truncated = _read_bounded(path, cap_for_file)
                 scanned = len(raw_dll)
-                if not xamarin_reported:
+                xalz_err = False
+                pe_blob = b""
+                extracted_xalz = 0
+                declared_len = struct.unpack_from("<II", head, 4)[1]
+                if decomp_budget is not None and declared_len > decomp_budget["remaining"]:
+                    # Aggregate expanded-output budget spent: record truncation
+                    # instead of decompressing past the resource profile.
+                    decomp_budget["truncated"] += 1
                     xamarin_reported = True
                     findings.append(
                         _mk_xplat(
                             "XPLAT-XAMARIN-ASSEMBLIES",
                             "confirmed",
-                            f"Xamarin/.NET XALZ assembly {rel} inspected under bounded cap ({f_size} bytes)",
+                            f"Xamarin/.NET XALZ assembly {rel} detected but not decompressed: "
+                            f"aggregate decompressed-output budget spent",
                             location=rel,
-                            extra={"bytes": f_size, "xalz": True},
+                            extra={"bytes": f_size, "xalz": True, "xalz_truncated_by_budget": True},
                         )
                     )
-                xalz_err = False
-                pe_blob = b""
-                extracted_xalz = 0
-                if not truncated:
-                    try:
-                        pe_blob = decompress_xalz(raw_dll, max_out=max_decomp)
-                    except ValueError as exc:
-                        C.warn(f"xamarin XALZ decompression skipped for {rel}: {exc}")
-                        xalz_err = True
                 else:
-                    xalz_err = True
+                    if not xamarin_reported:
+                        xamarin_reported = True
+                        findings.append(
+                            _mk_xplat(
+                                "XPLAT-XAMARIN-ASSEMBLIES",
+                                "confirmed",
+                                f"Xamarin/.NET XALZ assembly {rel} inspected under bounded cap ({f_size} bytes)",
+                                location=rel,
+                                extra={"bytes": f_size, "xalz": True},
+                            )
+                        )
+                    if not truncated:
+                        try:
+                            pe_blob = decompress_xalz(raw_dll, max_out=max_decomp)
+                            if decomp_budget is not None:
+                                decomp_budget["total"] += len(pe_blob)
+                                decomp_budget["remaining"] = max(0, decomp_budget["remaining"] - len(pe_blob))
+                        except ValueError as exc:
+                            C.warn(f"xamarin XALZ decompression skipped for {rel}: {exc}")
+                            xalz_err = True
+                    else:
+                        xalz_err = True
                 if pe_blob:
                     strs = _extract_pe_dotnet_strings(pe_blob)
                     extracted_xalz = sum(len(s.encode("utf-8", errors="replace")) for s in strs)
@@ -2924,6 +3341,27 @@ def scan_crossplatform(
             "by_kind": by_kind,
             "interrupted_deadline": deadline_interrupted,
         }
+        # Depth is published for artifact kinds that were actually scanned;
+        # found-but-unscanned kinds (budget/deadline skips) claim nothing.
+        scanned_kinds = sorted(k for k, bucket in by_kind.items() if bucket.get("artifacts_scanned"))
+        depths_scanned = sorted(
+            {_XPLAT_DEPTH_BY_KIND[k] for k in scanned_kinds},
+            key=_XPLAT_DEPTH_ORDER.index,
+        )
+        cov["crossplatform_scan"]["decompressed_bytes"] = decomp_budget["total"]
+        cov["crossplatform_scan"]["decompression_truncated"] = bool(decomp_budget["truncated"])
+        cov["crossplatform_scan"]["extraction_depth"] = {
+            "max": depths_scanned[-1] if depths_scanned else "fingerprint",
+            "by_kind": {k: _XPLAT_DEPTH_BY_KIND[k] for k in scanned_kinds},
+            "control_data_flow": "not_performed",
+            "vocabulary": list(_XPLAT_DEPTH_ORDER),
+        }
+        if decomp_budget["truncated"]:
+            cov.setdefault("notes", []).append(
+                f"cross-platform XALZ aggregate decompression truncated: "
+                f"{decomp_budget['truncated']} entr(y/ies) skipped at the "
+                f"{max_total_decomp}-byte expanded-output cap"
+            )
         if deadline_interrupted:
             cov.setdefault("notes", []).append(
                 f"cross-platform scan stopped early: {cov.get('interrupted')}"

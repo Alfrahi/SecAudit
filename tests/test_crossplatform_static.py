@@ -234,6 +234,14 @@ class TestCrossPlatformExtractors(unittest.TestCase):
                 "binary_strings_scanned_bytes": 768,
                 "opaque_bytes": 1024,
                 "skipped_cap_bytes": 0,
+                "decompressed_bytes": 0,
+                "decompression_truncated": False,
+                "extraction_depth": {
+                    "max": "api-usage",
+                    "by_kind": {"rn_bundle": "api-usage"},
+                    "control_data_flow": "not_performed",
+                    "vocabulary": ["fingerprint", "strings/config", "api-usage", "control/data-flow"],
+                },
             }
             C.write_json(wd / "inventory.json", {
                 "package": pkg,
@@ -254,6 +262,7 @@ class TestCrossPlatformExtractors(unittest.TestCase):
             cov_doc = CE.evaluate_coverage(wd, [], package=pkg)
             self.assertIn("crossplatform", cov_doc)
             self.assertEqual(cov_doc["crossplatform"]["opaque_bytes"], 1024)
+            self.assertEqual(cov_doc["crossplatform"]["extraction_depth"]["max"], "api-usage")
 
             apk = root / "dummy.apk"
             apk.write_bytes(b"PK\x03\x04")
@@ -262,6 +271,9 @@ class TestCrossPlatformExtractors(unittest.TestCase):
             md = res.path.read_text(encoding="utf-8")
             self.assertIn("Coverage note (cross-platform static)", md)
             self.assertIn("opaque=1024B", md)
+            # Published extraction depth and the unclaimed ceiling are visible
+            self.assertIn("extraction_depth=api-usage (control/data-flow: not_performed)", md)
+            self.assertIn("depth=api-usage", md)
             self.assertIn("Static coverage limitation: cross-platform assets (react_native)", md)
 
 
@@ -857,11 +869,34 @@ class TestChunkedBoundedStreamingAndParity(unittest.TestCase):
 
     def test_max_decompressed_bytes_config_capped_and_validated(self):
         cfg_huge = C.as_config({"scan": {"crossplatform": {"max_decompressed_bytes": 10**12}}})
-        _mf, _mt, _ck, max_decomp = SX._xplat_caps(cfg_huge)
+        _mf, _mt, _ck, max_decomp, max_total_decomp = SX._xplat_caps(cfg_huge)
         self.assertEqual(max_decomp, SX.XPLAT_MAX_DECOMPRESSED_BYTES)
+        self.assertEqual(max_total_decomp, SX.XPLAT_MAX_TOTAL_DECOMPRESSED_BYTES)
 
-        warns = C.validate_config({"scan": {"crossplatform": {"max_decompressed_bytes": -5, "chunk_bytes": True}}})
+        # A tighter aggregate than the per-entry cap is honoured, not floored
+        cfg_small = C.as_config({
+            "scan": {
+                "crossplatform": {
+                    "max_decompressed_bytes": 4096,
+                    "max_total_decompressed_bytes": 512,
+                }
+            }
+        })
+        _mf2, _mt2, _ck2, max_decomp2, max_total_decomp2 = SX._xplat_caps(cfg_small)
+        self.assertEqual(max_decomp2, 4096)
+        self.assertEqual(max_total_decomp2, 512)
+
+        warns = C.validate_config({
+            "scan": {
+                "crossplatform": {
+                    "max_decompressed_bytes": -5,
+                    "max_total_decompressed_bytes": -5,
+                    "chunk_bytes": True,
+                }
+            }
+        })
         self.assertTrue(any("scan.crossplatform.max_decompressed_bytes" in w for w in warns))
+        self.assertTrue(any("scan.crossplatform.max_total_decompressed_bytes" in w for w in warns))
         self.assertTrue(any("scan.crossplatform.chunk_bytes" in w for w in warns))
 
     def test_vendor_filter_preserves_app_files_with_framework_prefixes(self):
@@ -936,6 +971,12 @@ class TestChunkedBoundedStreamingAndParity(unittest.TestCase):
             ap = Path(tmp) / "apktool"
             (ap / "lib" / "arm64-v8a").mkdir(parents=True)
             (ap / "assets" / "www").mkdir(parents=True)
+            (ap / "res" / "xml").mkdir(parents=True)
+            # Widget-rooted config.xml corroborates the www/ tree as Cordova
+            (ap / "res" / "xml" / "config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n<widget id="com.example.budget" />',
+                encoding="utf-8",
+            )
             (ap / "lib" / "arm64-v8a" / "libflutter.so").write_bytes(b"\x7fELF" + b"\x00" * 16380)
             (ap / "assets" / "www" / "app.js").write_text('const u = "http://cordova-saved.example.test/api";\n', encoding="utf-8")
             cfg = {"scan": {"crossplatform": {"max_file_bytes": 16384, "max_total_bytes": 4096, "chunk_bytes": 512}}}
@@ -1035,6 +1076,336 @@ class TestChunkedBoundedStreamingAndParity(unittest.TestCase):
             self.assertGreaterEqual(len(secrets_f), 2)
             xp = cov["crossplatform_scan"]
             self.assertEqual(xp["extracted_bytes"] + xp["opaque_bytes"] + xp["skipped_cap_bytes"], xp["total_bytes"])
+
+
+class TestAttributionPriorityAndBudgets(unittest.TestCase):
+    """Corroboration gating, app-first artifact ordering, and aggregate decompression caps."""
+
+    def test_generic_artifacts_not_misattributed_without_corroboration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir(parents=True)
+            # Game-data .bundle: no Hermes magic, no RN fingerprint
+            (root / "assets" / "gamedata.bundle").write_text(
+                'const u = "http://generic-bundle.example.test/v1";\n', encoding="utf-8"
+            )
+            # Unrelated assets/www tree: no Cordova config or shim
+            (root / "assets" / "www").mkdir()
+            (root / "assets" / "www" / "app.js").write_text(
+                'const u = "http://generic-www.example.test/v1";\n'
+                'localStorage.setItem("auth_token", t);\n',
+                encoding="utf-8",
+            )
+            # Unrelated assets/public tree: no capacitor.config.json
+            (root / "assets" / "public").mkdir()
+            (root / "assets" / "public" / "app.js").write_text(
+                'const u = "http://generic-public.example.test/v1";\n', encoding="utf-8"
+            )
+            # Loose PE DLL without CLI metadata, blob-named file without XABA/XALZ magic
+            (root / "loose.dll").write_bytes(b"MZ\x90\x00\x00http://generic-dll.example.test/api\x00")
+            (root / "assemblies.blob").write_bytes(b"\x00" * 64 + b"http://generic-blob.example.test/api\x00")
+
+            cov: dict = {}
+            findings = SX.scan_crossplatform(
+                root, framework={"name": "native", "opaque": False}, coverage=cov
+            )
+            self.assertEqual(
+                [f for f in findings if f.rule_id.startswith("XPLAT-")], [],
+                f"uncorroborated artifacts must not produce framework findings: {findings}",
+            )
+            self.assertNotIn("crossplatform_scan", cov)
+
+    def test_corroborated_artifacts_still_scanned(self):
+        # (a) fingerprint corroboration: framework name covers generic bundle names
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir(parents=True)
+            (root / "assets" / "gamedata.bundle").write_text(
+                'const u = "http://fingerprint-corroborated.example.test/v1";\n', encoding="utf-8"
+            )
+            findings = SX.scan_crossplatform(
+                root, framework={"name": "react-native", "opaque": True}
+            )
+            self.assertTrue(
+                any(f.rule_id == "XPLAT-RN-CLEARTEXT" for f in findings), findings
+            )
+
+        # (b) format corroboration: Hermes magic collects an unknown bundle name
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets").mkdir(parents=True)
+            (root / "assets" / "custom.chunk.bundle").write_bytes(
+                _make_hermes_blob(["http://hermes-unknown-name.example.test/v1"])
+            )
+            findings = SX.scan_crossplatform(root, framework={"name": "native", "opaque": False})
+            ids = {f.rule_id for f in findings}
+            self.assertIn("XPLAT-RN-HERMES", ids)
+            self.assertIn("XPLAT-RN-CLEARTEXT", ids)
+
+        # (c) config corroboration: valid capacitor.config.json collects assets/public
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets" / "public").mkdir(parents=True)
+            (root / "assets" / "capacitor.config.json").write_text('{"appId": "com.ok"}', encoding="utf-8")
+            (root / "assets" / "public" / "app.js").write_text(
+                'const u = "http://cap-corroborated.example.test/v1";\n', encoding="utf-8"
+            )
+            findings = SX.scan_crossplatform(root, framework={"name": "native", "opaque": False})
+            self.assertTrue(
+                any(f.rule_id == "XPLAT-CAPACITOR-CLEARTEXT" for f in findings), findings
+            )
+
+        # (d) shim corroboration: cordova_plugins.js collects assets/www
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "assets" / "www").mkdir(parents=True)
+            (root / "assets" / "www" / "cordova_plugins.js").write_text("{}\n", encoding="utf-8")
+            (root / "assets" / "www" / "app.js").write_text(
+                'const u = "http://cordova-shim-corroborated.example.test/v1";\n', encoding="utf-8"
+            )
+            findings = SX.scan_crossplatform(root, framework={"name": "native", "opaque": False})
+            self.assertTrue(
+                any(f.rule_id == "XPLAT-CORDOVA-CLEARTEXT" for f in findings), findings
+            )
+
+    def test_flutter_app_snapshot_scanned_before_engine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "apktool"
+            (ap / "lib" / "arm64-v8a").mkdir(parents=True)
+            (ap / "lib" / "arm64-v8a" / "libflutter.so").write_bytes(b"\x7fELF" + b"\x00" * 4092)
+            (ap / "lib" / "arm64-v8a" / "libapp.so").write_bytes(
+                b"\x7fELF\x02\x01\x01\x00"
+                + b"\x00http://app-first.example.test/v1\x00"
+                + b"\x00" * 100
+            )
+            # Budget sized so an engine-first order would starve the app snapshot
+            cfg = {"scan": {"crossplatform": {"max_file_bytes": 4096, "max_total_bytes": 4096, "chunk_bytes": 512}}}
+            cov: dict = {}
+            findings = SX.scan_crossplatform(
+                ap, framework={"name": "flutter", "opaque": True}, cfg=cfg, coverage=cov
+            )
+            clear = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-FLUTTER-CLEARTEXT")
+            self.assertIn("http://app-first.example.test/v1", clear)
+            # The engine bytes that no longer fit are explicitly recorded, not silently dropped
+            fl = cov["crossplatform_scan"]["by_kind"]["flutter_so"]
+            self.assertEqual(fl["artifacts_scanned"], 2)
+            self.assertGreater(fl["skipped_cap_bytes"], 0)
+
+    def test_aggregate_xalz_decompression_cap_truncates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            asm = root / "assemblies"
+            asm.mkdir(parents=True)
+            # Three XALZ entries, each declaring ~1 MiB of expanded output
+            entries: list[bytes] = []
+            for i in range(3):
+                pe = _make_dotnet_pe_with_us([f"http://xalz-cap-{i}.example.test/api"])
+                pe = pe + b"\x00" * (1024 * 1024 - len(pe))
+                entries.append(_make_xalz(pe, desc_idx=i))
+            (asm / "assemblies.blob").write_bytes(_make_xaba_blob(entries, store_id=0x55667788))
+
+            # A standalone XALZ assembly whose expansion no longer fits the
+            # budget left after the store is truncated with an explicit record
+            standalone_pe = _make_dotnet_pe_with_us(["http://xalz-cap-standalone.example.test/api"])
+            standalone_pe = standalone_pe + b"\x00" * (1024 * 1024 - len(standalone_pe))
+            (asm / "Late.dll").write_bytes(_make_xalz(standalone_pe, desc_idx=9))
+
+            budget = 1024 * 1024 + 4096
+            cfg = C.as_config({"scan": {"crossplatform": {
+                "max_file_bytes": 4 * 1024 * 1024,
+                "max_total_bytes": 16 * 1024 * 1024,
+                "max_total_decompressed_bytes": budget,
+            }}})
+            cov: dict = {}
+            findings = SX.scan_crossplatform(
+                root, framework={"name": "xamarin", "opaque": True}, cfg=cfg, coverage=cov
+            )
+            info = next(
+                f for f in findings
+                if f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" and "unpacked" in f.evidence
+            )
+            blob_meta = info.extra["blob"]
+            self.assertEqual(blob_meta["xalz_truncated"], 2)
+            self.assertEqual(blob_meta["xalz_decompressed"], 1)
+            self.assertTrue(info.extra.get("decompression_truncated"))
+            self.assertIn("aggregate", info.evidence)
+            clear_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-XAMARIN-CLEARTEXT")
+            self.assertIn("http://xalz-cap-0.example.test/api", clear_ev)
+            self.assertNotIn("xalz-cap-1.example.test", clear_ev)
+            self.assertNotIn("xalz-cap-2.example.test", clear_ev)
+            self.assertNotIn("xalz-cap-standalone.example.test", clear_ev)
+
+            # The standalone assembly records its budget truncation explicitly
+            late = next(
+                f for f in findings
+                if f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" and f.location == "assemblies/Late.dll"
+            )
+            self.assertTrue(late.extra.get("xalz_truncated_by_budget"))
+            self.assertIn("not decompressed", late.evidence)
+
+            xp = cov["crossplatform_scan"]
+            self.assertGreater(xp["decompressed_bytes"], 0)
+            self.assertLessEqual(xp["decompressed_bytes"], budget)
+            self.assertTrue(xp["decompression_truncated"])
+            # Truncation is recorded in the coverage notes next to the scan block
+            self.assertTrue(any("truncated" in n for n in cov.get("notes", [])))
+
+    def test_storage_reads_are_distinguished_from_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "res" / "xml").mkdir(parents=True)
+            (root / "assets" / "www").mkdir(parents=True)
+            (root / "res" / "xml" / "config.xml").write_text(
+                '<?xml version="1.0"?><widget id="com.example.rw" />', encoding="utf-8"
+            )
+            www_js = root / "assets" / "www" / "app.js"
+            fw = {"name": "cordova", "opaque": True}
+
+            # Read-only sensitive key: informational, never a medium storage claim
+            www_js.write_text(
+                'const t = localStorage.getItem("auth_session_token");\n'
+                'const theme = localStorage.getItem("ui_theme");\n',
+                encoding="utf-8",
+            )
+            findings = SX.scan_crossplatform(root, framework=fw)
+            st = [f for f in findings if f.rule_id == "XPLAT-CORDOVA-STORAGE"]
+            self.assertEqual(len(st), 1)
+            self.assertEqual(st[0].severity, "info")
+            self.assertEqual(st[0].extra.get("storage_operation"), "read")
+            self.assertIn("auth_session_token", st[0].extra.get("read_keys") or [])
+
+            # A write of the same key escalates to medium and folds the read in
+            www_js.write_text(
+                'const t = localStorage.getItem("auth_session_token");\n'
+                'localStorage.setItem("auth_session_token", t);\n',
+                encoding="utf-8",
+            )
+            findings_w = SX.scan_crossplatform(root, framework=fw)
+            st_w = [f for f in findings_w if f.rule_id == "XPLAT-CORDOVA-STORAGE"]
+            self.assertEqual(len(st_w), 1)
+            self.assertEqual(st_w[0].severity, "medium")
+            self.assertEqual(st_w[0].extra.get("storage_operation"), "write")
+            self.assertIn("auth_session_token", st_w[0].extra.get("sensitive_keys") or [])
+
+        # RN AsyncStorage read-only sensitive key stays informational
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "apktool"
+            (ap / "assets").mkdir(parents=True)
+            (ap / "assets" / "index.android.bundle").write_text(
+                'await AsyncStorage.getItem("session_jwt");\n', encoding="utf-8"
+            )
+            findings = SX.scan_crossplatform(
+                ap, framework={"name": "react-native", "opaque": True}
+            )
+            st = [f for f in findings if f.rule_id == "XPLAT-RN-ASYNCSTORAGE"]
+            self.assertEqual(len(st), 1)
+            self.assertEqual(st[0].severity, "info")
+            self.assertEqual(st[0].extra.get("storage_operation"), "read (no write observed)")
+
+            (ap / "assets" / "index.android.bundle").write_text(
+                'await AsyncStorage.setItem("session_jwt", tok);\n', encoding="utf-8"
+            )
+            findings_w = SX.scan_crossplatform(
+                ap, framework={"name": "react-native", "opaque": True}
+            )
+            st_w = [f for f in findings_w if f.rule_id == "XPLAT-RN-ASYNCSTORAGE"]
+            self.assertEqual(len(st_w), 1)
+            self.assertEqual(st_w[0].severity, "medium")
+
+    def test_bounded_sensitive_key_matching(self):
+        # Unambiguous substrings keep firing
+        for key in ("auth_token", "user_pin", "pin_code", "access_token", "jwt_session"):
+            self.assertIsNotNone(SX._SENSITIVE_STORAGE_KEY_RE.search(key), key)
+        # Broad auth/pin substrings no longer match whole words they only resemble
+        for key in ("author", "author_id", "pinch_zoom", "spinner_mode"):
+            self.assertIsNone(SX._SENSITIVE_STORAGE_KEY_RE.search(key), key)
+        # The KV secret regexes follow the same bounding
+        self.assertIsNone(SX._JS_KV_SECRET_RE.search('author_id = "1234567890"'))
+        self.assertIsNone(SX._BINARY_KV_SECRET_RE.search("author_id=1234567890"))
+        self.assertIsNotNone(SX._JS_KV_SECRET_RE.search('const userAuth = "Sup3rS3cretValue99"'))
+        self.assertIsNotNone(SX._JS_KV_SECRET_RE.search('const authToken = "Sup3rS3cretValue99"'))
+
+    def test_js_comments_do_not_create_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "res" / "xml").mkdir(parents=True)
+            (root / "assets" / "www").mkdir(parents=True)
+            (root / "res" / "xml" / "config.xml").write_text(
+                '<?xml version="1.0"?><widget id="com.example.comments" />', encoding="utf-8"
+            )
+            (root / "assets" / "www" / "app.js").write_text(
+                '// const dead = "http://line-commented.example.test/v1";\n'
+                '/* const block = "http://block-commented.example.test/v1";\n'
+                '   const cont = "http://block-continued.example.test/v1"; */\n'
+                '// localStorage.setItem("auth_token", x);\n'
+                'const live = "http://live-endpoint.example.test/v1"; // inline http://inline-commented.example.test/v2\n',
+                encoding="utf-8",
+            )
+            findings = SX.scan_crossplatform(root, framework={"name": "cordova", "opaque": True})
+            clear_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-CORDOVA-CLEARTEXT")
+            self.assertIn("http://live-endpoint.example.test/v1", clear_ev)
+            for dead in ("line-commented", "block-commented", "block-continued", "inline-commented"):
+                self.assertNotIn(dead, clear_ev)
+            # The commented-out storage write must not fire; live code below still would
+            self.assertEqual([f for f in findings if f.rule_id == "XPLAT-CORDOVA-STORAGE"], [])
+            # A URL inside a string literal survives (the :// sequence is not a comment)
+            (root / "assets" / "www" / "app.js").write_text(
+                'const u = "http://string-safe.example.test/v1";\n', encoding="utf-8"
+            )
+            findings2 = SX.scan_crossplatform(root, framework={"name": "cordova", "opaque": True})
+            clear_ev2 = " ".join(f.evidence for f in findings2 if f.rule_id == "XPLAT-CORDOVA-CLEARTEXT")
+            self.assertIn("http://string-safe.example.test/v1", clear_ev2)
+
+    def test_uppercase_scheme_ws_and_intranet_endpoints(self):
+        # Validation-level behaviour
+        self.assertTrue(SX._valid_cleartext_url("HTTP://API.Upper-Case.test/v1"))
+        self.assertTrue(SX._valid_cleartext_url("ws://socket.intranet-host.test/realtime"))
+        self.assertTrue(SX._valid_cleartext_url("http://intranet/api/v1"))
+        self.assertTrue(SX._valid_cleartext_url("http://intranet-gw:8080"))
+        self.assertFalse(SX._valid_cleartext_url("wss://secure.example.test/realtime"))
+        self.assertFalse(SX._valid_cleartext_url("http://intranet"))
+        self.assertFalse(SX._valid_cleartext_url("http://foo/"))
+        self.assertFalse(SX._valid_cleartext_url("http://8080/health"))
+
+        # End-to-end: uppercase and ws endpoints are reported, wss is not
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "apktool"
+            (ap / "assets").mkdir(parents=True)
+            (ap / "assets" / "index.android.bundle").write_text(
+                'const A = "HTTP://API.Upper-Case.test/v1";\n'
+                'const W = "ws://socket.intranet-host.test/realtime";\n'
+                'const I = "http://intranet-gw/health";\n'
+                'const S = "wss://secure.example.test/realtime";\n',
+                encoding="utf-8",
+            )
+            findings = SX.scan_crossplatform(
+                ap, framework={"name": "react-native", "opaque": True}
+            )
+            clear_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-RN-CLEARTEXT")
+            self.assertIn("HTTP://API.Upper-Case.test/v1", clear_ev)
+            self.assertIn("ws://socket.intranet-host.test/realtime", clear_ev)
+            self.assertIn("http://intranet-gw/health", clear_ev)
+            self.assertNotIn("wss://", clear_ev)
+
+    def test_secure_framework_cases_do_not_alert(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "apktool"
+            (ap / "assets").mkdir(parents=True)
+            (ap / "assets" / "index.android.bundle").write_text(
+                'const API = "https://api.secure-app.test/v1";\n'
+                'await AsyncStorage.setItem("ui_theme", "dark");\n'
+                "// build info: release pipeline strips debug flags\n",
+                encoding="utf-8",
+            )
+            findings = SX.scan_crossplatform(
+                ap, framework={"name": "react-native", "opaque": True}
+            )
+            alerted = [f for f in findings if f.severity in ("medium", "high", "critical")]
+            self.assertEqual(alerted, [], f"secure bundle must not alert: {alerted}")
+            # Non-sensitive storage usage stays visible as information only
+            self.assertTrue(any(
+                f.rule_id == "XPLAT-RN-ASYNCSTORAGE" and f.severity == "info" for f in findings
+            ))
 
 
 if __name__ == "__main__":

@@ -586,13 +586,28 @@ def render_app(apk: Path, include_potential: bool = False,
         )
         ext_b = xplat_cov.get("binary_string_bytes_extracted")
         ext_part = f" (extracted={ext_b}B)" if ext_b is not None else ""
+        # Published extraction depth (fingerprint / strings-config / api-usage)
+        # and the aggregate decompression truncation flag are additive: older
+        # artefacts without them simply omit the segments.
+        depth_part = ""
+        depth = xplat_cov.get("extraction_depth")
+        if isinstance(depth, dict) and depth.get("max"):
+            depth_part = f", extraction_depth={depth.get('max')}"
+        if isinstance(depth, dict) and depth.get("control_data_flow"):
+            depth_part += f" (control/data-flow: {depth.get('control_data_flow')})"
+        decomp_part = ""
+        if xplat_cov.get("decompression_truncated"):
+            decomp_part = (
+                f", xalz_decompressed={xplat_cov.get('decompressed_bytes', 0)}B (truncated)"
+            )
         coverage_notes += (
             f"\n\n_Coverage note (cross-platform static): framework={xplat_cov.get('framework', 'unknown')}, "
             f"artifacts={xplat_cov.get('artifacts_scanned', 0)}/{xplat_cov.get('artifacts_found', 0)}, "
             f"scanned={scanned_b}B (text={xplat_cov.get('text_scanned_bytes', 0)}B, "
             f"binary_strings={xplat_cov.get('binary_strings_scanned_bytes', 0)}B{ext_part}), "
             f"opaque={xplat_cov.get('opaque_bytes', 0)}B, "
-            f"cap_skipped={xplat_cov.get('skipped_cap_bytes', 0)}B._"
+            f"cap_skipped={xplat_cov.get('skipped_cap_bytes', 0)}B"
+            f"{decomp_part}{depth_part}._"
         )
     dyn_cov = (status.get("dynamic") or {}).get("dynamic_coverage")
     if isinstance(dyn_cov, dict):

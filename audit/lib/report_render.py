@@ -463,6 +463,15 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
         if isinstance(xp, dict):
             ext_b = xp.get("binary_string_bytes_extracted")
             ext_part = f" (extracted={ext_b}B)" if ext_b is not None else ""
+            depth_part = ""
+            depth = xp.get("extraction_depth")
+            if isinstance(depth, dict) and depth.get("max"):
+                depth_part = f", depth={depth.get('max')}"
+            decomp_part = (
+                f", xalz_decompressed={xp.get('decompressed_bytes', 0)}B (truncated)"
+                if xp.get("decompression_truncated")
+                else ""
+            )
             notes.append(
                 f"cross-platform assets ({xp.get('framework', 'unknown')}): "
                 f"{xp.get('artifacts_scanned', 0)}/{xp.get('artifacts_found', 0)} artifact(s), "
@@ -470,6 +479,7 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
                 f"binary_strings={xp.get('binary_strings_scanned_bytes', 0)}B{ext_part}, "
                 f"opaque={xp.get('opaque_bytes', 0)}B, "
                 f"cap_skipped={xp.get('skipped_cap_bytes', 0)}B"
+                f"{decomp_part}{depth_part}"
             )
     if not notes:
         return ""

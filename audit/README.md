@@ -1475,6 +1475,21 @@ runs bounded offline extractors without duplicating Java AST rules:
   `android.allowMixedContent`, `android.webContentsDebuggingEnabled`), plus
   bounded JS/HTML assets under `assets/public/`.
 
+**Attribution is corroborated, never name-only.** A generic artifact — a
+`.bundle` data file, an unrelated `assets/www` or `assets/public` directory, a
+loose root-level `*.dll`, an `assemblies*.blob` without a store header — is
+collected only when a framework-specific marker corroborates it: a well-known
+path or file name (`assets/index.android.bundle`, a `<widget>` config.xml,
+`cordova_plugins.js`, a parseable `capacitor.config.json`), a format magic
+(Hermes bytecode, `XABA`/`XALZ`, a PE with CLI `BSJB` metadata), a sibling
+`assemblies.manifest`, or the manifest fingerprint
+(`MANIFEST-FRAMEWORK`) naming that runtime. Application-owned artifacts are
+scanned before engine/runtime artifacts — Flutter's `libapp.so` and the iOS
+`App` framework ahead of `libflutter.so`/`Flutter.framework`, user assemblies
+ahead of BCL DLLs, app web assets ahead of vendor/minified bundles — so engine
+bytes can never starve app logic; when the shared budget truncates the tail,
+that truncation is recorded in the coverage counters, never silently dropped.
+
 Large bundles and native snapshots are processed with **chunked bounded streaming**
 configured via `config.json: scan.crossplatform` (`max_file_bytes` default
 64 MiB, `max_total_bytes` default 128 MiB, `chunk_bytes` default 1 MiB) using
@@ -1482,6 +1497,37 @@ overlap buffers across chunk boundaries so secrets/URLs straddling chunk edges
 are never missed. `static.json` (`coverage.crossplatform_scan`) and
 `coverage.json` record `scanned_bytes` (`text_scanned_bytes + binary_strings_scanned_bytes`),
 `opaque_bytes`, `skipped_cap_bytes`, and the active chunk/budget limits.
+Expanded XALZ output is additionally bounded in aggregate
+(`max_total_decompressed_bytes`, default 256 MiB) across every XABA entry and
+standalone XALZ assembly: when the aggregate budget is spent, further entries
+are skipped and the truncation is recorded (`decompressed_bytes`,
+`decompression_truncated`, plus a coverage note), while the per-entry
+decompression cap and LZ4-bomb guards stay unchanged.
+
+Every artifact kind also publishes its **extraction depth** in
+`coverage.crossplatform_scan.extraction_depth` (`max` plus `by_kind`) on a
+fixed vocabulary — `fingerprint` (markers only), `strings/config` (string and
+configuration recovery, e.g. Flutter/Unity/Xamarin snapshots and the WebView
+configs), `api-usage` (known-API call arguments, e.g. storage keys extracted
+from JS/Hermes) — and states `control_data_flow: not_performed` explicitly.
+Binary snapshots never claim more than string-level recovery, and no
+control-flow or data-flow conclusion is drawn from strings alone.
+
+JS/HTML asset text is scanned through a conservative, string-aware comment
+stripper: `//` and `/* */` comments outside string literals are blanked
+(newlines preserved so line numbers stay stable), a `://` sequence is never a
+comment opener, and ambiguous input passes through unmodified — so
+commented-out endpoints and storage calls do not fire while live code is
+untouched. Web-storage key extraction distinguishes writes
+(`setItem`/`multiSet`/bracket-or-property assignment/`Preferences.set`) from
+reads (`getItem`/`get`): a sensitive key that is **written** to unencrypted
+storage reports at medium severity, while a read-only reference reports as
+informational (`storage_operation: "read"`) because a read alone persists
+nothing. Cleartext endpoint matching is case-insensitive for the scheme,
+covers cleartext `ws://` alongside `http://` (never `wss://`), and accepts
+single-label intranet hosts only when they carry a port, path, or query and
+are not placeholder words — so real intranet endpoints are not silently
+dropped and template text does not flood the report.
 
 | Rule | Title | Severity | MASVS | CWE |
 |---|---|---|---|---|
@@ -3688,7 +3734,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2576 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2585 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
