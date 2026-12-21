@@ -536,6 +536,30 @@ MANIFEST_RULES = {
         verify="Inspect PendingIntent.get* call sites to confirm FLAG_IMMUTABLE or explicit target Intent configuration.",
         slots=("pending_intent_chains",),
     ),
+    "CHAIN-EXPORTED-INPUT-SINK": dict(
+        id="CHAIN-EXPORTED-INPUT-SINK",
+        title="Untrusted input from an externally reachable component reaches a dangerous sink",
+        severity="high",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-20",
+        description="A component other apps can reach (exported activity/service/receiver/provider with a deep link or consumed extras) reads untrusted input and passes it, within one method, into a WebView load, dynamic JS evaluation, SQL execution, command execution, or Intent.parseUri call.",
+        impact="A crafted intent or deep link can steer WebView targets, SQL text, executed commands, or redirected Intents; the reported source-to-sink provenance is method-scoped and unvalidated.",
+        remediation="Validate and allow-list the value at the component boundary (scheme/host for URIs, allow-listed targets for redirections), use parameterized SQL, and never pass caller-controlled data into command execution.",
+        verify="Inspect each reported input read and sink call in the component class; confirm the value is attacker-influenced and that no validation or containment exists between them.",
+        slots=("exported_input_sink",),
+    ),
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": dict(
+        id="CHAIN-UNTRUSTED-KEY-MATERIAL",
+        title="Untrusted input used as key or IV material",
+        severity="medium",
+        masvs="MASVS-CRYPTO-1",
+        cwe="CWE-320",
+        description="Key or IV material passed to SecretKeySpec, IvParameterSpec, GCMParameterSpec or PBEKeySpec is derived, within one method, from untrusted input read in an externally reachable component (intent extra, deep-link URI data, or query parameter).",
+        impact="Attacker-influenced key or IV material can downgrade the confidentiality or integrity of everything encrypted with it, including chosen-IV and known-key attacks.",
+        remediation="Derive key material from Android Keystore or a server-side secret; never build keys or IVs from values received through intents, deep links, or query parameters.",
+        verify="Inspect the reported input read and key/IV construction in the component class; confirm the material is attacker-influenced rather than an app constant.",
+        slots=("untrusted_key_material",),
+    ),
 }
 
 

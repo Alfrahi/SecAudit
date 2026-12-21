@@ -782,6 +782,17 @@
       "truncated": false
     }
   },
+  "focused_flows": {
+    "schema_version": "1.0",
+    "components_analyzed": 1,
+    "flows": [],
+    "summary": {
+      "flows": 0,
+      "by_sink_kind": {},
+      "by_rule_id": {},
+      "truncated": false
+    }
+  },
   "webview_trust": {
     "entries": [
       {
@@ -877,12 +888,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "22eee1124d4d656c_13435bbad6db27660b405222",
+    "key": "22eee1124d4d656c_ef3c5ab909157d2aa981e13c",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.4+0.1.0+a5c35e353b36",
+    "analyzer_version": "static/1.5+0.1.0+601c9884934d",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

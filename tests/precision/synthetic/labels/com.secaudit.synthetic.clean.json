@@ -480,6 +480,14 @@
       "expected": "fire",
       "severity": "info",
       "confidence": "confirmed"
+    },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "expected": "silent",
+      "reason": "No externally reachable component passes untrusted input into a dangerous sink in one method."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "expected": "silent",
+      "reason": "No key or IV material is derived from untrusted input."
     }
   }
 }

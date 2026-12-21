@@ -395,7 +395,7 @@ globals may be given before or after the command at any nesting depth.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 180 MASVS rules (Java, native `.so`, smali fallback; plus 36 manifest/resource/graph rules — 216 entries across 162 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 180 MASVS rules (Java, native `.so`, smali fallback; plus 38 manifest/resource/graph rules — 218 entries across 164 distinct ids) + component/permission graph + focused component-to-sink flow evidence + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
@@ -855,7 +855,7 @@ broken — keep that property.
 |---|---|---|---|
 | `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
 | `inventory` | `inventory.py`, `aab.py` | APK / `.aab` bytes (`bundletool` or pure-Python `base/` + proto manifest), apksigner, aapt badging | `inventory.json`, `aab_extract/` (for `.aab`) |
-| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `aab.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.aab` / `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
+| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_flows.py`, `static_webview.py`, `static_analyse.py`, `aab.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.aab` / `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `sbom` | `sbom.py` | `sca.json` + APK DEX string tables (Android) or `.ipa` `Frameworks/*.framework/Info.plist` / `Podfile.lock` / `Package.resolved` (iOS) | `sbom.cdx.json`, `sbom.spdx.json` |
 | `apkid` | `plugins/runner.py` + `plugins/apkid/runner.py` + `apkid.py` | APK bytes via the `apkid` subprocess (GPL, external only) | `findings.apkid.json` + `.status.json`, `run_manifest.json` |
@@ -1031,6 +1031,58 @@ falls back to the standalone file, and §4 lists a truncated-at-cap notice when
 Both analyses are built **once** per APK in `_analyse_apk_impl` and the WebView
 model is handed to `scan_code(..., webview_model=...)`, because each of them
 otherwise walks and re-reads the whole decompiled tree.
+
+### Focused component-to-sink flow evidence
+
+`static_flows.build_focused_flows()` joins the component graph's externally
+reachable components (every verdict except `internal`, `same_signer` and
+`privileged`) with a **method-scoped** scan of their decompiled classes: an
+untrusted input read (intent extra, deep-link URI/`getDataString()`,
+`getQueryParameter`) whose value reaches a dangerous sink call in the *same
+method* is recorded as a flow occurrence with the source read, the sink call,
+the entity (component class + method) and both file/line locations preserved.
+The model is persisted in `static.json` under `focused_flows`; occurrences are
+grouped per (component, sink kind) into two `potential`-confidence chain rules:
+
+* `CHAIN-EXPORTED-INPUT-SINK` — untrusted input reaching WebView loads/`loadData`,
+  dynamic `evaluateJavascript`, SQL execution (`rawQuery`/`execSQL`), command
+  execution (`Runtime.exec`/`ProcessBuilder`) or `Intent.parseUri`;
+* `CHAIN-UNTRUSTED-KEY-MATERIAL` — untrusted input used as key/IV material
+  (`SecretKeySpec`/`IvParameterSpec`/`GCMParameterSpec`/`PBEKeySpec`).
+
+Each finding carries `code_flows` (source read step → sink call step per
+occurrence) that the SARIF renderer emits as `codeFlows`. Deliberate
+boundaries — this is flow *evidence*, not a taint engine:
+
+* one method body at a time: no cross-method, cross-class or file-wide
+  inference, and no file-scoped suppression between sibling classes (a value
+  reassigned through a second variable is not followed — one identifier hop
+  only);
+* for SQL execution only the first (query-text) argument is inspected, so a
+  parameterized query that binds the tainted value via `selectionArgs` stays
+  silent;
+* a scheme/host inspection of the value between read and sink
+  (`u.getScheme()`, `Uri.parse(u).getHost()`, `u.startsWith("https://")`)
+  suppresses the occurrence when the inspection sits in the sink's own
+  anonymous-class nesting context — a check inside a callback body executes
+  later, on a different invocation, and does not guard a straight-line sink;
+  string literals never carry the taint (a tainted variable whose name
+  appears inside a SQL literal is not provenance);
+* only manifest components are sources: a helper class with the same pattern
+  but no component declaration produces no flow evidence;
+* the pass runs on jadx sources only — a smali-fallback tree (jadx produced no
+  sources) yields an empty flow model (`components_analyzed: 0`), and a
+  disabled component graph (`scan.graph_enabled=false`) disables the pass
+  with it.
+
+Because the provenance is heuristic, the findings are always `potential` —
+they corroborate the surrounding evidence (and give reviewers a concrete
+source/sink pair to validate) without promoting confidence or severity on
+their own; `modulate_reachability_severity()` still applies to them when the
+component's reachability is constrained. They complement — and deliberately do
+not fold into — the broader single-surface rules (`STORE-SQLI`,
+`WEB-INTENT-SCHEME`, `IPC-EXEC`, `PLAT-DEEPLINK-UNVALIDATED`, …), which keep
+reporting call sites that lack a component-boundary source.
 
 Notes on the two judgement calls:
 
@@ -1269,7 +1321,7 @@ and do not reduce the score.
 | `RES-DEBUGGER-DETECTION` | Runtime debugger detection implemented | info | MASVS-RESILIENCE-4 | CWE-489 | confirmed |
 | `RES-EMULATOR-DETECTION` | Runtime emulator / virtual-device detection implemented | info | MASVS-RESILIENCE-1 | CWE-693 | likely |
 
-### Manifest / resource / graph rules (36)
+### Manifest / resource / graph rules (38)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
 extraction and the decision live in `static_manifest.manifest_findings()`
@@ -1313,6 +1365,8 @@ a long time and crashed the whole stage).
 | `MANIFEST-INSTALL-PACKAGES` | App requests package install permission (REQUEST_INSTALL_PACKAGES) | medium | MASVS-PLATFORM-1 | CWE-250 |
 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL` | Reachable exported ContentProvider exposes broad paths or uncanonicalized openFile() | high | MASVS-PLATFORM-1 | CWE-22 |
 | `CHAIN-PENDINGINTENT-HIJACK` | Mutable PendingIntent with implicit base Intent and no creator validation | high | MASVS-PLATFORM-3 | CWE-1022 |
+| `CHAIN-EXPORTED-INPUT-SINK` | Untrusted input from an externally reachable component reaches a dangerous sink | high | MASVS-PLATFORM-3 | CWE-20 |
+| `CHAIN-UNTRUSTED-KEY-MATERIAL` | Untrusted input used as key or IV material | medium | MASVS-CRYPTO-1 | CWE-320 |
 | `MANIFEST-APPLINK-MISMATCH` | App Link autoVerify configuration or assetlinks mismatch | medium | MASVS-PLATFORM-3 | CWE-939 |
 | `MANIFEST-USER-CA-LEGACY-SDK` | Legacy targetSdkVersion (< 24) trusts user-installed CAs by default | medium | MASVS-NETWORK-1 | CWE-295 |
 
@@ -1364,6 +1418,11 @@ Notable recent additions:
   refinement, so the base rule's chained occurrences are dropped and only its
   uncovered locations survive, which keeps one mutable PendingIntent from being
   listed and scored twice.
+* `CHAIN-EXPORTED-INPUT-SINK` / `CHAIN-UNTRUSTED-KEY-MATERIAL` — focused
+  source→sink flow evidence composed by `static_flows.build_focused_flows()`
+  (see *Focused component-to-sink flow evidence* above). They are emitted at
+  `potential` confidence only and are additive to the broad single-surface
+  rules: no folding removes the base rule's report.
 
 ## Framework fingerprinting
 
@@ -3629,7 +3688,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2554 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2576 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

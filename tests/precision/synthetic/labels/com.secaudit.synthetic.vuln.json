@@ -469,6 +469,16 @@
       "severity": "high",
       "confidence": "likely"
     },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Exported deep-link activity loads getIntent().getData() into a WebView without origin validation."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "expected": "silent",
+      "reason": "No key or IV material is derived from untrusted input."
+    },
     "MANIFEST-ACCESSIBILITY-SERVICE": {
       "expected": "fire",
       "severity": "high",

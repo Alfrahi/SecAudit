@@ -58,8 +58,10 @@ def _rules_digest() -> str:
 # ways the rule digest also cannot see: graph smali fact locations gained
 # their smali-root prefix, chain folds keep truncated-sample base findings
 # with rewritten evidence, and merged partial-smali findings carry recomputed
-# occurrence prose.
-ANALYZER_VERSION = "static/1.4"
+# occurrence prose.  1.5 adds the focused component-to-sink flow pass: a new
+# CHAIN-* finding family and the ``focused_flows`` model in static.json that
+# the rule digest cannot see.
+ANALYZER_VERSION = "static/1.5"
 
 
 def static_analyzer_version() -> str:

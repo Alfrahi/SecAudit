@@ -1,20 +1,20 @@
 ## Fixture Precision & Recall Harness Report
 
 - **Fixtures Evaluated:** 4
-- **Labelled Assertions:** 400
-- **Counts:** TP=119, FP=0, TN=281, FN=0
+- **Labelled Assertions:** 408
+- **Counts:** TP=119, FP=0, TN=289, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
-- **Active Rule Coverage:** 162/162 (100.0%) | **Positive-Asserted Rules:** 50
+- **Active Rule Coverage:** 164/164 (100.0%) | **Positive-Asserted Rules:** 50
 - **Threshold Status:** PASS
 
 ### Per-Fixture Summary
 | Fixture | TP | FP | TN | FN | Precision | Recall | Unlabelled |
 |---|---|---|---|---|---|---|---|
-| com.secaudit.fixture | 35 | 0 | 54 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.clean | 6 | 0 | 156 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.obfuscated | 33 | 0 | 25 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.v1only | 45 | 0 | 46 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture | 35 | 0 | 56 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.clean | 6 | 0 | 158 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.obfuscated | 33 | 0 | 27 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.v1only | 45 | 0 | 48 | 0 | 100.0% | 100.0% | 0 |
 
 ### Per-Rule FP/FN Breakdown
 | Rule ID | TP | FP | TN | FN | Precision | Recall | Mismatches |
@@ -23,8 +23,10 @@
 | AUTH-BIOMETRIC-CREDENTIAL-FALLBACK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | AUTH-BIOMETRIC-NO-CRYPTO | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | AUTH-CREDENTIAL-AUTOFILL | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| CHAIN-EXPORTED-INPUT-SINK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CHAIN-EXPORTED-PROVIDER-TRAVERSAL | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | CHAIN-PENDINGINTENT-HIJACK | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
+| CHAIN-UNTRUSTED-KEY-MATERIAL | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CODE-DESERIALIZE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CODE-ENFORCED-UPDATE | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CODE-STRICTMODE-LEAK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |

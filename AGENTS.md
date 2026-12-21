@@ -108,8 +108,8 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2554 passed,
-  8 skipped (~5 min). No device or network is touched, but the fixture-pipeline
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2576 passed,
+  9 skipped (~5 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
   against the real suite by the doc-count test, which measures it through
@@ -225,7 +225,7 @@ discrepancy and fix the right doc — don't silently pick one.
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
 - `report.py` and `static.py` are **facades** over split sub-modules
   (`report_{common,baseline,arbitrate,load,score,diff,render}.py` and
-  `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,crossplatform,graph,webview,analyse}.py`).
+  `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,crossplatform,graph,flows,webview,analyse}.py`).
   `static_crossplatform.py` runs chunked bounded offline extractors (`config.json: scan.crossplatform`) for React Native
   (`index.android.bundle` / Hermes `.hbc`), Flutter (`libapp.so` / `libflutter.so`),
   Unity IL2CPP (`global-metadata.dat` / `libil2cpp.so`), Xamarin / .NET MAUI

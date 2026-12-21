@@ -123,6 +123,11 @@ from .static_webview import (
     annotate_webview_findings,
     classify_webview_url,
 )
+from .static_flows import (
+    FLOWS_SCHEMA_VERSION,
+    build_focused_flows,
+    flow_findings,
+)
 
 
 
@@ -872,6 +877,16 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             C.warn("smali scan produced nothing either; code-level rules did not run")
             cov_markers["smali_empty"] = True
             cov_markers["notes"].append("smali fallback produced no findings; code-level coverage may be incomplete")
+    # Focused flow evidence joins the reachability graph with the decompiled
+    # component classes (built once, like the graph and the WebView model).
+    focused_flows = build_focused_flows(
+        java_root if has_java_surface else None,
+        app_package=pkg or "",
+        extra_skip=list(c.get("scan.skip_thirdparty_paths", []) or []),
+        include_sdk_sources=effective_sdk_scan,
+        component_graph=component_graph,
+    )
+    findings += flow_findings(focused_flows, cfg=c)
     # The code rules are in `findings` now, so a CHAIN-* rule can supersede the
     # base rule's occurrences at the same call site.
     _fold_chain_overlaps(findings, component_graph)
@@ -940,6 +955,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         "include_sdk_scan": effective_sdk_scan,
         "manifest": md, "netcfg": netcfg, "findings": flat,
         "component_graph": component_graph,
+        "focused_flows": focused_flows,
         "webview_trust": webview_trust,
         "counts": _tally(flat),
         "coverage": cov_markers,
@@ -999,6 +1015,7 @@ __all__ = [
     "ANALYZER_VERSION",
     "CROSSPLATFORM_RULE_META",
     "CRYPTO_LEGACY_NON_SECURITY_KEYWORDS",
+    "FLOWS_SCHEMA_VERSION",
     "GRAPH_SCHEMA_VERSION",
     "NS",
     "WEBVIEW_RULE_IDS",
@@ -1034,12 +1051,14 @@ __all__ = [
     "annotate_permission_reachability",
     "annotate_webview_findings",
     "build_component_graph",
+    "build_focused_flows",
     "classify_webview_url",
     "debuggable_state",
     "decode",
     "decompile",
     "detect_framework",
     "extract_declared_permissions",
+    "flow_findings",
     "relocate_work_paths",
     "graph_findings",
     "inspect_hermes_header",

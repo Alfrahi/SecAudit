@@ -303,6 +303,14 @@
     "MANIFEST-WEAK-PERM-GUARD": {
       "expected": "silent",
       "reason": "Obfuscated fixture guards no component with a platform normal permission."
+    },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "expected": "silent",
+      "reason": "No externally reachable component passes untrusted input into a dangerous sink in one method."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "expected": "silent",
+      "reason": "No key or IV material is derived from untrusted input."
     }
   }
 }

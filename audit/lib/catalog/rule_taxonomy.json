@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 242,
+  "rule_count": 244,
   "rules": {
     "AUTH-AUTOFILL-BLOCKED": {
       "masvs": "MASVS-AUTH-1",
@@ -68,6 +68,32 @@
       ],
       "cwe": [
         "CWE-1022"
+      ]
+    },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0029"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0394"
+      ],
+      "cwe": [
+        "CWE-20",
+        "CWE-89",
+        "CWE-78",
+        "CWE-79",
+        "CWE-927"
+      ]
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-320"
       ]
     },
     "CODE-DESERIALIZE": {

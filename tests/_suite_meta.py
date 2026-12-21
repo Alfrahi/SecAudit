@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parent.parent
 _OPT_IN_SKIP_MARKERS = (
     "SECAUDIT_SMOKE",
     "SECAUDIT_DEVICE",
+    "SECAUDIT_FLOWDROID_LIVE",
     "SECAUDIT_IOS_DEVICE",
     "SECAUDIT_IOS_IPA",
     "--requires-device",

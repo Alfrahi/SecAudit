@@ -549,6 +549,14 @@
       "expected": "silent",
       "reason": "Clean fixture constructs no mutable PendingIntent."
     },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "expected": "silent",
+      "reason": "No externally reachable component passes untrusted input into a dangerous sink in one method."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "expected": "silent",
+      "reason": "No key or IV material is derived from untrusted input."
+    },
     "IPC-PENDING-UNSAFE-IMPLICIT": {
       "expected": "silent",
       "reason": "Clean fixture does not contain this vulnerability pattern."

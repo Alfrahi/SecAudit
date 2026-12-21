@@ -373,6 +373,14 @@
       "expected": "silent",
       "reason": "v1-only fixture constructs no mutable PendingIntent."
     },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "expected": "silent",
+      "reason": "No externally reachable component passes untrusted input into a dangerous sink in one method."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "expected": "silent",
+      "reason": "No key or IV material is derived from untrusted input."
+    },
     "AUTH-AUTOFILL-BLOCKED": {
       "expected": "silent",
       "reason": "Fixture does not contain this pattern."

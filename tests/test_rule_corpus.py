@@ -98,6 +98,15 @@ def _eval_manifest_sample(tmp_root: Path, sample: dict) -> set[str]:
             findings.append(signing_finding)
     findings.extend(S.graph_findings(mf, ap=ap, java_src=java_src))
 
+    if java_src is not None:
+        component_graph = S.build_component_graph(mf, ap=ap, java_src=java_src)
+        flows_model = S.build_focused_flows(
+            java_src,
+            app_package=str(mf.get("package_attr") or ""),
+            component_graph=component_graph,
+        )
+        findings.extend(S.flow_findings(flows_model))
+
     return {f.rule_id for f in findings}
 
 
@@ -1901,6 +1910,163 @@ class TestManifestRuleCorpus(unittest.TestCase):
                         "  PendingIntent.getActivity(ctx, 0, base, PendingIntent.FLAG_IMMUTABLE);\n"
                         "} }\n"
                     ),
+                },
+            ],
+        ),
+        "CHAIN-EXPORTED-INPUT-SINK": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=(
+                            '<activity android:name=".FlowActivity" android:exported="true">'
+                            "<intent-filter>"
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="app" android:host="go"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        ),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.database.sqlite.SQLiteDatabase;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(SQLiteDatabase db) {\n"
+                            "    String u = getIntent().getStringExtra(\"url\");\n"
+                            "    db.rawQuery(\"SELECT * FROM t WHERE u='\" + u + \"'\", null);\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+            ],
+            [
+                {
+                    # Parameterized query: the tainted value is bound via
+                    # selectionArgs, not concatenated into the query text.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=(
+                            '<activity android:name=".FlowActivity" android:exported="true">'
+                            "<intent-filter>"
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="app" android:host="go"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        ),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.database.sqlite.SQLiteDatabase;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(SQLiteDatabase db) {\n"
+                            "    String u = getIntent().getStringExtra(\"url\");\n"
+                            "    db.rawQuery(\"SELECT * FROM t WHERE u = ?\", new String[]{u});\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+                {
+                    # Not externally reachable: an internal component's input
+                    # is not untrusted flow evidence.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=('<activity android:name=".FlowActivity" android:exported="false"/>'),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.webkit.WebView;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(WebView wv) {\n"
+                            "    wv.loadUrl(getIntent().getStringExtra(\"url\"));\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+                {
+                    # Scheme validation between the read and the sink.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=(
+                            '<activity android:name=".FlowActivity" android:exported="true">'
+                            "<intent-filter>"
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="app" android:host="go"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        ),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.net.Uri;\n"
+                            "import android.webkit.WebView;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(WebView wv) {\n"
+                            "    String u = getIntent().getStringExtra(\"url\");\n"
+                            '    if (!"https".equals(Uri.parse(u).getScheme())) { return; }\n'
+                            "    wv.loadUrl(u);\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+            ],
+        ),
+        "CHAIN-UNTRUSTED-KEY-MATERIAL": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=('<service android:name=".KeyService" android:exported="true"/>'),
+                    ),
+                    "java": {
+                        "com/example/test/KeyService.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Service;\n"
+                            "import android.content.Intent;\n"
+                            "import javax.crypto.spec.SecretKeySpec;\n"
+                            "public class KeyService extends Service {\n"
+                            "  void handle(Intent i) {\n"
+                            '    String k = i.getStringExtra("k");\n'
+                            '    new SecretKeySpec(k.getBytes(), "AES");\n'
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+            ],
+            [
+                {
+                    # Hardcoded key material is not attacker-influenced.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=('<service android:name=".KeyService" android:exported="true"/>'),
+                    ),
+                    "java": {
+                        "com/example/test/KeyService.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Service;\n"
+                            "import javax.crypto.spec.SecretKeySpec;\n"
+                            "public class KeyService extends Service {\n"
+                            "  void handle() {\n"
+                            '    new SecretKeySpec("0123456789abcdef".getBytes(), "AES");\n'
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
                 },
             ],
         ),
