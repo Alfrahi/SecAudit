@@ -2220,13 +2220,27 @@ declarations and the iOS-capable set in sync.
   (they corroborate static rules via `canonical_rule_id` but never promote
   confidence), with the taint path preserved as `code_flows` so SARIF renders
   it as `codeFlows`. Benchmark the adoption gates (≥1 true critical/high on
-  the vulnerable fixture, <5 min/APK, <4 GB RSS, <20% FP on the labelled
+  the vulnerable fixture, <5 min/APK, <4 GB peak RSS, <20% FP on the labelled
   fixtures) with
   `.venv/bin/python scripts/benchmark_protocol.py --plugin flowdroid --out bench.json`
   (the harness prints the measurement as JSON and writes it to `--out`; it never
   writes `BENCHMARK.md` — the recorded measurement there is a hand-written
-  adoption record, and in this environment it is *rejected* because the FlowDroid
-  tool is not installed).
+  adoption record). The gates are enforced, not assumed: TP/FP/FN come only
+  from the shared occurrence evaluator over committed label documents
+  (`tests/precision/plugins/<plugin>/`, occurrence-expectations-v1 with the
+  fixture APK and its SHA-256 pinned as the case input), so a run that emits
+  nothing on every fixture always rejects; every benchmarked APK needs a
+  hash-verified label document, and a fired rule the label universe does not
+  cover blocks the FP measurement instead of reading as zero. The time budget
+  follows each plugin's documented basis (per APK here; per flagged library
+  for capa/Ghidra, scaled by the count the plugin artefact itself reports),
+  and peak memory is the sampled concurrent child-process-tree RSS from
+  `/proc`, with the kernel's waited-children maximum recorded as a floor. The
+  measurement document separates input-derived deterministic fields (gate
+  thresholds, manifest, command shape, fixture/label/data-file hashes,
+  environment) from measured ones (durations, memory, per-run status,
+  verdict). In this environment the FlowDroid benchmark is *rejected* because
+  the tool is not installed.
   Run directly via
   `SECAUDIT_EXPERIMENTAL=1 ./sec-audit plugins --name flowdroid --apk <apk>`.
 
@@ -2245,10 +2259,15 @@ declarations and the iOS-capable set in sync.
   `canonical_rule_id: NATIVE-JNI-EXPORT`). Everything is emitted at
   **`potential` confidence only**, all text passes `common.redact()`, and
   unmapped capa rules are counted in the artefact's meta instead of silently
-  dropped. Gate (<10 min per flagged library) is measured with
+  dropped. Gate (<10 min per flagged library, scaled by the library count each
+  plugin artefact itself reports) is measured with
   `scripts/benchmark_protocol.py --plugin capa` / `--plugin ghidra` (JSON to
-  stdout, or to `--out FILE`); the recorded measurements live in the hand-written
-  `audit/plugins/{capa,ghidra}/BENCHMARK.md` adoption records.
+  stdout, or to `--out FILE`) under the same enforced adoption rules as the
+  FlowDroid benchmark above — labelled TP evidence from
+  `tests/precision/plugins/<plugin>/`, label-universe coverage, sampled
+  tree-RSS, and deterministic/measured separation; the recorded measurements
+  live in the hand-written `audit/plugins/{capa,ghidra}/BENCHMARK.md` adoption
+  records.
   Like every optional analyzer's plugin-local ids (RIZIN-*, MITM-*, EXODUS-*, …),
   `CAPA-*`/`GHIDRA-*` findings score and render normally but do not add rows to
   the MASVS control matrix in §1.2 — only catalogue-mapped rules roll up there.
@@ -3610,7 +3629,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2526 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2554 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

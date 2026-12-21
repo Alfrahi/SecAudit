@@ -108,8 +108,8 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2526 passed,
-  8 skipped (~60s). No device or network is touched, but the fixture-pipeline
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2554 passed,
+  8 skipped (~5 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
   against the real suite by the doc-count test, which measures it through
@@ -320,7 +320,24 @@ discrepancy and fix the right doc — don't silently pick one.
   adoption gates against the labelled fixtures and writes the JSON measurement to
   `--out FILE` (printing it to stdout otherwise); it never writes
   `audit/plugins/<name>/BENCHMARK.md` — those files are hand-written adoption
-  records for the gated plugins, not generated output.
+  records for the gated plugins, not generated output.  The gates are
+  enforced, not assumed: TP/FP/FN come only from the shared occurrence
+  evaluator (`lib.quality_metrics`) over committed label documents under
+  `tests/precision/plugins/<plugin>/` (occurrence-expectations-v1 with the
+  fixture APK + its SHA-256 pinned as the case input), so a run that emits
+  nothing on every fixture always rejects, every benchmarked APK needs a
+  hash-verified label document, and a fired rule the label universe does not
+  cover blocks the FP measurement instead of reading as zero.  Time budgets
+  follow each plugin's documented basis — per APK (flowdroid) vs per flagged
+  library (capa/ghidra, scaled by the `libraries_analyzed`/`libraries_inspected`
+  count the plugin artefact itself reports; absent ⇒ unmeasured ⇒ rejected).
+  Peak memory is the sampled concurrent child-process-tree RSS from `/proc`
+  (`tree_peak_rss_kb`), with the kernel's `RUSAGE_CHILDREN` maximum recorded as
+  a floor — the floor is the largest single descendant, not the concurrent sum,
+  and sampling can miss sub-interval spikes.  The document splits
+  `deterministic` (gates/manifest/command shape/fixture+label+data-file
+  hashes/environment) from `measured` (durations/RSS/status/verdict); the exit
+  code is always 0, so consumers must read `verdict`, not the exit code.
 - Also in `audit/lib/`: `preflight.py` (env self-check stage), `inventory.py`
   (hashes, signer cert, manifest metadata), `sca.py` (dependency-check known-
   vulnerability scan), `sbom.py` (CycloneDX 1.5 primary + SPDX 2.3 serialisers,
