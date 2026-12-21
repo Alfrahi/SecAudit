@@ -20,6 +20,15 @@ validated document is exactly the one written.  An invalid document
 is never persisted: the caller gets an exception and records an honest
 stage failure instead of emitting a malformed artefact.
 
+By default documents carry a fresh RFC-4122 serial/namespace and the current
+UTC time.  ``sbom.deterministic`` opts into reproducible output instead: the
+CycloneDX serial and the SPDX namespace become content-derived (UUID v5 over
+the redacted inputs) and the timestamps come from the pinned
+``SOURCE_DATE_EPOCH`` / ``sbom.source_date_epoch`` value, so two runs over the
+same inputs produce byte-identical documents.  Schema validation is unchanged
+in that mode, and a deterministic run without a pinned epoch says so (its
+identifiers are still content-derived, its timestamps are not).
+
 DEX fingerprinting is string-signature based: a small table of well-known
 library path markers is matched inside ``classes*.dex`` entries.  Names are
 trustworthy (a marker is a package path unique to a library); versions are
@@ -40,6 +49,7 @@ complete-looking inventory.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -289,6 +299,44 @@ def _dex_bounds(
 def _utc_now() -> str:
     """RFC 3339 UTC timestamp (``Z`` suffix) for SBOM consumers."""
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+# RFC 4122 namespace for deterministic CycloneDX serials (uuid5).  A fixed,
+# self-declared namespace keeps the serial content-derived: two builds of the
+# same inputs produce the same serial, two different inputs never collide by
+# construction of the v5 digest.
+_DETERMINISTIC_SERIAL_NAMESPACE = uuid.UUID("6f5c3d0a-2f4e-5e61-9a7b-3c8d1e0f4a52")
+
+
+def _sbom_reproducibility(cfg: C.Config | dict | None) -> tuple[bool, float | None]:
+    """Deterministic-mode flag and pinned epoch for one export.
+
+    ``(False, None)`` is the default timestamped behaviour.  With
+    ``sbom.deterministic`` the epoch resolves from SOURCE_DATE_EPOCH or
+    ``sbom.source_date_epoch``; ``None`` means "no pin" — identifiers stay
+    content-derived, but timestamps keep the current time (documented as not
+    byte-reproducible without a pinned epoch).
+    """
+    c = C.as_config(cfg)
+    if not _cfg_flag(c, "deterministic", False):
+        return False, None
+    return True, C.source_date_epoch(c, section="sbom")
+
+
+def _deterministic_serial(doc_fingerprint: str) -> str:
+    """Content-derived RFC-4122 UUID (v5) rendered as a CycloneDX URN serial."""
+    return "urn:uuid:" + str(uuid.uuid5(_DETERMINISTIC_SERIAL_NAMESPACE, doc_fingerprint))
+
+
+def _fingerprint_payload(dependencies: list[dict], name: str, version: str, apk_sha256: str) -> str:
+    """Stable text over the inputs a document is built from."""
+    payload = {
+        "name": name,
+        "version": version,
+        "apk_sha256": apk_sha256,
+        "dependencies": dependencies,
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
 
 
 def _match_library_package(pkg: str) -> tuple[str, str] | None:
@@ -2226,13 +2274,46 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
     dependencies = C.redact_data(dependencies)
     app_name = C.redact(str(meta["name"]))
     app_version = C.redact(str(meta["version"]))
+    # Optional reproducibility mode: content-derived document identifiers and
+    # a pinned timestamp instead of fresh UUIDs and the wall clock.  Schema
+    # validation runs on the deterministic documents exactly as on the
+    # timestamped ones, and the default behaviour is untouched.
+    deterministic, epoch = _sbom_reproducibility(c)
+    pinned_ts = None
+    serial = None
+    spdx_namespace = None
+    if deterministic:
+        fingerprint = _fingerprint_payload(dependencies, app_name, app_version, meta["sha256"])
+        serial = _deterministic_serial(fingerprint)
+        # With an APK hash the default SPDX namespace is already content-based;
+        # without one the timestamped default collides two same-named builds,
+        # so the deterministic mode derives the identity from the same content
+        # fingerprint instead of a random suffix.
+        spdx_namespace = (
+            f"https://secaudit.local/sbom/{C.slugify(app_name or 'unknown')}/"
+            f"fp-{hashlib.sha256(fingerprint.encode('utf-8')).hexdigest()[:32]}"
+        )
+        if epoch is not None:
+            pinned_ts = C.fixed_utc_now(epoch)
+        else:
+            pinned_ts = _utc_now()
+            C.warn(
+                "sbom: deterministic mode has no SOURCE_DATE_EPOCH / "
+                "sbom.source_date_epoch pin; identifiers are content-derived "
+                "but timestamps follow the clock, so documents are not "
+                "byte-reproducible"
+            )
     cdx_doc = build_cyclonedx(
         dependencies, name=app_name, version=app_version,
         apk_sha256=meta["sha256"],
+        timestamp=pinned_ts,
+        serial_number=serial,
     )
     spdx_doc = build_spdx(
         dependencies, name=app_name, version=app_version,
         apk_sha256=meta["sha256"],
+        created=pinned_ts,
+        document_namespace=spdx_namespace,
     ) if write_spdx else None
 
     for label, doc, validator in (("CycloneDX", cdx_doc, validate_cyclonedx),

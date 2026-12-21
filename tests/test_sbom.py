@@ -873,6 +873,12 @@ class TestOsvScannerPlugin(unittest.TestCase):
             stdout=json.dumps(payload),
             stderr="",
         )
+        proc_version = subprocess.CompletedProcess(
+            args=["osv-scanner"],
+            returncode=0,
+            stdout="osv-scanner 1.2.3\n",
+            stderr="",
+        )
         cfg = {
             "paths": {"work": str(self.root / "work"), "reports": str(self.root / "reports")},
             "analyzers": {
@@ -884,24 +890,30 @@ class TestOsvScannerPlugin(unittest.TestCase):
             },
         }
         with mock.patch.object(OS, "osv_scanner_bin", return_value="/usr/bin/osv-scanner"), \
-             mock.patch.object(C, "run", return_value=proc_ok) as mrun:
+             mock.patch.object(C, "run", side_effect=[proc_version, proc_ok]) as mrun:
             doc = OS.scan_apk(self.apk, cfg=cfg, workdir=self.work)
 
         for bad_bin in ("osv\x00x", "-offline", "../../usr/bin/env"):
             with self.assertRaises(OS.OsvScannerStageError):
                 OS.osv_scanner_bin({"analyzers": {"osv_scanner": {"binary": bad_bin}}})
 
-        cmd = mrun.call_args[0][0]
+        # The bounded engine-version probe runs first and is charged against
+        # the same budget; the scan subprocess follows.
+        probe = mrun.call_args_list[0][0][0]
+        self.assertEqual(probe, ["/usr/bin/osv-scanner", "--version"])
+        cmd = mrun.call_args_list[-1][0][0]
         self.assertIn("--offline", cmd)
         self.assertIn("--local-db-path", cmd)
         self.assertIn("--sbom", cmd)
         self.assertNotIn("--download-offline-databases", cmd)
+        self.assertEqual(doc["tool_versions"], {"osv-scanner": "osv-scanner 1.2.3"})
         self.assertEqual(len(doc["findings"]), 1)
 
         art_path = self.work / OS.ARTEFACT_NAME
         raw = art_path.read_text(encoding="utf-8")
         self.assertNotIn(secret, raw)
         self.assertIn("ghp_[REDACTED]", raw)
+        self.assertEqual(json.loads(raw)["tool_versions"], {"osv-scanner": "osv-scanner 1.2.3"})
 
         # Verify report loading deduplicates against dependency-check SCA-CVE.
         C.write_json(self.work / "inventory.json", {"package": "com.example.app"})

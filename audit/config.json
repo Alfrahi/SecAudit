@@ -65,7 +65,9 @@
     "include_dex_fingerprints": true,
     "dex_max_entry_bytes": 67108864,
     "dex_max_total_bytes": 134217728,
-    "dex_max_entries": 40
+    "dex_max_entries": 40,
+    "deterministic": false,
+    "source_date_epoch": 0
   },
   "frida": {
     "checksums": {},
@@ -331,7 +333,9 @@
     "include_comment_only": false,
     "trust_legacy_artefacts": false,
     "analyst_review": false,
-    "bundle_max_artefact_bytes": 67108864
+    "bundle_max_artefact_bytes": 67108864,
+    "deterministic": false,
+    "source_date_epoch": 0
   },
   "coverage_profiles": {
     "android_static": {

@@ -1,7 +1,7 @@
 [project]
 name = "secaudit"
 version = "0.1.0"
-description = "Android app security audit toolkit (defensive, client-side)"
+description = "Android and iOS app security audit toolkit (defensive, client-side)"
 license = "Apache-2.0"
 readme = "audit/README.md"
 requires-python = ">=3.11"

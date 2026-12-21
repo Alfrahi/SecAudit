@@ -35,6 +35,9 @@ DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 DEFAULT_MAX_FINDINGS = 300
 DEFAULT_TIMEOUT_SEC = 600
 
+# One short probe for an engine's version banner; never part of a scan budget.
+_ENGINE_VERSION_TIMEOUT_SEC = 15
+
 CAPA_LICENSE_NOTE = (
     "capa (Apache-2.0) is an optional external capability-extractor invoked "
     "strictly via subprocess; no capa code is imported or bundled into SecAudit."
@@ -424,6 +427,7 @@ def _persist_doc(
     meta: dict[str, Any],
     license_note: str,
     cfg: C.Config,
+    tool_versions: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Adapt raw findings through the canonical schema and write the artefact.
 
@@ -454,6 +458,11 @@ def _persist_doc(
         "analyst_mode": analyst_mode_for(cfg, engine),
         "confidence_ceiling": "potential",
         "license_note": license_note,
+        # Engine provenance in the shape the plugin host forwards into the run
+        # manifest (shallow str->str; empty values are omitted).
+        "tool_versions": {
+            k: v for k, v in sorted((tool_versions or {}).items()) if str(v).strip()
+        },
         "counts": counts,
         "meta": meta,
         "findings": adapted,
@@ -466,6 +475,58 @@ def _persist_doc(
 
 def _library_timeout(cfg: C.Config | dict | None, name: str) -> int:
     return _int_opt(cfg, name, "timeout_sec", DEFAULT_TIMEOUT_SEC)
+
+
+def _engine_version(cmd: list[str], *, cfg: C.Config) -> str:
+    """Best-effort version banner of one analyzer ("" when unavailable).
+
+    One short, sanitized-env probe that never fails the scan: an engine that
+    refuses ``--version`` simply leaves its record empty.
+    """
+    try:
+        res = C.run_bounded(
+            cmd,
+            timeout=_ENGINE_VERSION_TIMEOUT_SEC,
+            env=_sanitized_env(cfg),
+            max_output_bytes=8192,
+        )
+    except Exception:
+        return ""
+    line = (getattr(res, "stdout", "") or "").strip().splitlines()
+    if not line:
+        return ""
+    first = line[0].strip()
+    return first[:80] if first else ""
+
+
+def _ghidra_home_version(launcher: list[str]) -> str:
+    """Ghidra's version from its distribution's application.properties ("" when absent).
+
+    ``analyzeHeadless --version`` is not a headless-safe invocation, so the
+    version comes from the properties file next to the resolved launcher.  The
+    probe only reads the real installation directory the launcher resolves to —
+    never the working directory — and a launcher that cannot be resolved to an
+    existing file records no version instead of guessing.
+    """
+    if not launcher:
+        return ""
+    try:
+        exe = Path(launcher[0]).resolve()
+    except OSError:
+        return ""
+    if not exe.is_file():
+        return ""
+    for parent in [exe.parent, *exe.parents]:
+        props = parent / "Ghidra" / "application.properties"
+        if props.is_file():
+            try:
+                for raw in props.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = raw.strip()
+                    if line.lower().startswith("application.version="):
+                        return line.split("=", 1)[1].strip()[:80]
+            except OSError:
+                return ""
+    return ""
 
 
 def _run_tool(cmd: list[str], *, cfg: C.Config, timeout: int, max_bytes: int) -> str:
@@ -674,6 +735,7 @@ def scan_capa(
         base, CAPA_ARTEFACT,
         engine="capa", apk_path=apk_path, findings=findings, meta=meta,
         license_note=CAPA_LICENSE_NOTE, cfg=c,
+        tool_versions={"capa": _engine_version([binary, "--version"], cfg=c)},
     )
 
 
@@ -948,4 +1010,5 @@ def scan_ghidra(
         base, GHIDRA_ARTEFACT,
         engine="ghidra", apk_path=apk_path, findings=findings, meta=meta,
         license_note=GHIDRA_LICENSE_NOTE, cfg=c,
+        tool_versions={"ghidra": _ghidra_home_version(launcher)},
     )

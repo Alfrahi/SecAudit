@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "audit"))
 from lib import common as C
 from lib import coverage as COV
 from lib import report as R
+from lib import report_view as RV
 from lib import rules_code as RC
 
 
@@ -1476,10 +1477,12 @@ class TestRenderAppResult(unittest.TestCase):
                 C.CONFIG.setdefault("paths", {})["work"] = str(work)
                 C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
 
-                with mock.patch.object(R, "load_findings_with_diagnostics",
-                                       wraps=R.load_findings_with_diagnostics) as spy_lf:
+                with mock.patch.object(RV, "load_findings_with_diagnostics",
+                                       wraps=RV.load_findings_with_diagnostics) as spy_lf:
                     rc = R.run([apk])
                     self.assertEqual(rc, 0)
+                    # One load per run: the render driver builds the view model
+                    # once and the summary/gates reuse its populations.
                     self.assertEqual(spy_lf.call_count, 1)
 
 

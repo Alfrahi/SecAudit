@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import secrets
 import subprocess
 import threading
@@ -415,6 +416,11 @@ class AssessmentRun:
     config_sha256: str
     rules_sha256: str
     catalog_sha256: str
+    # True when the checkout the toolkit runs from had uncommitted changes at
+    # run time.  Only meaningful together with a non-empty ``source_revision``;
+    # a plain non-repository copy records revision "" and leaves this False
+    # (an unknown state must not read as "clean").
+    source_dirty: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -425,6 +431,7 @@ class AssessmentRun:
             "config_sha256": self.config_sha256,
             "rules_sha256": self.rules_sha256,
             "catalog_sha256": self.catalog_sha256,
+            "source_dirty": self.source_dirty,
         }
 
 
@@ -447,6 +454,31 @@ def _source_revision() -> str:
     if proc.returncode != 0:
         return ""
     return (proc.stdout or "").strip()[:40]
+
+
+@lru_cache(maxsize=1)
+def _source_dirty() -> bool:
+    """Best-effort dirty flag of the running toolkit copy (False when unknown).
+
+    True only when a repository was found *and* reported uncommitted changes,
+    so the flag can never turn "no repository" or "git unavailable" into a
+    false "clean" claim: in those cases the revision itself is empty, which is
+    the honest unknown signal.
+    """
+    if not _source_revision():
+        return False
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(C.ROOT), "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if proc.returncode != 0:
+        return False
+    return bool((proc.stdout or "").strip())
 
 
 @lru_cache(maxsize=1)
@@ -495,12 +527,74 @@ def config_digest(cfg: C.Config | dict | None = None) -> str:
     are excluded, so the run context describes assessment semantics - what was
     scanned and how - without embedding host locations or credential material.
     """
+    sanitized = sanitized_config_snapshot(cfg)
+    payload = json.dumps(sanitized, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+# Placeholder written in place of any value that looks like a host-specific
+# absolute path inside a sanitized config snapshot.  The snapshot describes
+# assessment semantics (thresholds, toggles, budgets); a host location is
+# recorded as "a path was configured", never as the location itself.
+_REDACTED_PATH = "<path>"
+
+# String prefixes/shapes treated as host-specific absolute paths.  POSIX
+# absolute paths, Windows drive paths, and UNC shares are all machine-specific
+# by construction; relative paths (the shipped defaults) stay verbatim.
+_ABSOLUTE_PATH_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\|/)")
+
+
+def _scrub_absolute_paths(value: Any) -> Any:
+    """Replace absolute-path-looking strings with a placeholder, recursively."""
+    if isinstance(value, str):
+        return _REDACTED_PATH if _ABSOLUTE_PATH_RE.match(value) else value
+    if isinstance(value, dict):
+        return {k: _scrub_absolute_paths(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub_absolute_paths(v) for v in value]
+    return value
+
+
+def sanitized_config_snapshot(cfg: C.Config | dict | None = None) -> dict[str, Any]:
+    """The effective configuration safe to embed in a provenance record.
+
+    ``_secrets`` is dropped outright, the machine-specific ``paths`` section is
+    dropped, secret-shaped values pass the shared redaction boundary, and any
+    remaining string that looks like a host-specific absolute path (a
+    user-overridden tool location, offline DB path, ...) is replaced with a
+    placeholder.  The result describes *what was scanned and how*, never where
+    the client tree lives and never a credential.
+    """
     raw = dict(C.as_config(cfg))
     raw.pop("_secrets", None)
     raw.pop("paths", None)
-    sanitized = C.redact_data(raw)
-    payload = json.dumps(sanitized, sort_keys=True, separators=(",", ":"), default=str)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return _scrub_absolute_paths(C.redact_data(raw))
+
+
+def provenance_block(cfg: C.Config | dict | None = None) -> dict[str, Any]:
+    """Producer/config provenance for the run manifest and report envelope.
+
+    Names the toolkit release/version, the VCS revision and dirty flag, the
+    sanitized effective configuration (digest plus snapshot), and the
+    rule/catalogue digests that shaped finding output.  Everything flows
+    through :func:`current_run`, so the block is cached per config digest and
+    always agrees with the run identity recorded on artefacts.
+    """
+    run = current_run(cfg)
+    return {
+        "toolkit": {
+            "name": "SecAudit",
+            "version": run.toolkit_version,
+            "source_revision": run.source_revision,
+            "source_dirty": run.source_dirty,
+        },
+        "config": {
+            "sha256": run.config_sha256,
+            "snapshot": sanitized_config_snapshot(cfg),
+        },
+        "rules_sha256": run.rules_sha256,
+        "catalog_sha256": run.catalog_sha256,
+    }
 
 
 # One run context per (process, effective-config digest): every stage of a
@@ -521,6 +615,7 @@ def current_run(cfg: C.Config | dict | None = None) -> AssessmentRun:
                 started_at=C.now_iso(),
                 toolkit_version=C.package_version(),
                 source_revision=_source_revision(),
+                source_dirty=_source_dirty(),
                 config_sha256=digest,
                 rules_sha256=_rules_digest(),
                 catalog_sha256=_catalog_digest(),

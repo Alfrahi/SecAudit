@@ -1220,10 +1220,18 @@ class RenderResult(NamedTuple):
     when constructed without one) so the run-level integrity gate derives its
     verdict from the same evidence the report was built from, independent of
     whether the health document could be persisted to disk.
+
+    ``view_model`` is the immutable per-app population the report was rendered
+    from (None when constructed without one): ``report.run`` consumes its
+    buckets for the SUMMARY row and gates so the summary numbers are the same
+    populations every output format shows, without a second load-and-partition
+    pass.  Test doubles that construct a bare RenderResult keep working — the
+    run driver falls back to deriving buckets from ``findings``.
     """
     path: Path
     findings: list[dict]
     health: dict | None = None
+    view_model: Any = None
 
 
 class _SafeDict(dict):
@@ -1361,6 +1369,9 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     # duplicate it.
     "endpoint_evidence",
     "endpoint_section",
+    # Emitted as the documented top-level report envelope; a metadata copy
+    # would duplicate the document-level provenance.
+    "report_envelope",
     # Pre-rendered markdown only: the structured review data rides
     # metadata.analyst_reviews, so a metadata copy of the markdown blob
     # would duplicate it.
@@ -1446,6 +1457,12 @@ def render_json(
     # the run produced none.
     if isinstance(raw_ctx.get("endpoint_evidence"), dict):
         doc["endpoint_evidence"] = redact_finding(raw_ctx["endpoint_evidence"])
+    # Document-level provenance as the top-level ``report`` envelope (see
+    # report_view.report_envelope): producer/run/config/target identity that is
+    # independent of the finding schema version the findings declare.  Redacted
+    # defensively here even though the builder already sanitises every field.
+    if isinstance(raw_ctx.get("report_envelope"), dict):
+        doc["report"] = redact_finding(raw_ctx["report_envelope"])
     if compact:
         return json.dumps(doc, separators=(",", ":"), default=str)
     return json.dumps(doc, indent=2, default=str)

@@ -23,6 +23,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
 import audit as A  # noqa: E402
 from lib import common as C
 from lib import report as R
+from lib import report_view as RV
 from tests._suite_meta import _shadowed_test_methods, _suite_test_counts  # noqa: E402
 
 
@@ -1083,8 +1084,10 @@ class TestMirrorLists(unittest.TestCase):
             fname = Path(rel_path).name
             self.assertIn(fname, source, f"{fname} should be referenced in load_findings_with_diagnostics")
 
-        render_source = inspect.getsource(R.render_app)
-        self.assertIn("inventory.json", render_source)
+        # render_app builds its population through the shared view model; the
+        # artefact reads (inventory.json included) live there now.
+        self.assertIn("build_view_model", inspect.getsource(R.render_app))
+        self.assertIn("inventory.json", inspect.getsource(RV.build_view_model))
 
     def test_clean_preserves_all_report_artefacts(self):
         from lib import clean as CL

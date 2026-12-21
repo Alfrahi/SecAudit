@@ -871,6 +871,13 @@ def scan_apk(
         "rules_dir": _relative_location(rules_path, C.ROOT),
         "license_note": PLUGIN_LICENSE_NOTE,
         "semgrep_version": meta.get("semgrep_version", ""),
+        # Engine provenance in the shape the plugin host forwards into the run
+        # manifest (shallow str->str; empty values are omitted).
+        "tool_versions": {
+            k: v for k, v in (
+                ("semgrep", str(meta.get("semgrep_version") or "").strip()),
+            ) if v
+        },
         "errors_count": errors_count,
         "errors": meta.get("errors", []),
         "errors_truncated": bool(meta.get("errors_truncated")),

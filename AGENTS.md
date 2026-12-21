@@ -108,7 +108,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2705 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2729 passed,
   9 skipped (~5 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -218,13 +218,15 @@ discrepancy and fix the right doc — don't silently pick one.
   `NATIVE_RULES` (strings of `lib/<abi>/*.so`) and `SMALI_RULES` (fallback when
   jadx yields no sources; reuses canonical rule ids so it dedupes with jadx).
   `report.py` is the facade (`report_{common,baseline,arbitrate,load,score,diff,render}.py`
-  handle loading, baseline, arbitration, scoring, diff/bundle, and rendering), `correlate.py`
+  handle loading, baseline, arbitration, scoring, diff/bundle, and rendering;
+  `report_view.py` is the immutable per-app view model both report drivers
+  consume), `correlate.py`
   cross-engine join-key correlation
   and conflict flagging (`needs_review`, never promotes confidence from merging
   alone), `dynamic/` (facade + hooks/events/exercise/session/run modules) frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
 - `report.py` and `static.py` are **facades** over split sub-modules
-  (`report_{common,baseline,arbitrate,load,score,diff,render}.py` and
+  (`report_{common,baseline,arbitrate,load,score,diff,render,view}.py` and
   `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,crossplatform,graph,flows,webview,analyse}.py`).
   `static_crossplatform.py` runs chunked bounded offline extractors (`config.json: scan.crossplatform`) for React Native
   (`index.android.bundle` / Hermes `.hbc`), Flutter (`libapp.so` / `libflutter.so`),

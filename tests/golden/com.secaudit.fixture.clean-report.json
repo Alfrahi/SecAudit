@@ -28,7 +28,8 @@
       "source_revision": "",
       "config_sha256": "run-goldenfixed0000",
       "rules_sha256": "run-goldenfixed0000",
-      "catalog_sha256": "run-goldenfixed0000"
+      "catalog_sha256": "run-goldenfixed0000",
+      "source_dirty": false
     },
     "engagement_info": {
       "name": "Local Services Android App Audit"
@@ -684,5 +685,33 @@
     }
   ],
   "sdk_findings": [],
-  "refuted_findings": []
+  "refuted_findings": [],
+  "report": {
+    "schema_version": "1.0",
+    "kind": "secaudit-app-report",
+    "generated_at": "2026-01-01T00:00:00+0000",
+    "producer": {
+      "name": "SecAudit",
+      "version": "0.1.0",
+      "source_revision": "",
+      "source_dirty": false
+    },
+    "run_id": "run-goldenfixed0000",
+    "config_sha256": "run-goldenfixed0000",
+    "rules_sha256": "run-goldenfixed0000",
+    "catalog_sha256": "run-goldenfixed0000",
+    "finding_schema_version": "1.0",
+    "platform": "android",
+    "package": "com.secaudit.fixture.clean",
+    "target": {
+      "canonical_path": "apks/sec-fixture-clean.apk",
+      "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+      "effective_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+      "format": "apk",
+      "package": "com.secaudit.fixture.clean",
+      "display_path": "sec-fixture-clean.apk",
+      "derivation": "original",
+      "derived": []
+    }
+  }
 }

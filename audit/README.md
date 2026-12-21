@@ -674,7 +674,8 @@ machine-specific absolute paths.
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
-             "dex_max_entries": 40 },
+             "dex_max_entries": 40,
+             "deterministic": false, "source_date_epoch": 0 },
 
   "plugins": { "allow_network": false, "inherit_env": false,
                "network_isolation": "auto",
@@ -759,7 +760,9 @@ machine-specific absolute paths.
     "history_enabled": false,         // opt-in finding history (never default-on)
     "trust_legacy_artefacts": false,  // opt-in: loader accepts identity-less legacy artefacts (input gates stay strict)
     "analyst_review": false,          // opt-in: render work/<slug>/analyst_review.json verdicts (additive, never scored)
-    "bundle_max_artefact_bytes": 67108864  // per-artefact evidence-bundle cap (oversized artefacts are skipped and named)
+    "bundle_max_artefact_bytes": 67108864, // per-artefact evidence-bundle cap (oversized artefacts are skipped and named)
+    "deterministic": false,           // opt-in: pin the report's own timestamps (SOURCE_DATE_EPOCH / source_date_epoch)
+    "source_date_epoch": 0            // pinned UTC POSIX timestamp for deterministic mode; 0 = unset
   },
 
   "coverage_profiles": {
@@ -2646,6 +2649,16 @@ run by `all` (skip it with `--skip sbom`):
   beats config, which beats the default). A dedicated `budgets.sbom`
   (default 300 s) governs the stage. Disabled or unavailable states are
   recorded honestly in the run manifest.
+* **Reproducible output (opt-in):** by default each document carries a fresh
+  RFC-4122 serial/namespace and the current UTC time. With
+  `sbom.deterministic: true` the CycloneDX serial and the SPDX namespace are
+  content-derived (UUID v5 over the redacted inputs) and the timestamps come
+  from `SOURCE_DATE_EPOCH` or `sbom.source_date_epoch` (a UTC POSIX timestamp;
+  `0` = unset), so two runs over the same inputs produce byte-identical,
+  schema-validated documents. Without a pinned epoch the identifiers stay
+  content-derived but the timestamps follow the clock — the stage says so, and
+  the documents are not byte-reproducible. Schema validation is unchanged in
+  this mode, and the default behaviour is untouched.
 * **SCA freshness:** `sca.json` now records the `apk_sha256` it scanned, and the
   SBOM export only uses an inventory that matches the target APK's hash — a
   stale or foreign inventory is excluded with a warning instead of being
@@ -2843,6 +2856,29 @@ report — with or without `--compact-json` — carries the `sdk_findings`,
 `findings`/`leads`/`suppressed` (plus `leads_folded_count`, the number of
 leads `--include-potential` folded into the primary findings), so a snapshot
 archived for `--compare` records the app's full population.
+
+**One population, built once.** Every format (Markdown, JSON, SARIF, HTML, the
+SUMMARY row, and the compare/history consumers) is rendered from one immutable
+per-app view model (`lib/report_view.py`): the finding buckets, the score, the
+target/run identity and the artefact reads are produced exactly once per app,
+so no format can drift from another (the evidence bundle packages those
+rendered artefacts, so it carries the same populations). The JSON report
+additionally carries a top-level **`report` envelope** — document-format
+version (`kind` `secaudit-app-report` and its own `schema_version`, independent
+of the finding schema version the findings declare), producer identity
+(toolkit version, VCS revision and dirty flag), run id, the sanitized
+configuration/rule/catalogue digests, and the target identity — all additive;
+older snapshots without the envelope stay readable everywhere (compare,
+history, baseline tooling).
+
+**Run provenance.** `work/<slug>/run_manifest.json` carries a `provenance`
+block alongside the per-target identity: toolkit version, VCS revision and
+dirty flag, the SHA-256 and a sanitized snapshot of the effective
+configuration (secrets and the `paths` section excluded, host-absolute tool
+locations replaced with a `<path>` placeholder), and the rule/catalogue
+digests. Optional plugin stages record the engine/database versions their
+artefacts self-declare (`tool_versions`, same shape as the core stages) on
+their manifest entries.
 
 **One population per number.** Every defect count answers the same question —
 "how many first-party defects of this severity are there?" — from the same list:
@@ -3923,7 +3959,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2705 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2729 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

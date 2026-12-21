@@ -10,6 +10,7 @@ seam; this module re-exports their public surface so callers keep importing
 - ``report_load``      — finding loading and canonicalisation
 - ``report_score``     — risk scoring and finding partitioning
 - ``report_render``    — markdown/json/sarif/html format renderers
+- ``report_view``      — the immutable per-app view model both drivers consume
 
 The per-app driver (``render_app``) and cross-app ``run`` live here because they
 compose every stage and are the monkeypatch seams callers patch on this module.
@@ -25,7 +26,6 @@ from typing import Any, NamedTuple
 # module (e.g. report.C.redact); the split submodules use the same objects.
 from . import analyst_review as AR
 from . import artifact_health as AH
-from . import assessment_context as AC
 from . import common as C
 from . import correlate as CORR
 from . import coverage as COV
@@ -99,6 +99,17 @@ from .report_diff import (
     format_compare_text,
 )
 from . import report_render as RR
+from . import report_view as RV
+from .report_view import (
+    REPORT_ENVELOPE_VERSION,
+    ReportViewModel,
+    build_view_model,
+    engagement_info,
+    history_doc,
+    report_envelope,
+    report_timestamp,
+    resolve_platform,
+)
 from .report_render import (
     _PROVENANCE_ICONS,
     _SOURCE_DISPLAY_ORDER,
@@ -232,21 +243,7 @@ def _resolve_report_platform(
     findings: list[dict[str, Any]],
 ) -> str:
     """Resolve target platform from inventory, static metadata, path, or rule prefixes."""
-    inv_plat = str(inv.get("platform") or "").strip().lower()
-    if inv_plat in ("ios", "android"):
-        return inv_plat
-    if isinstance(static_data, dict):
-        st_plat = str(static_data.get("platform") or "").strip().lower()
-        if st_plat in ("ios", "android"):
-            return st_plat
-        cov = static_data.get("coverage") if isinstance(static_data.get("coverage"), dict) else {}
-        if str(cov.get("code_engine") or "").strip().lower() == "ios-ipa":
-            return "ios"
-    if str(apk).lower().endswith(".ipa"):
-        return "ios"
-    if any(str(f.get("rule_id") or "").upper().startswith(("IOS-", "DYN-IOS-")) for f in findings):
-        return "ios"
-    return "android"
+    return RV.resolve_platform(apk, inv, static_data, findings)
 
 
 def _deps_from_cdx(path: Path) -> list[dict] | None:
@@ -286,13 +283,7 @@ def _deps_from_cdx(path: Path) -> list[dict] | None:
 
 def _engagement_info(cfg: C.Config | dict | None = None) -> dict[str, str]:
     """Structured non-empty engagement metadata from ``project.*`` config."""
-    proj = C.as_config(cfg).get("project", {}) or {}
-    out: dict[str, str] = {}
-    for key in ("name", "engagement", "authorization_ref"):
-        val = str(proj.get(key) or "").strip()
-        if val:
-            out[key] = val
-    return out
+    return RV.engagement_info(cfg)
 
 
 def _required_stage_gap_labels(outcomes_map: dict[str, dict]) -> list[str]:
@@ -361,36 +352,35 @@ def render_app(apk: Path, include_potential: bool = False,
                coverage_profile: dict[str, Any] | None = None,
                required_stages: list[str] | None = None) -> RenderResult:
     c = C.as_config(cfg)
-    slug = C.workdir_for(apk, cfg=c).name
-    # Redaction is applied exactly once, by the canonical adapter at load time
-    # (that is what ``finding_id`` hashes, and what makes the id content-derived
-    # and stable across runs).  The report stage must not add a second
-    # redaction pass before scoring: redaction is idempotent per value, but a
-    # second pass over the *list* re-keys the score's internal re-correlation
-    # on re-redacted evidence and can collapse findings that the loader kept
-    # apart, leaving §1 counts and the score's breakdown disagreeing.  Every
-    # renderer and every persisted artefact below still redacts explicitly.
-    raw_findings, load_health = load_findings_with_diagnostics(slug, cfg=c)
-    # Persist the loader's health document (best-effort) so the coverage
-    # engine's overlay sees the item-level verdicts; the in-process copy below
-    # remains the authoritative gate signal regardless of this write.
-    AH.persist_health_document(C.work_dir(cfg=c) / slug, load_health)
-    # The identity this report was rendered against: every quarantined or
-    # verified verdict in the health document was measured against it.
-    app_base = C.work_dir(cfg=c) / slug
-    target_identity = AC.current_target(app_base, cfg=c).to_dict()
-    run_identity = AC.current_run(cfg=c).to_dict()
-    score, rating = _score(raw_findings, include_potential=include_potential, cfg=c)
-    score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
-    active = _active(raw_findings)
-    suppressed = [f for f in raw_findings if f.get("suppressed")]
-    inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
+    # One population, built once: every bucket, the score, the identities and
+    # the artefact reads below come from the shared immutable view model, so
+    # this driver only adds presentation.  The health and coverage documents
+    # it persists keep the gates and the coverage tables on the evidence the
+    # report was built from.
+    vm = RV.build_view_model(
+        apk,
+        cfg=c,
+        include_potential=include_potential,
+        compact_json=compact_json,
+        coverage_profile=coverage_profile,
+        required_stages=required_stages,
+        persist_health=True,
+        persist_coverage=True,
+        with_coverage=True,
+    )
+    slug = vm.slug
+    raw_findings = list(vm.findings)
+    load_health = vm.load_health
+    score_basis = vm.score_basis
+    active = list(vm.active)
+    suppressed = list(vm.suppressed)
+    inv = vm.inventory
     score_explanation = (
         f"\n```text\n{format_explain_score_text(score_basis)}\n```\n"
         if bool(c.get("report.explain_score_in_report", True))
         else ""
     )
-    pos = [f for f in active if _is_positive(f)]
+    pos = list(vm.positives)
     pos_lines = [
         f"- {C.redact(str(f.get('title', 'Untitled finding')))} — {C.redact(str(f.get('evidence') or ''))}"
         for f in pos[:10]
@@ -398,20 +388,12 @@ def render_app(apk: Path, include_potential: bool = False,
     if len(pos) > 10:
         pos_lines.append(f"- _Showing 10 of {len(pos)} positive controls detected._")
     pos_block = "\n".join(pos_lines) or "- none detected"
-    weights = _active_weights(include_potential=include_potential, cfg=c)
-    # One population per number: positive controls are defects nowhere.  They
-    # are rendered from §3 and the JSON ``positives`` bucket only, so every
-    # population below (§1 table, §4 blocks, §2 rows, SUMMARY columns, the
-    # JSON ``findings`` list) is derived from this defects-only list.
-    defects = [f for f in active if not _is_positive(f)]
-    sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
-    app_findings = [f for f in defects if f.get("origin") != "sdk"]
-    primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
-    # The partition empties potential_leads under --include-potential; this
-    # recomputes the folded lead population so Appendix B and the JSON/SARIF
-    # lead counts state how many leads were folded.
-    folded_lead_n = folded_lead_count(app_findings) if include_potential else 0
-    honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
+    primary = list(vm.primary)
+    potential_leads = list(vm.potential_leads)
+    refuted = list(vm.refuted)
+    sdk_findings = list(vm.sdk_findings)
+    folded_lead_n = vm.folded_lead_count
+    weights = vm.weights
 
     sev_table = _table(primary)
     if potential_leads:
@@ -472,36 +454,14 @@ def render_app(apk: Path, include_potential: bool = False,
                        + (sup_block + "\n" if sup_block else "_No active suppressions applied._\n")
                        + expired_block)
 
-    ver = ""
-    badging = (inv.get("badging") or {}).get("lines", {})
-    pkg_line = (badging.get("package") or [""])[0]
-    m = re.search(r"versionName='([^']+)'", pkg_line)
-    if m:
-        ver = m.group(1)
-    elif badging.get("versionName"):
-        ver = badging["versionName"][0]
-    elif inv.get("version_name"):
-        ver = str(inv.get("version_name") or "")
-    elif inv.get("version"):
-        ver = str(inv.get("version") or "")
-    static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
-    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
+    static_data = vm.static_data
+    platform_val = vm.platform
     # Which engines produced this app's results, and how old they are.  The
     # apktool/jadx trees are gone after `clean`, but every stage's result JSON
     # survives it, so coverage stays truthful through the whole lifecycle.
-    status = COV.stage_status(C.work_dir(cfg=c) / slug, stale_after_days=_stale_after_days(cfg=c), cfg=c)
-    _, cov_doc = CE.write_coverage(
-        C.work_dir(cfg=c) / slug,
-        raw_findings,
-        package=inv.get("package") or slug,
-        stage_status=status,
-        stale_after_days=_stale_after_days(cfg=c),
-        platform=platform_val,
-        coverage_profile=coverage_profile,
-        include_potential=include_potential,
-        cfg=c,
-    )
-    framework = _framework_of(inv, slug, cfg=c)
+    status = vm.coverage_status
+    cov_doc = vm.cov_doc or {}
+    framework = vm.framework
     appendix_b = _appendix_b(
         potential_leads, weights=weights, include_potential=include_potential, cfg=c,
         folded_lead_count=folded_lead_n,
@@ -527,22 +487,8 @@ def render_app(apk: Path, include_potential: bool = False,
                     f"and itemisation is capped at {tp_cap} findings per package.\n")
     static_cov = static_data.get("coverage") if isinstance(static_data, dict) else None
     static_limit = _static_coverage_limit(static_cov)
-    # The component graph is read from static.json first: it is always written
-    # there by the stage and survives `clean` with the other result JSON.  The
-    # standalone component_graph.json is the fallback for a static.json that
-    # predates the graph (or a bundle that carries only the standalone file);
-    # the WebView trust model has no standalone artefact, so it comes from
-    # static.json alone and is simply absent when it was never produced.
-    comp_graph = (
-        static_data.get("component_graph")
-        if isinstance(static_data, dict) and isinstance(static_data.get("component_graph"), dict)
-        else (C.read_json(C.work_dir(cfg=c) / slug / "component_graph.json") or {})
-    )
-    wv_trust = (
-        static_data.get("webview_trust")
-        if isinstance(static_data, dict) and isinstance(static_data.get("webview_trust"), dict)
-        else {}
-    )
+    comp_graph = vm.comp_graph
+    wv_trust = vm.wv_trust
     reachability_summary = _reachability_section(comp_graph, wv_trust)
     arbitration_section = _arbitration_section(refuted)
     sca_file = C.work_dir(cfg=c) / slug / "sca.json"
@@ -619,7 +565,7 @@ def render_app(apk: Path, include_potential: bool = False,
         dyn_note = COV._clean_reason(COV.dynamic_coverage_summary(dyn_cov), escape_pipes=False)
         if dyn_note:
             coverage_notes += f"\n\n_Coverage note (dynamic): {dyn_note}._"
-    plugins_status = COV.plugin_status_notes(C.work_dir(cfg=c) / slug, cfg=c, platform=platform_val)
+    plugins_status = vm.plugins_status
     for pname, pinfo in sorted(plugins_status.items()):
         pst = str(pinfo.get("status") or "")
         if pst in ("unavailable", "error", "timeout", "denied_network", "not_run", "partial"):
@@ -652,27 +598,21 @@ def render_app(apk: Path, include_potential: bool = False,
                     f" ({COV._clean_reason(rec.get('reason') or 'partial', escape_pipes=False)})._"
                 )
 
-    ts_iso = C.now_iso()
-    eng_info = _engagement_info(cfg=c)
-    # Capture metadata from the ZAP artefact (additive; absent on legacy
-    # exports) drives the proxy capture-boundary prose so the methodology
-    # states the attribution that actually happened.
-    zap_art = C.read_json(C.work_dir(cfg=c) / slug / "dynamic" / "zap" / "zap_passive.json") or {}
-    zap_capture = zap_art.get("capture") if isinstance(zap_art.get("capture"), dict) else None
+    ts_iso = vm.generated_at
+    eng_info = vm.engagement_info
+    zap_capture = vm.zap_capture
     # Sanitized endpoint evidence (additive): runtime hooks + passive proxy
     # captures joined through their recorded target/capture identity.  The
     # section renders only when evidence exists, so runs without network
     # evidence keep their previous report shape.
-    endpoint_view = load_endpoint_evidence(slug, cfg=c)
+    endpoint_view = vm.endpoint_view
     endpoint_section = RR.render_endpoint_section(endpoint_view)
     # Analyst review sidecar (additive, opt-in): tester verdicts keyed by
-    # finding_id.  Loaded only when ``report.analyst_review`` is enabled, so
-    # reports for runs that never asked for review metadata stay byte-identical;
-    # loading it never mutates findings, the score, or the baseline — the
-    # renderers annotate only.
-    reviews: dict[str, dict] = {}
-    if bool(c.get("report.analyst_review", False)):
-        reviews = AR.load_analyst_reviews(app_base, cfg=c)
+    # finding_id, loaded by the view model only when ``report.analyst_review``
+    # is enabled, so reports for runs that never asked for review metadata stay
+    # byte-identical; loading it never mutates findings, the score, or the
+    # baseline — the renderers annotate only.
+    reviews = vm.reviews
     # Only §4's primary finding blocks carry per-finding review bullets; the
     # section below must therefore account for every review not attached
     # there — including verdicts recorded against suppressed, third-party,
@@ -713,24 +653,27 @@ def render_app(apk: Path, include_potential: bool = False,
         "third-party SDK findings; suppressed-only controls appear as `accepted risk`)._\n"
     )
     context = {
-        "pkg": inv.get("package") or slug,
+        "pkg": vm.package,
         **({"platform": platform_val} if platform_val == "ios" else {}),
-        "version": ver,
-        "apk": str(apk),
-        "sha": inv.get("sha256", "n/a"),
+        "version": vm.version,
+        "apk": vm.apk,
+        "sha": vm.sha256,
         "ts": ts_iso,
         "generated_at": ts_iso,
         "include_potential": include_potential,
         "sev_table": sev_table,
         "engagement": _engagement_block(cfg=c),
-        "identity_lines": RR._identity_lines(target_identity, run_identity),
-        "target_identity": target_identity,
-        "run_identity": run_identity,
+        "identity_lines": RR._identity_lines(vm.target_identity, vm.run_identity),
+        "target_identity": vm.target_identity,
+        "run_identity": vm.run_identity,
+        # Document-level provenance, rendered by the JSON writer as the
+        # top-level report envelope (never as metadata).
+        "report_envelope": RV.report_envelope(vm),
         **({"engagement_info": eng_info} if eng_info else {}),
         "masvs_table": _masvs_table(masvs_population),
         "masvs_population_note": masvs_pop_note,
-        "score": score,
-        "rating": rating,
+        "score": vm.score,
+        "rating": vm.rating,
         "score_basis": score_basis,
         "score_population": score_population,
         "score_explanation": score_explanation,
@@ -764,7 +707,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "folded_lead_count": folded_lead_n,
         "arbitration_section": arbitration_section,
         "sbom_section": sbom_section,
-        "honesty_note": honesty_note,
+        "honesty_note": vm.honesty_note,
         "appendix_b": appendix_b,
         "framework_info": framework if isinstance(framework, dict) else {},
         "positive_findings": [redact_finding(f) for f in pos],
@@ -772,7 +715,12 @@ def render_app(apk: Path, include_potential: bool = False,
         "refuted_findings_list": [redact_finding(f) for f in refuted],
         "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
         **(
-            {"coverage_profile": COV.profile_metadata(coverage_profile, required=required_stages)}
+            {
+                "coverage_profile": COV.profile_metadata(
+                    coverage_profile,
+                    required=None if vm.required_stages is None else list(vm.required_stages),
+                )
+            }
             if coverage_profile else {}
         ),
         "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
@@ -799,7 +747,11 @@ def render_app(apk: Path, include_potential: bool = False,
     # redacted (see above); every rendered or persisted artefact redacts
     # independently.  The artefact-health document rides along so the run-level
     # integrity gate sees the same evidence the report was built from.
-    return RenderResult(out, raw_findings, load_health if isinstance(load_health, dict) else None)
+    return RenderResult(
+        out, raw_findings,
+        load_health if isinstance(load_health, dict) else None,
+        vm,
+    )
 
 
 def build_json_report_doc(
@@ -813,112 +765,89 @@ def build_json_report_doc(
 ) -> dict[str, Any]:
     """Build the curated SecAudit JSON report payload matching ``render_app`` schema."""
     c = C.as_config(cfg)
-    slug = C.workdir_for(apk, cfg=c).name
-    # Same boundary as render_app: the loader redacts each finding once (it is
-    # what finding_id hashes); this driver scores the loader's list directly
-    # instead of redacting a second time, and render_json redacts every record
-    # it emits.
-    raw_findings, load_health = load_findings_with_diagnostics(slug, cfg=c)
-    AH.persist_health_document(C.work_dir(cfg=c) / slug, load_health)
-    active = _active(raw_findings)
-    suppressed = [f for f in raw_findings if f.get("suppressed")]
-    inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
-    static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
-    framework = inv.get("framework") or static_data.get("framework") or {}
-    score, rating = _score(raw_findings, include_potential=include_potential, cfg=c)
-    score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
-    pos = [f for f in active if _is_positive(f)]
-    weights = _active_weights(include_potential=include_potential, cfg=c)
-    # Same defects-only population render_app uses: positive controls are
-    # listed in doc["positives"] only, never inside doc["findings"].
-    defects = [f for f in active if not _is_positive(f)]
-    sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
-    app_findings = [f for f in defects if f.get("origin") != "sdk"]
-    primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
-    # Same helper render_app uses: the partition empties potential_leads under
-    # --include-potential, and the folded count must not drift from §1.
-    folded_lead_n = folded_lead_count(app_findings) if include_potential else 0
-    honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
-    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
-    ts_iso = C.now_iso()
-    eng_info = _engagement_info(cfg=c)
-    target_identity = AC.current_target(C.work_dir(cfg=c) / slug, cfg=c).to_dict()
-    endpoint_view = load_endpoint_evidence(slug, cfg=c)
+    # Same boundary as render_app, from the same shared view model: the loader
+    # redacts each finding once (it is what finding_id hashes); this driver
+    # scores the loader's list directly instead of redacting a second time,
+    # and render_json redacts every record it emits.  Coverage is evaluated
+    # read-only here (only the compact snapshot embeds it) and never written.
+    vm = RV.build_view_model(
+        apk,
+        cfg=c,
+        include_potential=include_potential,
+        compact_json=compact_json,
+        coverage_profile=coverage_profile,
+        required_stages=required_stages,
+        persist_health=True,
+        persist_coverage=False,
+        with_coverage=compact_json,
+    )
+    slug = vm.slug
+    primary = list(vm.primary)
     context: dict[str, Any] = {
-        "pkg": inv.get("package") or slug,
-        **({"platform": platform_val} if platform_val == "ios" else {}),
-        "apk": str(apk),
-        "sha": inv.get("sha256", "n/a"),
-        "target_identity": target_identity,
-        "run_identity": AC.current_run(cfg=c).to_dict(),
-        "ts": ts_iso,
-        "generated_at": ts_iso,
+        "pkg": vm.package,
+        **({"platform": vm.platform} if vm.platform == "ios" else {}),
+        "apk": vm.apk,
+        "sha": vm.sha256,
+        "target_identity": vm.target_identity,
+        "run_identity": vm.run_identity,
+        "ts": vm.generated_at,
+        "generated_at": vm.generated_at,
         "include_potential": include_potential,
-        **({"engagement_info": eng_info} if eng_info else {}),
-        "score": score,
-        "rating": rating,
-        "score_basis": score_basis,
-        "honesty_note": honesty_note,
-        "suppressed_findings": [redact_finding(f) for f in suppressed],
-        "potential_leads": [redact_finding(f) for f in potential_leads],
+        **({"engagement_info": vm.engagement_info} if vm.engagement_info else {}),
+        "score": vm.score,
+        "rating": vm.rating,
+        "score_basis": vm.score_basis,
+        "honesty_note": vm.honesty_note,
+        "suppressed_findings": [redact_finding(f) for f in vm.suppressed],
+        "potential_leads": [redact_finding(f) for f in vm.potential_leads],
         # Only when integrity fails, so healthy payloads stay byte-identical.
         **(
-            {"artefact_health": load_health}
-            if isinstance(load_health, dict) and not load_health.get("integrity_ok", True)
+            {"artefact_health": vm.load_health}
+            if isinstance(vm.load_health, dict) and not vm.load_health.get("integrity_ok", True)
             else {}
         ),
         # How many leads --include-potential folded into the primary findings
         # instead of listing them (0 otherwise), so JSON/SARIF consumers can
         # reconstruct the full lead population the way Appendix B states it.
-        "folded_lead_count": folded_lead_n,
+        "folded_lead_count": vm.folded_lead_count,
         # Part of every JSON report (render_json emits the buckets in both
         # modes), not only --compact-json, so default-format snapshots carry
         # the full population a cross-run comparison gates on.
-        "positive_findings": [redact_finding(f) for f in pos],
-        "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
-        "refuted_findings_list": [redact_finding(f) for f in refuted],
+        "positive_findings": [redact_finding(f) for f in vm.positives],
+        "sdk_findings_list": [redact_finding(f) for f in vm.sdk_findings],
+        "refuted_findings_list": [redact_finding(f) for f in vm.refuted],
         # Additive sanitized endpoint evidence (records, gaps, controlled
         # pinning verdict); omitted entirely when the run produced none, so
         # pre-endpoint consumers see an unchanged payload shape.
-        **({"endpoint_evidence": endpoint_view} if endpoint_view.get("has_evidence") else {}),
+        **(
+            {"endpoint_evidence": vm.endpoint_view}
+            if vm.endpoint_view.get("has_evidence") else {}
+        ),
+        # Document-level provenance, rendered as the top-level report envelope
+        # (never as metadata).
+        "report_envelope": RV.report_envelope(vm),
     }
-    plugins_status = COV.plugin_status_notes(C.work_dir(cfg=c) / slug, cfg=c, platform=platform_val)
     if compact_json:
-        stale_days = int(c.get("report.stale_after_days", 30) or 30)
-        cov_doc = CE.evaluate_coverage(
-            C.work_dir(cfg=c) / slug,
-            raw_findings,
-            package=inv.get("package") or slug,
-            stale_after_days=stale_days,
-            platform=platform_val,
-            include_potential=include_potential,
-            cfg=c,
-            coverage_profile=coverage_profile,
-        )
-        comp_graph = (
-            static_data.get("component_graph")
-            if isinstance(static_data, dict) and isinstance(static_data.get("component_graph"), dict)
-            else (C.read_json(C.work_dir(cfg=c) / slug / "component_graph.json") or {})
-        )
-        wv_trust = (
-            static_data.get("webview_trust")
-            if isinstance(static_data, dict) and isinstance(static_data.get("webview_trust"), dict)
-            else {}
-        )
         context.update({
-            "version": inv.get("version_name") or inv.get("version") or "?",
-            "framework_info": framework if isinstance(framework, dict) else {},
-            "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
-            "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
+            "version": vm.inventory.get("version_name") or vm.inventory.get("version") or "?",
+            "framework_info": vm.framework if isinstance(vm.framework, dict) else {},
+            "coverage_data": _compact_coverage_payload(
+                vm.cov_doc or {}, plugins_status=vm.plugins_status),
+            "reachability_data": _compact_reachability_payload(vm.comp_graph, vm.wv_trust),
         })
     else:
-        dyn_cov = COV.dynamic_coverage_details(C.work_dir(cfg=c) / slug / "dynamic" / "findings.json")
+        dyn_cov = COV.dynamic_coverage_details(
+            C.work_dir(cfg=c) / slug / "dynamic" / "findings.json"
+        )
         if isinstance(dyn_cov, dict):
             context["dynamic_coverage_data"] = dyn_cov
-        if plugins_status:
-            context["plugin_status"] = plugins_status
+        if vm.plugins_status:
+            context["plugin_status"] = vm.plugins_status
     if coverage_profile:
-        context["coverage_profile"] = COV.profile_metadata(coverage_profile, required=required_stages)
+        context["coverage_profile"] = COV.profile_metadata(
+            coverage_profile,
+            required=None if vm.required_stages is None else list(vm.required_stages),
+        )
     return json.loads(render_json(primary, context=context, compact=compact_json))
 
 
@@ -1039,7 +968,8 @@ def run(apks: list[Path], fail_on: str | None = None,
             C.err(f"report refused for {apk.name}: {exc}")
             continue
         rendered.append((apk, res.path, res.findings,
-                         res.health if isinstance(res.health, dict) else None))
+                         res.health if isinstance(res.health, dict) else None,
+                         getattr(res, "view_model", None)))
         outcomes.append(ReportTargetOutcome(
             target=apk, path=res.path, status="ok", findings=len(res.findings)))
         C.ok(f"report -> {res.path}")
@@ -1082,7 +1012,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     else:
         effective_conf = "likely"
     min_conf_rank = CONF_RANK.get(effective_conf, 2)
-    for apk, _, findings, res_health in rendered:
+    for apk, _, findings, res_health, res_vm in rendered:
         slug = C.workdir_for(apk, cfg=c).name
         base = C.work_dir(cfg=c) / slug
         # A proxy session that was never attributed to an app produces alerts
@@ -1092,17 +1022,33 @@ def run(apks: list[Path], fail_on: str | None = None,
             C.warn(f"passive ZAP alerts in {orphan} are not attributed to any app; "
                    f"re-run `zap export --apk <apk>` to include them in reports")
         inv = C.read_json(base / "inventory.json") or {}
-        fs = _active(findings)
-        score, rating = _score(fs, include_potential=include_potential, cfg=c)
-        # One population per number: the SUMMARY severity columns, the Total,
-        # and the --fail-on gate all derive from the same defects-only lists
-        # §1 counts.  Positive controls are defects nowhere; third-party SDK
-        # findings are a labelled extra population (weighted in the score,
-        # annotated here, and gated run-over-run by --fail-on-regression).
-        defect_fs = [f for f in fs if not _is_positive(f)]
-        app_fs = [f for f in defect_fs if f.get("origin") != "sdk"]
-        sdk_fs = [f for f in defect_fs if f.get("origin") == "sdk"]
-        primary_fs, lead_fs, refuted_fs = partition_app_findings(app_fs, include_potential=include_potential)
+        if res_vm is not None:
+            # The SUMMARY row and the gate reuse the immutable view model the
+            # rendered report was built from: same buckets, same score, no
+            # second load-and-partition pass that could drift from §1.
+            score, rating = res_vm.score, res_vm.rating
+            primary_fs = list(res_vm.primary)
+            lead_fs = list(res_vm.potential_leads)
+            sdk_fs = list(res_vm.sdk_findings)
+            refuted_fs = list(res_vm.refuted)
+            status = res_vm.coverage_status
+        else:
+            # Fallback for results constructed without a view model (test
+            # doubles): derive the same buckets from the loaded findings.
+            fs = _active(findings)
+            score, rating = _score(fs, include_potential=include_potential, cfg=c)
+            # One population per number: the SUMMARY severity columns, the
+            # Total, and the --fail-on gate all derive from the same
+            # defects-only lists §1 counts.  Positive controls are defects
+            # nowhere; third-party SDK findings are a labelled extra population
+            # (weighted in the score, annotated here, and gated run-over-run by
+            # --fail-on-regression).
+            defect_fs = [f for f in fs if not _is_positive(f)]
+            app_fs = [f for f in defect_fs if f.get("origin") != "sdk"]
+            sdk_fs = [f for f in defect_fs if f.get("origin") == "sdk"]
+            primary_fs, lead_fs, refuted_fs = partition_app_findings(
+                app_fs, include_potential=include_potential)
+            status = COV.stage_status(base, stale_after_days=stale_days, cfg=c)
         # The gate pool is the §1 population plus the labelled lead bucket:
         # with the default `likely` threshold the confidence filter holds
         # potential-confidence leads out, so the gate equals §1; an explicit
@@ -1131,7 +1077,6 @@ def run(apks: list[Path], fail_on: str | None = None,
         if refuted_fs:
             total_parts.append(f"+{len(refuted_fs)} arbitrated")
         total_str = f"{len(primary_fs)} ({', '.join(total_parts[1:])})" if len(total_parts) > 1 else str(len(primary_fs))
-        status = COV.stage_status(base, stale_after_days=stale_days, cfg=c)
         app_key = C.redact(inv.get("package") or slug)
         coverage_status[app_key] = status
         app_bases[app_key] = base
@@ -1259,7 +1204,7 @@ def run(apks: list[Path], fail_on: str | None = None,
         "\n# Engagement Summary\n\n"
         "| Application | Risk | Critical | High | Medium | Total | Coverage |\n"
         "|---|---|---|---|---|---|---|\n" + "\n".join(merged_rows.values()) + notes_block + "\n"
-        f"Generated {C.now_iso()}. Client-side assessment only.\n"
+        f"Generated {RV.report_timestamp(c)}. Client-side assessment only.\n"
     )
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")
@@ -1425,13 +1370,37 @@ def run(apks: list[Path], fail_on: str | None = None,
         return ReportRunResult(1, outcomes)
     return ReportRunResult(0, outcomes)
 
+def build_history_doc(apk: Path, *, include_potential: bool = False,
+                      cfg: C.Config | dict | None = None) -> dict[str, Any]:
+    """The continuous-assessment document for one app, from the shared view model.
+
+    Consumes the same immutable population ``render_app`` and
+    ``build_json_report_doc`` render from, so the history's buckets can never
+    drift from the report's §1 populations.  Coverage and artefact-health are
+    not evaluated here: the rendering driver has already persisted them for
+    this run, and the history document only needs the finding buckets.
+    """
+    vm = RV.build_view_model(
+        apk,
+        cfg=cfg,
+        include_potential=include_potential,
+        persist_health=False,
+        with_coverage=False,
+    )
+    return RV.history_doc(vm)
+
+
 __all__ = [
-    "C", "CORR", "COV", "CE", "RC", "RM", "SC", "AR",
+    "C", "CORR", "COV", "CE", "RC", "RM", "SC", "AR", "RV",
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
     "load_findings_with_diagnostics",
     "load_endpoint_evidence",
+    "build_history_doc",
+    "REPORT_ENVELOPE_VERSION", "ReportViewModel", "build_view_model",
+    "engagement_info", "history_doc", "report_envelope", "report_timestamp",
+    "resolve_platform",
     "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
     "render_endpoint_section", "render_analyst_review_section",

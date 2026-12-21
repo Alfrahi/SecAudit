@@ -729,6 +729,23 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
     partial_reason = AH.scan_health_reason(doc)
     if partial_reason:
         result["partial_reason"] = partial_reason
+    # Engine/tool provenance: a plugin artefact may name the engine (and
+    # database) versions it was produced with.  The host never trusts
+    # arbitrary artefact fields, so only a shallow {str: str} mapping of
+    # non-empty scalar values (bools excluded — they are flags, not versions)
+    # is forwarded — as an additive record on the result the stage recorder
+    # persists into the run manifest (same shape the core stages record).
+    tool_versions = doc.get("tool_versions") if isinstance(doc, dict) else None
+    if isinstance(tool_versions, dict):
+        cleaned = {
+            str(k): str(v).strip()
+            for k, v in tool_versions.items()
+            if isinstance(k, str) and k.strip()
+            and isinstance(v, (str, int, float)) and not isinstance(v, bool)
+            and str(v).strip()
+        }
+        if cleaned:
+            result["tool_versions"] = dict(sorted(cleaned.items()))
     # Stamp the host's own view of the target and run onto the validated
     # artefact: the child is untrusted, the host just verified the document,
     # and this record is what the report loader compares against before the

@@ -116,6 +116,50 @@ def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
+def source_date_epoch(
+    cfg: Config | dict | None = None,
+    *,
+    section: str,
+) -> float | None:
+    """The reproducibility timestamp for a config section, or None for the live clock.
+
+    Resolution order: the standard ``SOURCE_DATE_EPOCH`` environment variable
+    (a POSIX build-reproducibility convention) wins, then the section's
+    ``<section>.source_date_epoch`` configuration value; ``0`` (or a
+    malformed value) in either place means "not pinned".  A pinned value is a
+    UTC POSIX timestamp: every artefact a deterministic mode stamps with it
+    becomes byte-reproducible for identical inputs.
+    """
+    from .. import common as _C
+
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if not raw:
+        section_cfg = _C.as_config(cfg).get(section)
+        if isinstance(section_cfg, dict):
+            raw = str(section_cfg.get("source_date_epoch") or "").strip()
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+    except ValueError:
+        return None
+    # 0 (and every spelling of it) means "not pinned"; a negative or
+    # non-finite value is malformed, not a pin.
+    if val <= 0 or val != val or val == float("inf"):
+        return None
+    return val
+
+
+def fixed_utc_now(epoch: float) -> str:
+    """UTC RFC 3339 timestamp (``Z`` suffix) derived from a pinned epoch."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
+def fixed_now_iso(epoch: float) -> str:
+    """The :func:`now_iso` shape, derived from a pinned UTC epoch (+0000)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime(epoch))
+
+
 @lru_cache(maxsize=1)
 def package_version() -> str:
     """Return the SecAudit package version from distribution metadata or pyproject.toml."""

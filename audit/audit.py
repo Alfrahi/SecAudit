@@ -723,16 +723,22 @@ def _run_optional_plugin_stage(
         # The reason is redacted here as a safety net, like every batch-stage
         # reason: the manifest must not depend on the producer remembering to.
         partial_reason = C.redact(str(res.get("partial_reason") or "").strip())
+        # Engine/tool provenance the artefact self-declares (e.g. the analyzer
+        # or database version it ran against) rides the manifest entry the same
+        # way the core stages' tool_versions do: additive, ok-markers only.
+        tool_vers = res.get("tool_versions") or None
         if partial_reason:
             PL.record_stage_run(wd(), stage, status="partial", started=started,
                                 cfg=cfg, artefacts=[artefact],
                                 reason=partial_reason,
+                                tool_versions=tool_vers,
                                 network_isolation=res.get("network_isolation"))
             C.warn(f"{apk.name}: {pname} partial "
                    f"({res.get('findings', 0)} finding(s); {partial_reason})")
             return
         PL.record_stage_run(wd(), stage, status="ok", started=started, cfg=cfg,
                             artefacts=[artefact],
+                            tool_versions=tool_vers,
                             network_isolation=res.get("network_isolation"))
         C.ok(f"{apk.name}: {pname} -> {res.get('findings', 0)} finding(s)")
 
@@ -1223,32 +1229,16 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                 if not wd.is_dir():
                     continue
                 try:
-                    # Reuse the already-loaded findings instead of re-running the
-                    # whole render pipeline for the history document.  Same
-                    # split build_json_report_doc uses, so history tracks every
-                    # bucket the regression gate sees: third-party findings are
+                    # Same split the rendered JSON report uses, from the same
+                    # shared per-app view model, so history tracks every bucket
+                    # the regression gate sees and can never drift from the
+                    # report's §1 populations: third-party findings are
                     # recorded as sdk (not first-party primary), refuted
                     # findings are tracked instead of dropped, and positive
                     # controls are recorded in their own bucket — primary is
                     # defects-only, matching the report's population.
-                    findings = report_mod.load_findings(wd.name, cfg=cfg)
-                    suppressed = [f for f in findings if f.get("suppressed")]
-                    active = [f for f in findings if not f.get("suppressed")]
-                    positives = [f for f in active if report_mod._is_positive(f)]
-                    defects = [f for f in active if not report_mod._is_positive(f)]
-                    sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
-                    app_findings = [f for f in defects if f.get("origin") != "sdk"]
-                    primary, leads, refuted = report_mod.partition_app_findings(
-                        app_findings, include_potential=include_potential)
-                    doc = {
-                        "metadata": {"pkg": wd.name},
-                        "findings": primary,
-                        "leads": leads,
-                        "suppressed": suppressed,
-                        "sdk_findings": sdk_findings,
-                        "refuted_findings": refuted,
-                        "positives": positives,
-                    }
+                    doc = report_mod.build_history_doc(
+                        apk, include_potential=include_potential, cfg=cfg)
                     delta = continuous.trend_summary(wd, doc, cfg=cfg)
                     continuous.record_history(wd, doc, cfg=cfg)
                     post = continuous.trend_summary(wd, cfg=cfg)

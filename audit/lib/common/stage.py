@@ -323,7 +323,30 @@ def _sync_consolidated_manifest(
     assessment = _manifest_assessment(wd, cfg=c)
     if assessment is not None:
         doc["assessment"] = assessment
+    provenance = _manifest_provenance(c)
+    if provenance is not None:
+        doc["provenance"] = provenance
     return C._atomic_write_json(wd / "run_manifest.json", C.redact_data(doc))
+
+
+def _manifest_provenance(cfg: Config | dict | None) -> dict | None:
+    """Producer/config provenance for the consolidated manifest.
+
+    Best-effort and side-effect free: a toolkit copy without a resolvable run
+    context (or an unavailable identity module) records no block instead of
+    failing stage recording.  The snapshot inside is already sanitized by its
+    builder (no secrets, no ``paths`` section, absolute host paths replaced);
+    the ``redact_data`` pass on write is the safety net.
+    """
+    from .. import common as C
+
+    try:
+        from .. import assessment_context as AC
+
+        return AC.provenance_block(cfg)
+    except Exception as exc:  # pragma: no cover - provenance must not fail stages
+        C.warn(f"could not record toolkit provenance: {C.redact(str(exc))[:120]}")
+        return None
 
 
 def _manifest_assessment(wd: Path, *, cfg: Config | dict | None) -> dict | None:

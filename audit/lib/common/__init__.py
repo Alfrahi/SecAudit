@@ -110,6 +110,8 @@ from .misc import (
     SEV_ORDER,
     evidence_locations_cap,
     finding_sort_key,
+    fixed_now_iso,
+    fixed_utc_now,
     max_sev,
     now_iso,
     package_url,
@@ -117,6 +119,7 @@ from .misc import (
     read_json,
     sha256_file,
     slugify,
+    source_date_epoch,
     write_json,
 )
 from .paths import (
@@ -223,6 +226,7 @@ __all__ = [
     # misc
     "SEV_ORDER", "CONF_ORDER", "SEV_LABEL", "max_sev", "finding_sort_key", "evidence_locations_cap",
     "read_json", "write_json", "sha256_file", "slugify", "now_iso",
+    "source_date_epoch", "fixed_utc_now", "fixed_now_iso",
     "package_version", "package_url",
     # Private names kept reachable through the facade: either something in
     # the tree reads them here (a live monkeypatch seam or a cross-module

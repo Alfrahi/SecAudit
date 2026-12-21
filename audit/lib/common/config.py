@@ -176,6 +176,8 @@ KNOWN_CONFIG_SCHEMA = {
         "dex_max_entry_bytes": (int,),
         "dex_max_total_bytes": (int,),
         "dex_max_entries": (int,),
+        "deterministic": (bool,),
+        "source_date_epoch": (int,),
     },
     "mobsf": {
         "container": (str,),
@@ -310,6 +312,8 @@ KNOWN_CONFIG_SCHEMA = {
         "trust_legacy_artefacts": (bool,),
         "analyst_review": (bool,),
         "bundle_max_artefact_bytes": (int,),
+        "deterministic": (bool,),
+        "source_date_epoch": (int,),
     },
     # Assessment profiles for --coverage-profile: name -> profile definition.
     # The per-profile shape is validated below (required stage list, optional
@@ -970,6 +974,15 @@ def default_config() -> dict:
             "dex_max_entry_bytes": 67108864,
             "dex_max_total_bytes": 134217728,
             "dex_max_entries": 40,
+            # Opt-in reproducible SBOM mode: content-derived serial/namespace
+            # identifiers and a pinned timestamp instead of fresh UUIDs and
+            # the wall clock.  The timestamp comes from SOURCE_DATE_EPOCH or
+            # sbom.source_date_epoch; without either the documents carry the
+            # current time (identifiers stay content-derived either way).
+            "deterministic": False,
+            # Pinned UTC POSIX timestamp for deterministic mode; 0 = unset
+            # (SOURCE_DATE_EPOCH wins when both are given).
+            "source_date_epoch": 0,
         },
         "frida": {
             "checksums": {},
@@ -1206,6 +1219,14 @@ def default_config() -> dict:
             # artefact is skipped and named in the bundle manifest's "skipped"
             # list instead of being included or read unbounded into memory.
             "bundle_max_artefact_bytes": 67108864,
+            # Opt-in reproducible report mode: the report's own generation
+            # timestamps are derived from SOURCE_DATE_EPOCH or
+            # report.source_date_epoch instead of the wall clock (finding
+            # content, scoring and rendering are unchanged either way).
+            "deterministic": False,
+            # Pinned UTC POSIX timestamp for deterministic mode; 0 = unset
+            # (SOURCE_DATE_EPOCH wins when both are given).
+            "source_date_epoch": 0,
         },
         # Assessment profiles: the shipped surface mirrors the code's built-ins
         # (lib/coverage.py BUILTIN_PROFILES) so an operator can copy and narrow

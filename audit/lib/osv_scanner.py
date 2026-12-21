@@ -13,6 +13,7 @@ import os
 import secrets
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -328,6 +329,31 @@ def _sbom_input_sha(sbom_path: Path) -> str:
     return ""
 
 
+# One short probe for the engine's version banner, charged against the scan
+# budget (see scan_apk); never a separate stage budget.
+_VERSION_PROBE_TIMEOUT_SEC = 10
+
+
+def engine_version(binary: str, *, timeout: int = 10) -> str:
+    """Best-effort ``osv-scanner`` version string ("" when unavailable).
+
+    One bounded probe, never fatal: an engine that refuses ``--version`` (or a
+    container-wrapped binary, which would need a whole container spin-up just
+    for the banner) leaves the record empty instead of failing the scan.
+    """
+    if not binary or binary.startswith("docker:"):
+        return ""
+    try:
+        proc = C.run([binary, "--version"], timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    out = (getattr(proc, "stdout", "") or "").strip().splitlines()
+    if not out:
+        return ""
+    line = out[0].strip()
+    return line[:80] if line else ""
+
+
 def scan_apk(
     apk: Path,
     *,
@@ -359,6 +385,16 @@ def scan_apk(
             "(install osv-scanner or use built-in sca.osv.offline_db_path for air-gapped OSV matching)",
             outcome="unavailable",
         )
+
+    # Engine-version probe before the scan, charged against the same budget:
+    # whatever the banner cost is taken off the scan's timeout, so the child's
+    # total runtime stays within the stage/outer budget it was launched with
+    # and a slow banner can never push an otherwise-successful scan over the
+    # plugin host's kill line.
+    probe_started = time.monotonic()
+    scanner_version = engine_version(binary, timeout=_VERSION_PROBE_TIMEOUT_SEC)
+    probe_elapsed = time.monotonic() - probe_started
+    timeout = max(5.0, timeout - probe_elapsed)
 
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     base.mkdir(parents=True, exist_ok=True)
@@ -499,6 +535,16 @@ def scan_apk(
         "offline": True,
         "offline_db": C.redact_data(db_stats),
         "sbom_input_sha256": sbom_input_sha,
+        # Engine + offline-corpus provenance in the shape the plugin host
+        # forwards into the run manifest (shallow str->str; empty values are
+        # omitted).  The version was probed before the scan and charged
+        # against the same budget; the DB identity itself (path footprint,
+        # file count, byte size) is the offline_db block above.
+        "tool_versions": {
+            k: v for k, v in (
+                ("osv-scanner", scanner_version),
+            ) if v
+        },
         "findings": findings,
         "assessment": AC.assessment_block(base, apk=apk_path, cfg=c),
         "generated_at": C.now_iso(),

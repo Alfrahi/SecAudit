@@ -21,6 +21,7 @@ import audit as CLI  # noqa: E402
 from lib import common as C  # noqa: E402
 from lib import continuous as CT  # noqa: E402
 from lib import report as R  # noqa: E402
+from lib import report_view as RV  # noqa: E402
 
 
 def _doc(findings: list[dict], package: str = "com.example.app",
@@ -254,8 +255,7 @@ class TestTrendPopulation(unittest.TestCase):
         findings = self._findings()
         args = SimpleNamespace(include_potential=include_potential)
         with mock.patch.object(R, "run", return_value=0), \
-                mock.patch.object(R, "load_findings", return_value=findings), \
-                mock.patch.object(R, "load_findings_with_diagnostics",
+                mock.patch.object(RV, "load_findings_with_diagnostics",
                                   return_value=(findings, {})), \
                 mock.patch.object(CT, "record_history", spy):
             CLI._run_report_stage(R, [self.apk], args, cfg=self.cfg, strict=False)
