@@ -639,6 +639,58 @@ class TestOsvClient(unittest.TestCase):
         self.assertEqual(findings[0]["cvss"], 9.8)
         self.assertEqual(findings[0]["severity"], "critical")
 
+    def test_osv_numeric_severity_scores_are_finite_and_range_validated(self):
+        from lib import osv
+
+        # A hostile or corrupt feed can put any JSON value in a severity
+        # score: non-finite and out-of-range numbers are not CVSS scores and
+        # must degrade to the medium default with the note, never serialise
+        # NaN/Infinity into the artefact.  Non-canonical numeric spellings
+        # (Python accepts "_" separators inside float()) are rejected too.
+        for bad in ("nan", "inf", "-inf", float("nan"), float("inf"), 12.5, -3, "1_0", "0.5_5"):
+            raw_vuln = {
+                "id": "GHSA-bad-score",
+                "summary": "bad numeric severity",
+                "severity": [{"type": "CVSS", "score": bad}],
+            }
+            findings = osv.parse_osv_results(
+                {"results": [{"vulns": [raw_vuln]}]},
+                [{"fileName": "foo.jar", "version": "1.0"}],
+            )
+            self.assertEqual(len(findings), 1, repr(bad))
+            self.assertIsNone(findings[0]["cvss"], repr(bad))
+            self.assertEqual(findings[0]["severity"], "medium", repr(bad))
+            self.assertIn("defaulted to medium", findings[0].get("note", ""))
+
+        # In-range numeric scores are still honoured.
+        ok_vuln = {
+            "id": "GHSA-ok-score",
+            "summary": "numeric severity",
+            "severity": [{"type": "CVSS", "score": 9.8}],
+        }
+        findings = osv.parse_osv_results(
+            {"results": [{"vulns": [ok_vuln]}]},
+            [{"fileName": "foo.jar", "version": "1.0"}],
+        )
+        self.assertEqual(findings[0]["cvss"], 9.8)
+        self.assertEqual(findings[0]["severity"], "critical")
+
+        # A malformed CVSS 4.0 vector parses under no specification: the
+        # finding degrades to the medium default with the note instead of
+        # inventing a score.
+        bad_vuln = {
+            "id": "GHSA-bad-vector",
+            "summary": "malformed vector",
+            "severity": [{"type": "CVSS_V4", "score": "CVSS:4.0/AV:N/AC:L"}],
+        }
+        findings = osv.parse_osv_results(
+            {"results": [{"vulns": [bad_vuln]}]},
+            [{"fileName": "foo.jar", "version": "1.0"}],
+        )
+        self.assertIsNone(findings[0]["cvss"])
+        self.assertEqual(findings[0]["severity"], "medium")
+        self.assertIn("defaulted to medium", findings[0].get("note", ""))
+
     def test_osv_http_error_handling_fails_honestly(self):
         from lib import osv
 
@@ -1421,6 +1473,371 @@ class TestOfflineOsvAndDiscovery(unittest.TestCase):
             with self.assertRaises(FileNotFoundError) as ctx:
                 osv.query_offline_db([dep], "~/nonexistent_secaudit_osv_db")
             self.assertNotIn("~", str(ctx.exception))
+
+
+class TestVersionOrderingConformance(unittest.TestCase):
+    """Ecosystem-specific version ordering for advisory ranges: SemVer 2.0.0
+    precedence in SEMVER ranges, Maven prerelease/qualifier handling, OpenSSL
+    patch letters, range limits, and repeated ranges."""
+
+    SEMVER_CHAIN = [
+        "1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
+        "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0",
+    ]
+
+    def test_semver_prerelease_precedence_chain(self):
+        from lib import versioning
+
+        for lo, hi in zip(self.SEMVER_CHAIN, self.SEMVER_CHAIN[1:]):
+            self.assertEqual(
+                versioning.compare_versions(lo, hi, scheme="semver"), -1, f"{lo} < {hi}")
+            self.assertEqual(
+                versioning.compare_versions(hi, lo, scheme="semver"), 1, f"{hi} > {lo}")
+
+    def test_semver_numeric_identifiers_sort_below_alphanumeric(self):
+        from lib import versioning
+
+        cmp = versioning.compare_versions
+        self.assertEqual(cmp("2.0.0-alpha.1", "2.0.0-alpha.beta", scheme="semver"), -1)
+        self.assertEqual(cmp("2.0.0-beta.2", "2.0.0-beta.11", scheme="semver"), -1)
+        self.assertEqual(cmp("1.0.0-1", "1.0.0-alpha", scheme="semver"), -1)
+
+    def test_semver_build_metadata_is_ignored_and_semver_range_evaluates(self):
+        from lib import osv
+        from lib import versioning
+
+        self.assertEqual(versioning.compare_versions("1.0.0+build.5", "1.0.0", scheme="semver"), 0)
+        rng = {"type": "SEMVER",
+               "events": [{"introduced": "1.0.0-alpha"}, {"fixed": "1.0.0"}]}
+        self.assertTrue(osv._version_in_range("1.0.0-beta.11", rng))
+        self.assertFalse(osv._version_in_range("1.0.0", rng))
+        self.assertFalse(osv._version_in_range("0.9.0", rng))
+        # Strict SemVer ordering, no npm-style prerelease exclusion: a
+        # prerelease of a later version sorts above an earlier release, so
+        # only prereleases of versions below the introduction stay outside.
+        release_only = {"type": "SEMVER",
+                        "events": [{"introduced": "1.0.0"}, {"fixed": "2.0.0"}]}
+        self.assertTrue(osv._version_in_range("1.5.0-beta", release_only))
+        self.assertTrue(osv._version_in_range("1.5.0", release_only))
+        self.assertFalse(osv._version_in_range("0.9.0-beta", release_only))
+
+    def test_ecosystem_ranges_keep_maven_qualifier_ordering(self):
+        from lib import osv
+
+        rng = {"type": "ECOSYSTEM",
+               "events": [{"introduced": "1.0.0-alpha"}, {"fixed": "1.0.0"}]}
+        self.assertTrue(osv._version_in_range("1.0.0-beta2", rng))
+        self.assertTrue(osv._version_in_range("1.0.0-RC1", rng))
+        self.assertTrue(osv._version_in_range("1.0.0-SNAPSHOT", rng))
+        self.assertFalse(osv._version_in_range("1.0.0", rng))
+        # `sp`/unknown qualifiers and numeric dash suffixes sort after release.
+        post_release = {"type": "ECOSYSTEM",
+                        "events": [{"introduced": "1.0.0"}, {"fixed": "2.0.0"}]}
+        self.assertTrue(osv._version_in_range("1.0.0-sp1", post_release))
+        self.assertTrue(osv._version_in_range("1.0.0-1", post_release))
+        # final/ga/release normalise to the plain release.
+        self.assertEqual(osv._compare_versions("1.0.0-final", "1.0.0"), 0)
+        self.assertEqual(osv._compare_versions("1.0.0-ga", "1.0.0"), 0)
+
+    def test_trailing_zero_components_do_not_erase_real_ones(self):
+        from lib import osv
+
+        self.assertEqual(osv._compare_versions("1.0", "1.0.0"), 0)
+        self.assertEqual(osv._compare_versions("1.0", "1.0.0.0"), 0)
+        self.assertEqual(osv._compare_versions("1.0", "1.0.0.1"), -1)
+        # An introduction written with an extra zero component must not
+        # swallow earlier versions into the vulnerable range.
+        rng = {"type": "ECOSYSTEM",
+               "events": [{"introduced": "1.0.0.1"}, {"fixed": "2.0.0"}]}
+        self.assertFalse(osv._version_in_range("1.0", rng))
+        self.assertTrue(osv._version_in_range("1.0.0.1", rng))
+
+    def test_openssl_patch_letters_order_inside_ecosystem_ranges(self):
+        from lib import osv
+
+        self.assertEqual(osv._compare_versions("1.1.1", "1.1.1a"), -1)
+        self.assertEqual(osv._compare_versions("1.1.1a", "1.1.1t"), -1)
+        self.assertEqual(osv._compare_versions("1.1.1t", "1.1.1w"), -1)
+        rng = {"type": "ECOSYSTEM",
+               "events": [{"introduced": "1.1.1"}, {"fixed": "1.1.1t"}]}
+        self.assertTrue(osv._version_in_range("1.1.1q", rng))
+        self.assertFalse(osv._version_in_range("1.1.1w", rng))
+
+    def test_range_limits_and_repeated_ranges(self):
+        from lib import osv
+
+        # A limit event caps an otherwise-open introduced range.
+        limited = {"type": "ECOSYSTEM", "events": [{"introduced": "1.0"}, {"limit": "2.0"}]}
+        self.assertTrue(osv._version_in_range("1.9.9", limited))
+        self.assertFalse(osv._version_in_range("2.0.0", limited))
+        # Repeated introduced/fixed pairs: only the window the version falls
+        # in matches.
+        repeated = {"type": "ECOSYSTEM", "events": [
+            {"introduced": "1.0"}, {"fixed": "1.5"},
+            {"introduced": "2.0"}, {"fixed": "2.5"},
+        ]}
+        self.assertTrue(osv._version_in_range("1.2", repeated))
+        self.assertFalse(osv._version_in_range("1.8", repeated))
+        self.assertTrue(osv._version_in_range("2.2", repeated))
+        self.assertFalse(osv._version_in_range("2.7", repeated))
+
+    def test_malformed_and_empty_versions_stay_safe(self):
+        from lib import osv
+
+        self.assertIsInstance(osv._compare_versions("1.0.0", ""), int)
+        self.assertIsInstance(osv._compare_versions("", "+build1"), int)
+        self.assertFalse(osv._version_in_range(
+            "1.0.0", {"type": "ECOSYSTEM", "events": [{"introduced": ""}]}))
+        self.assertFalse(osv._version_in_range(
+            "1.0.0", {"type": "GIT", "events": [{"introduced": "0"}]}))
+
+
+class TestCvss4Conformance(unittest.TestCase):
+    """CVSS 4.0 vectors parse and score identically to the FIRST reference
+    implementation, and malformed vectors are rejected rather than guessed."""
+
+    # Expected scores generated with the FIRST reference implementation
+    # (github.com/RedHatProductSecurity/cvss) over a deterministic sweep of
+    # the base-metric space plus threat/environmental/supplemental variants.
+    REFERENCE_SCORES = [
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N", 9.3),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:H/SI:H/SA:H", 10.0),
+        ("CVSS:4.0/AV:P/AC:H/AT:P/PR:H/UI:A/VC:L/VI:L/VA:L/SC:L/SI:L/SA:L", 1.0),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MSI:S/MSA:S", 10.0),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:P/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:P", 7.3),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:L/VI:L/VA:L/SC:N/SI:N/SA:N/CR:H/IR:H/AR:H", 6.9),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/MAV:A/MPR:L", 8.6),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:N/SC:N/SI:N/SA:N", 0.0),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/S:N/AU:Y/R:A/V:D/RE:L/U:Green", 9.3),
+        ("CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:P/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N", 7.6),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:A", 9.3),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:U", 8.1),
+        ("CVSS:4.0/AV:A/AC:L/AT:N/PR:L/UI:N/VC:H/VI:H/VA:L/SC:N/SI:N/SA:N", 8.6),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:A/VC:N/VI:N/VA:L/SC:H/SI:H/SA:L", 6.3),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:A/VC:N/VI:L/VA:N/SC:H/SI:H/SA:N", 6.2),
+        ("CVSS:4.0/AV:N/AC:L/AT:N/PR:H/UI:A/VC:N/VI:L/VA:H/SC:H/SI:L/SA:H", 8.3),
+        ("CVSS:4.0/AV:N/AC:L/AT:P/PR:N/UI:A/VC:N/VI:H/VA:L/SC:H/SI:L/SA:L", 7.1),
+        ("CVSS:4.0/AV:N/AC:L/AT:P/PR:L/UI:A/VC:L/VI:N/VA:N/SC:H/SI:L/SA:N", 4.5),
+        ("CVSS:4.0/AV:N/AC:L/AT:P/PR:H/UI:A/VC:L/VI:N/VA:H/SC:H/SI:N/SA:H", 6.9),
+        ("CVSS:4.0/AV:N/AC:H/AT:N/PR:N/UI:A/VC:L/VI:L/VA:L/SC:H/SI:N/SA:L", 4.8),
+        ("CVSS:4.0/AV:N/AC:H/AT:N/PR:L/UI:A/VC:L/VI:H/VA:N/SC:H/SI:N/SA:N", 6.9),
+        ("CVSS:4.0/AV:N/AC:H/AT:N/PR:H/UI:A/VC:L/VI:H/VA:H/SC:L/SI:H/SA:H", 7.1),
+        ("CVSS:4.0/AV:N/AC:H/AT:P/PR:N/UI:A/VC:H/VI:N/VA:L/SC:L/SI:H/SA:L", 7.1),
+        ("CVSS:4.0/AV:N/AC:H/AT:P/PR:L/UI:A/VC:H/VI:L/VA:N/SC:L/SI:H/SA:N", 6.9),
+        ("CVSS:4.0/AV:N/AC:H/AT:P/PR:H/UI:A/VC:H/VI:L/VA:H/SC:L/SI:L/SA:H", 7.0),
+        ("CVSS:4.0/AV:A/AC:L/AT:N/PR:N/UI:A/VC:H/VI:H/VA:L/SC:L/SI:L/SA:L", 8.4),
+        ("CVSS:4.0/AV:A/AC:L/AT:N/PR:L/UI:P/VC:N/VI:N/VA:N/SC:L/SI:L/SA:N", 2.4),
+        ("CVSS:4.0/AV:A/AC:L/AT:N/PR:H/UI:P/VC:N/VI:N/VA:H/SC:L/SI:N/SA:H", 6.8),
+        ("CVSS:4.0/AV:A/AC:L/AT:P/PR:N/UI:P/VC:N/VI:L/VA:L/SC:L/SI:N/SA:L", 2.1),
+        ("CVSS:4.0/AV:A/AC:L/AT:P/PR:L/UI:P/VC:N/VI:H/VA:N/SC:L/SI:N/SA:N", 4.1),
+        ("CVSS:4.0/AV:A/AC:L/AT:P/PR:H/UI:P/VC:N/VI:H/VA:H/SC:N/SI:H/SA:H", 5.9),
+        ("CVSS:4.0/AV:A/AC:H/AT:N/PR:N/UI:P/VC:L/VI:N/VA:L/SC:N/SI:H/SA:L", 4.8),
+        ("CVSS:4.0/AV:A/AC:H/AT:N/PR:L/UI:P/VC:L/VI:L/VA:N/SC:N/SI:H/SA:N", 1.8),
+        ("CVSS:4.0/AV:A/AC:H/AT:N/PR:H/UI:P/VC:L/VI:L/VA:H/SC:N/SI:L/SA:H", 5.8),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:N/UI:P/VC:L/VI:H/VA:L/SC:N/SI:L/SA:L", 5.9),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:H/VI:N/VA:N/SC:N/SI:L/SA:N", 4.1),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:H/UI:P/VC:H/VI:N/VA:H/SC:N/SI:N/SA:H", 5.7),
+        ("CVSS:4.0/AV:L/AC:L/AT:N/PR:N/UI:P/VC:H/VI:L/VA:L/SC:N/SI:N/SA:L", 6.9),
+        ("CVSS:4.0/AV:L/AC:L/AT:N/PR:L/UI:P/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N", 6.8),
+        ("CVSS:4.0/AV:L/AC:L/AT:N/PR:H/UI:P/VC:H/VI:H/VA:L/SC:H/SI:H/SA:H", 8.6),
+        ("CVSS:4.0/AV:L/AC:L/AT:P/PR:N/UI:N/VC:N/VI:N/VA:N/SC:H/SI:H/SA:L", 5.3),
+        ("CVSS:4.0/AV:L/AC:L/AT:P/PR:L/UI:N/VC:N/VI:N/VA:H/SC:H/SI:H/SA:N", 7.0),
+        ("CVSS:4.0/AV:L/AC:L/AT:P/PR:H/UI:N/VC:N/VI:L/VA:L/SC:H/SI:L/SA:H", 4.7),
+        ("CVSS:4.0/AV:L/AC:H/AT:N/PR:N/UI:N/VC:N/VI:H/VA:N/SC:H/SI:L/SA:L", 7.0),
+        ("CVSS:4.0/AV:L/AC:H/AT:N/PR:L/UI:N/VC:N/VI:H/VA:H/SC:H/SI:L/SA:N", 7.0),
+        ("CVSS:4.0/AV:L/AC:H/AT:N/PR:H/UI:N/VC:L/VI:N/VA:L/SC:H/SI:N/SA:H", 4.5),
+        ("CVSS:4.0/AV:L/AC:H/AT:P/PR:N/UI:N/VC:L/VI:L/VA:N/SC:H/SI:N/SA:L", 4.8),
+        ("CVSS:4.0/AV:L/AC:H/AT:P/PR:L/UI:N/VC:L/VI:L/VA:H/SC:H/SI:N/SA:N", 6.9),
+        ("CVSS:4.0/AV:L/AC:H/AT:P/PR:H/UI:N/VC:L/VI:H/VA:L/SC:L/SI:H/SA:H", 7.0),
+        ("CVSS:4.0/AV:P/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:L/SI:H/SA:L", 6.9),
+        ("CVSS:4.0/AV:P/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:H/SC:L/SI:H/SA:N", 6.9),
+        ("CVSS:4.0/AV:P/AC:L/AT:N/PR:H/UI:N/VC:H/VI:L/VA:L/SC:L/SI:L/SA:H", 7.0),
+        ("CVSS:4.0/AV:P/AC:L/AT:P/PR:N/UI:N/VC:H/VI:H/VA:N/SC:L/SI:L/SA:L", 5.3),
+        ("CVSS:4.0/AV:P/AC:L/AT:P/PR:L/UI:N/VC:H/VI:H/VA:H/SC:L/SI:L/SA:N", 5.4),
+        ("CVSS:4.0/AV:P/AC:L/AT:P/PR:L/UI:A/VC:N/VI:N/VA:L/SC:L/SI:N/SA:H", 2.0),
+        ("CVSS:4.0/AV:P/AC:L/AT:P/PR:H/UI:A/VC:N/VI:L/VA:N/SC:L/SI:N/SA:L", 1.0),
+        ("CVSS:4.0/AV:P/AC:H/AT:N/PR:N/UI:A/VC:N/VI:L/VA:H/SC:L/SI:N/SA:N", 4.3),
+        ("CVSS:4.0/AV:P/AC:H/AT:N/PR:L/UI:A/VC:N/VI:H/VA:L/SC:N/SI:H/SA:H", 5.8),
+        ("CVSS:4.0/AV:P/AC:H/AT:N/PR:H/UI:A/VC:L/VI:N/VA:N/SC:N/SI:H/SA:L", 2.0),
+        ("CVSS:4.0/AV:P/AC:H/AT:P/PR:N/UI:A/VC:L/VI:N/VA:H/SC:N/SI:H/SA:N", 5.6),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/E:P", 1.6),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/E:U", 0.7),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/CR:L", 4.1),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/IR:L", 1.8),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/AR:L", 4.1),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/CR:L/IR:L/AR:L", 1.6),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/MSC:H", 5.8),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/MSI:S", 7.1),
+        ("CVSS:4.0/AV:A/AC:H/AT:P/PR:L/UI:P/VC:L/VI:H/VA:L/SC:L/SI:L/SA:N/MVA:H", 4.6),
+    ]
+
+    def test_reference_vectors_score_identically(self):
+        from lib import osv
+
+        for vector, expected in self.REFERENCE_SCORES:
+            self.assertEqual(
+                osv.parse_cvss_vector(vector), expected, vector)
+
+    def test_scores_map_to_severity_in_parsed_findings(self):
+        from lib import osv
+
+        vuln = {
+            "id": "GHSA-v4-sev",
+            "summary": "CVSS 4.0 severity mapping",
+            "severity": [{"type": "CVSS_V4", "score":
+                          "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N"}],
+        }
+        dep = {"fileName": "libfoo.so", "version": "1.0"}
+        findings = osv.parse_osv_results({"results": [{"vulns": [vuln]}]}, [dep])
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["cvss"], 9.3)
+        self.assertEqual(findings[0]["severity"], "critical")
+
+    def test_malformed_vectors_are_rejected(self):
+        from lib import osv
+
+        bad_vectors = [
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N",        # missing SA
+            "CVSS:4.0/AV:N/AV:L/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",  # duplicate
+            "CVSS:4.0/AV:X/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",   # bad value
+            "CVSS:3.1/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",   # wrong version
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/E:Z",
+            "AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",            # no prefix
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:S/SA:N",   # S only on M*
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/",  # trailing slash
+            "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N/AV:L",  # repeat base
+        ]
+        for vector in bad_vectors:
+            self.assertIsNone(osv.parse_cvss_vector(vector), vector)
+
+
+class TestNativeIdentityConfidence(unittest.TestCase):
+    """Native banner/SONAME identities are heuristics: an advisory matched
+    through one can never read as confirmed, and a version inside a fixed
+    range produces no finding at all (never a "patched" claim)."""
+
+    @staticmethod
+    def _openssl_advisory() -> dict:
+        return {
+            "id": "OSV-OPENSSL-BACKPORT",
+            "aliases": ["CVE-2023-0286"],
+            "summary": "OpenSSL X.400 type confusion",
+            "database_specific": {"severity": "HIGH"},
+            "affected": [{
+                "package": {"ecosystem": "Generic", "name": "openssl", "purl": "pkg:generic/openssl"},
+                "ranges": [{"type": "ECOSYSTEM",
+                            "events": [{"introduced": "1.1.1"}, {"fixed": "1.1.1t"}]}],
+            }],
+        }
+
+    @staticmethod
+    def _native_dep(version: str) -> dict:
+        return {
+            "fileName": "lib/arm64-v8a/libcrypto.so",
+            "group": None,
+            "artifact": "openssl",
+            "version": version,
+            "identifiers": [f"pkg:generic/openssl@{version}"],
+            "source": "native-binary",
+            "identity": {"basis": "banner", "versioned": True,
+                         "confidence": "likely", "heuristic": True},
+        }
+
+    def test_banner_identity_never_confirms_the_advisory(self):
+        from lib import osv
+
+        findings = osv.parse_osv_results(
+            {"results": [{"vulns": [self._openssl_advisory()]}]},
+            [self._native_dep("1.1.1q")],
+        )
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f["confidence"], "likely")
+        self.assertEqual(f["identity_basis"], "banner")
+        self.assertEqual(f["identity_confidence"], "likely")
+        self.assertIn("heuristic", f.get("note", ""))
+        self.assertIn("backported", f.get("note", ""))
+
+    def test_unproven_identity_asks_for_review_instead_of_confirming(self):
+        from lib import osv
+
+        dep = self._native_dep("1.1.1q")
+        # A banner claim with no corroborating build metadata stays at the
+        # identity's own confidence ceiling, whatever the confidence value.
+        dep["identity"]["confidence"] = "potential"
+        findings = osv.parse_osv_results(
+            {"results": [{"vulns": [self._openssl_advisory()]}]}, [dep])
+        self.assertEqual(findings[0]["confidence"], "potential")
+
+    def test_maven_coordinates_still_confirm(self):
+        from lib import osv
+
+        advisory = {
+            "id": "GHSA-w33c-445m-f8w7",
+            "aliases": ["CVE-2023-3635"],
+            "summary": "OkHttp GzipSource integer overflow",
+            "database_specific": {"severity": "HIGH"},
+            "affected": [{
+                "package": {"ecosystem": "Maven", "name": "com.squareup.okhttp3:okhttp"},
+                "ranges": [{"type": "ECOSYSTEM",
+                            "events": [{"introduced": "4.0.0"}, {"fixed": "4.10.0"}]}],
+            }],
+        }
+        dep = {
+            "fileName": "META-INF/com.squareup.okhttp3_okhttp.version",
+            "group": "com.squareup.okhttp3",
+            "artifact": "okhttp",
+            "version": "4.9.0",
+            "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp@4.9.0"],
+        }
+        findings = osv.parse_osv_results({"results": [{"vulns": [advisory]}]}, [dep])
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["confidence"], "confirmed")
+        self.assertNotIn("identity_basis", findings[0])
+        self.assertNotIn("note", findings[0])
+
+    def test_patched_range_yields_no_finding_and_no_patched_claim(self):
+        from lib import osv
+
+        # The banner reports a version at/after the fixed boundary: the range
+        # match yields nothing, and nothing anywhere claims the bundled build
+        # is "patched" (a vendor fork can ship a vulnerable build under a
+        # newer-looking banner).
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "db.json"
+            db.write_text(json.dumps({"vulns": [self._openssl_advisory()]}), encoding="utf-8")
+            hits = osv.query_batch(
+                [self._native_dep("1.1.1w")],
+                cfg={"enabled": False, "offline_db_path": str(db)},
+            )
+            self.assertEqual(hits, [])
+
+    def test_offline_db_applies_identity_confidence_to_native_matches(self):
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "db.json"
+            db.write_text(json.dumps({"vulns": [self._openssl_advisory()]}), encoding="utf-8")
+            stats: dict = {}
+            hits = osv.query_batch(
+                [self._native_dep("1.1.1q")],
+                cfg={"enabled": False, "offline_db_path": str(db)},
+                stats=stats,
+            )
+            self.assertEqual([h["cve"] for h in hits], ["CVE-2023-0286"])
+            self.assertEqual(hits[0]["confidence"], "likely")
+            self.assertIn("heuristic", hits[0].get("note", ""))
+
+    def test_native_records_carry_identity_metadata(self):
+        from lib import osv
+
+        banner_data = b"\x00OpenSSL 1.1.1q  5 Jul 2022\x00"
+        recs = osv.extract_native_identities_from_bytes(banner_data, file_name="libcrypto.so")
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["identity"]["basis"], "banner")
+        self.assertTrue(recs[0]["identity"]["versioned"])
+        self.assertEqual(recs[0]["identity"]["confidence"], "likely")
+        self.assertTrue(recs[0]["identity"]["heuristic"])
 
 
 if __name__ == "__main__":

@@ -106,6 +106,22 @@ _SEV_ORDER = {
     "info": 4,
 }
 
+# Engine facts the documented ``ij`` output carries (the ``core`` and ``bin``
+# blocks, or — on builds that flatten the bin block — the bin-level keys a
+# binary inspection always reports).  A response whose info block carries none
+# of these did not actually describe the inspected file.
+_INFO_BIN_FACT_KEYS = (
+    "arch", "bits", "nx", "pic", "canary", "relro", "stripped",
+    "bintype", "os", "lang", "class", "endian", "machine",
+)
+
+
+def _info_has_engine_facts(info: dict[str, Any]) -> bool:
+    """True when an ``ij`` info block actually describes the inspected binary."""
+    if isinstance(info.get("core"), dict) or isinstance(info.get("bin"), dict):
+        return True
+    return any(key in info for key in _INFO_BIN_FACT_KEYS)
+
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _READ_CHUNK = 65536
 _MAX_STDERR_BYTES = 65536
@@ -839,10 +855,16 @@ def findings_from_analyses(
             rizin_version = str(core_info.get("version") or "").strip()[:32]
 
         # A response counts as characterized only when both halves of the
-        # ``ij;iij`` contract arrived: an info block with engine facts and an
+        # ``ij;iij`` contract arrived: an info block carrying engine facts
+        # (the ``core``/``bin`` blocks the ``ij`` command documents) and an
         # imports list (possibly empty — a genuine no-import negative).  A
-        # missing half is partial output, never a silent negative.
-        if not info or not isinstance(entry.get("imports"), list):
+        # missing half, or an info block that describes nothing, is partial
+        # output, never a silent negative.
+        if (
+            not info
+            or not _info_has_engine_facts(info)
+            or not isinstance(entry.get("imports"), list)
+        ):
             unverified_libraries.append(member_path)
 
         inspected_metadata.append(

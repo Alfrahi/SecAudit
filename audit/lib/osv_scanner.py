@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -32,6 +33,32 @@ DEFAULT_MAX_DB_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
 DEFAULT_DB_DIGEST_MAX_BYTES = 128 * 1024 * 1024
 DEFAULT_TIMEOUT_SEC = 120
 MAX_STDOUT_BYTES = 16 * 1024 * 1024
+
+# Version token pulled from the engine banner (``osv-scanner version 2.7.1``
+# or a bare ``2.7.1``).
+_ENGINE_VERSION_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
+
+# Characterized output contract: every released engine whose JSON format is
+# in the 1.x/2.x line serialises a top-level ``results`` array unconditionally
+# (Go struct tag without ``omitempty``), and a scan that found no
+# vulnerabilities prints ``{"results": []}``.  A completed scan from such a
+# version therefore cannot omit the key.
+_RESULTS_CONTRACT_FLOOR = (1, 0, 0)
+
+
+def engine_results_contract_known(version: str) -> bool:
+    """True when the probed engine banner names a version whose JSON output
+    contract this adapter has characterized.
+
+    An unparseable or empty banner (a container route or a refused
+    ``--version``) yields ``False``: the shape of a missing ``results`` key
+    cannot be judged for an unrecorded engine, so it is disclosed rather than
+    rejected.
+    """
+    m = _ENGINE_VERSION_RE.search(str(version or ""))
+    if not m:
+        return False
+    return tuple(int(m.group(i)) for i in (1, 2, 3)) >= _RESULTS_CONTRACT_FLOOR
 
 
 def _section(cfg: C.Config | dict | None = None) -> dict:
@@ -244,21 +271,11 @@ def _severity_from_vuln(vuln: dict) -> tuple[str, float | None]:
         for s_item in severities:
             if not isinstance(s_item, dict):
                 continue
-            score_val = s_item.get("score")
-            if isinstance(score_val, (int, float)):
-                cvss_score = float(score_val)
+            # Shared with the built-in OSV client: finite/range-validated
+            # numeric scores plus CVSS 3.x and 4.0 vector parsing.
+            cvss_score = OSV.parse_osv_severity_entry(s_item.get("score"))
+            if cvss_score is not None:
                 break
-            if isinstance(score_val, str):
-                if score_val.startswith("CVSS:3."):
-                    cvss_score = OSV.parse_cvss_vector(score_val)
-                    if cvss_score is not None:
-                        break
-                else:
-                    try:
-                        cvss_score = float(score_val)
-                        break
-                    except ValueError:
-                        pass
 
     db_spec = vuln.get("database_specific") or {}
     db_sev = db_spec.get("severity") if isinstance(db_spec, dict) else None
@@ -288,20 +305,31 @@ def _severity_from_vuln(vuln: dict) -> tuple[str, float | None]:
 
 
 def parse_osv_scanner_output(payload: dict) -> list[dict]:
-    """Convert ``osv-scanner --format json`` output into SecAudit findings."""
+    """Convert ``osv-scanner --format json`` output into SecAudit findings.
+
+    A non-list ``results`` degrades to an empty list here; the stage driver
+    (``scan_apk``) enforces the documented output contract before calling, so
+    malformed top-level shapes fail there rather than reading as zero
+    findings.  Malformed entries *inside* an otherwise-valid ``results`` array
+    are skipped with a disclosed count instead of silently dropped.
+    """
     findings: list[dict] = []
     results = payload.get("results") or []
     if not isinstance(results, list):
         return findings
 
+    skipped_shapes = 0
     for res in results:
         if not isinstance(res, dict):
+            skipped_shapes += 1
             continue
         packages = res.get("packages") or []
         if not isinstance(packages, list):
+            skipped_shapes += 1
             continue
         for pkg_entry in packages:
             if not isinstance(pkg_entry, dict):
+                skipped_shapes += 1
                 continue
             pkg_info = pkg_entry.get("package") or {}
             if not isinstance(pkg_info, dict):
@@ -310,6 +338,7 @@ def parse_osv_scanner_output(payload: dict) -> list[dict]:
             version = str(pkg_info.get("version") or "").strip()
             vulns = pkg_entry.get("vulnerabilities") or []
             if not isinstance(vulns, list):
+                skipped_shapes += 1
                 continue
             for v in vulns:
                 if not isinstance(v, dict):
@@ -369,6 +398,11 @@ def parse_osv_scanner_output(payload: dict) -> list[dict]:
                     "version": version,
                     "source": "osv_scanner",
                 })
+    if skipped_shapes:
+        C.warn(
+            f"osv_scanner: skipped {skipped_shapes} malformed "
+            "result/package shape(s) in engine output"
+        )
     return findings
 
 
@@ -586,6 +620,32 @@ def scan_apk(
     if not isinstance(payload, dict):
         raise OsvScannerStageError(
             "osv-scanner JSON output must be an object",
+            outcome="error",
+        )
+
+    # Output conformance: a no-vulnerability run from a characterized engine
+    # prints an empty "results" array, which stays a valid clean response.
+    # A completed scan from such a version cannot omit the key or ship a
+    # non-array value, so those shapes are tool failures, never silent
+    # zero-finding runs.  When the engine banner names no usable version the
+    # contract cannot be established, so the gap is disclosed instead of
+    # assumed either way.
+    if "results" not in payload:
+        if engine_results_contract_known(scanner_version):
+            raise OsvScannerStageError(
+                "osv-scanner output is missing the documented 'results' array "
+                f"(engine version {scanner_version!r} always emits it, empty "
+                "when no vulnerability is found)",
+                outcome="error",
+            )
+        C.warn(
+            "osv_scanner: output carries no 'results' key and the engine "
+            f"version could not be established ({scanner_version or 'unknown'}); "
+            "recording zero findings without claiming a verified clean scan"
+        )
+    elif not isinstance(payload["results"], list):
+        raise OsvScannerStageError(
+            "osv-scanner 'results' must be an array",
             outcome="error",
         )
 

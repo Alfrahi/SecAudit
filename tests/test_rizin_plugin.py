@@ -626,6 +626,34 @@ class TestRizinPlugin(unittest.TestCase):
         self.assertIn("no engine version evidence", raw_nover[0]["evidence"])
         self.assertEqual(meta_nover["rizin_version"], "")
 
+        # An info block that carries no engine facts (neither the core nor the
+        # bin block, nor any bin-level key) did not describe the inspected
+        # file: the library counts as unverified even though the payload
+        # parsed as JSON with an imports list.
+        raw_factless, meta_factless = RZ.findings_from_analyses(
+            [
+                {"member": "lib/arm64-v8a/libfactless.so", "abi": "arm64-v8a",
+                 "info": {"unrelated": "payload"}, "imports": []},
+            ],
+            "sample.apk",
+        )
+        self.assertEqual([f["rule_id"] for f in raw_factless], ["RIZIN-SCAN-INCOMPLETE"])
+        self.assertEqual(
+            meta_factless["libraries_unverified"], ["lib/arm64-v8a/libfactless.so"])
+
+        # A bin block flattened directly into the info object (no "bin" key)
+        # still carries engine facts and stays characterized per library; the
+        # only disclosure is the run-level missing engine-version evidence.
+        raw_flat, meta_flat = RZ.findings_from_analyses(
+            [
+                {"member": "lib/arm64-v8a/libflat.so", "abi": "arm64-v8a",
+                 "info": {"arch": "arm", "bits": 64}, "imports": []},
+            ],
+            "sample.apk",
+        )
+        self.assertEqual(meta_flat["libraries_unverified"], [])
+        self.assertIn("no engine version evidence", raw_flat[0]["evidence"])
+
         # Engine absent -> the stage is unavailable, never a fabricated result.
         cfg_missing = self._cfg({"analyzers": {"rizin": {"enabled": True, "binary": "/nonexistent/rizin-bin"}}})
         with self.assertRaises(RZ.RizinStageError) as ctx_absent:

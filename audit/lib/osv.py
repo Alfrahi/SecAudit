@@ -25,6 +25,7 @@ from pathlib import Path
 
 from . import common as C
 from . import native as N
+from . import versioning as VER
 
 DEFAULT_OSV_URL = "https://api.osv.dev/v1/querybatch"
 DEFAULT_TIMEOUT_SEC = 10
@@ -180,20 +181,6 @@ _PURL_ECOSYSTEM_MAP: dict[str, str] = {
 }
 
 _GENERIC_ECOSYSTEMS = frozenset({"generic", "oss-fuzz", "c/c++", "linux", "android", ""})
-_PRERELEASE_RANKS: dict[str, int] = {
-    "dev": 0,
-    "snapshot": 1,
-    "pre": 2,
-    "preview": 2,
-    "a": 3,
-    "alpha": 3,
-    "b": 4,
-    "beta": 4,
-    "m": 5,
-    "milestone": 5,
-    "cr": 6,
-    "rc": 6,
-}
 
 
 def sha1_file(path: Path) -> str:
@@ -475,6 +462,17 @@ def _build_native_records(
             "sha1": sha1,
             "identifiers": [purl],
             "source": "native-binary",
+            # Component-identity confidence, deliberately separate from any
+            # vulnerability confidence: a version banner or DT_SONAME is a
+            # self-reported heuristic, never machine-written build metadata.
+            # Only a banner that states a version reaches "likely"; an
+            # unversioned banner or a bare SONAME stays "potential".
+            "identity": {
+                "basis": how,
+                "versioned": bool(ver),
+                "confidence": "likely" if (how == "banner" and ver) else "potential",
+                "heuristic": True,
+            },
         }
         if soname:
             rec["soname"] = soname
@@ -706,61 +704,47 @@ def build_queries(dependencies: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 def parse_cvss_vector(vector: str) -> float | None:
-    """Calculate CVSS 3.0/3.1 Base Score from a vector string."""
-    if not isinstance(vector, str) or not vector.startswith("CVSS:3."):
+    """Calculate a CVSS Base Score from a 3.0/3.1 or 4.0 vector string.
+
+    The computation lives in :mod:`lib.versioning` (shared with the
+    OSV-Scanner adapter); a vector that parses under neither specification
+    yields ``None`` so callers fall back to advisory-level severity text.
+    """
+    if isinstance(vector, str) and vector.startswith("CVSS:4.0"):
+        return VER.parse_cvss4_vector(vector)
+    return VER.parse_cvss_vector(vector)
+
+
+def parse_osv_severity_entry(score_val: object) -> float | None:
+    """Extract a finite, in-range CVSS score from one OSV ``severity`` entry.
+
+    Numeric scores are finite- and range-validated (the non-finite
+    ``nan``/``inf`` families and out-of-range numbers are not valid CVSS
+    scores and must never reach a report); vector strings are parsed for
+    CVSS 3.x and 4.0.  Anything unusable returns ``None`` so the caller can
+    fall back to the next severity entry.
+    """
+    if isinstance(score_val, bool):
         return None
-
-    parts = {}
-    for item in vector.split("/"):
-        if ":" in item:
-            k, v = item.split(":", 1)
-            parts[k.strip().upper()] = v.strip().upper()
-
-    scope = parts.get("S")
-    av = parts.get("AV")
-    ac = parts.get("AC")
-    pr = parts.get("PR")
-    ui = parts.get("UI")
-    c = parts.get("C")
-    i = parts.get("I")
-    a = parts.get("A")
-
-    if not all([scope, av, ac, pr, ui, c, i, a]):
+    if isinstance(score_val, (int, float)):
+        num = float(score_val)
+        return num if math.isfinite(num) and 0.0 <= num <= 10.0 else None
+    if not isinstance(score_val, str):
         return None
-
-    av_weights = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
-    ac_weights = {"L": 0.77, "H": 0.44}
-    pr_weights_u = {"N": 0.85, "L": 0.62, "H": 0.27}
-    pr_weights_c = {"N": 0.85, "L": 0.68, "H": 0.50}
-    ui_weights = {"N": 0.85, "R": 0.62}
-    cia_weights = {"N": 0.0, "L": 0.22, "H": 0.56}
-
-    if av not in av_weights or ac not in ac_weights or ui not in ui_weights:
+    text = score_val.strip()
+    if not text:
         return None
-    if c not in cia_weights or i not in cia_weights or a not in cia_weights:
+    if text.upper().startswith("CVSS:"):
+        return parse_cvss_vector(text)
+    if "_" in text:
+        # float() accepts Python's underscore separators ("1_0" -> 10.0);
+        # such spellings are not numeric feed data.
         return None
-
-    pr_val = pr_weights_c.get(pr) if scope == "C" else pr_weights_u.get(pr)
-    if pr_val is None:
+    try:
+        num = float(text)
+    except ValueError:
         return None
-
-    exploitability = 8.22 * av_weights[av] * ac_weights[ac] * pr_val * ui_weights[ui]
-    iss = 1.0 - ((1.0 - cia_weights[c]) * (1.0 - cia_weights[i]) * (1.0 - cia_weights[a]))
-
-    if scope == "U":
-        impact = 6.42 * iss
-    else:
-        impact = 7.52 * (iss - 0.029) - 3.25 * ((iss - 0.02) ** 15)
-
-    if impact <= 0:
-        return 0.0
-
-    if scope == "U":
-        score = min(impact + exploitability, 10.0)
-    else:
-        score = min(1.08 * (impact + exploitability), 10.0)
-
-    return round(math.ceil(round(score, 5) * 10.0) / 10.0, 1)
+    return num if math.isfinite(num) and 0.0 <= num <= 10.0 else None
 
 
 def _read_json_response(resp, max_bytes: int) -> dict:
@@ -916,8 +900,34 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
             db_spec = full_v.get("database_specific") or {}
             db_sev = db_spec.get("severity") if isinstance(db_spec, dict) else None
             sev = None
-            note = ""
+            notes: list[str] = []
             cvss_score = None
+
+            # Component-identity confidence feeds vulnerability confidence: a
+            # dependency identified only by a native version banner or ELF
+            # SONAME is a heuristic match, so an advisory matched through it
+            # can never read as confirmed on its own.  Vendor forks and
+            # backported patches are invisible to the self-reported version,
+            # so the finding asks for review instead of asserting a proven
+            # vulnerable (or proven patched) build.
+            identity_meta = dep.get("identity") if isinstance(dep, dict) else None
+            if not isinstance(identity_meta, dict):
+                identity_meta = {}
+            identity_basis = str(identity_meta.get("basis") or "")
+            identity_confidence = str(identity_meta.get("confidence") or "")
+            confidence = "confirmed"
+            if identity_basis:
+                confidence = (
+                    identity_confidence
+                    if identity_confidence in ("likely", "potential") else "likely"
+                )
+                notes.append(
+                    "Component identified from the native "
+                    f"{identity_basis.replace('_', ' ')} (heuristic): vendor forks "
+                    "and backported patches cannot be distinguished from the "
+                    "reported upstream version; review the bundled build before "
+                    "treating this advisory as confirmed"
+                )
 
             if db_sev and isinstance(db_sev, str):
                 s = db_sev.strip().lower()
@@ -934,21 +944,9 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
             if isinstance(severities, list):
                 for s_item in severities:
                     if isinstance(s_item, dict):
-                        score_val = s_item.get("score")
-                        if isinstance(score_val, (int, float)):
-                            cvss_score = float(score_val)
+                        cvss_score = parse_osv_severity_entry(s_item.get("score"))
+                        if cvss_score is not None:
                             break
-                        elif isinstance(score_val, str):
-                            if score_val.startswith("CVSS:3."):
-                                cvss_score = parse_cvss_vector(score_val)
-                                if cvss_score is not None:
-                                    break
-                            else:
-                                try:
-                                    cvss_score = float(score_val)
-                                    break
-                                except ValueError:
-                                    pass
 
             if sev is None:
                 if cvss_score is not None:
@@ -957,7 +955,10 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
                            "medium" if cvss_score >= 4.0 else "low")
                 else:
                     sev = "medium"
-                    note = "Severity defaulted to medium (no CVSS/database severity provided by OSV)"
+                    notes.append(
+                        "Severity defaulted to medium "
+                        "(no CVSS/database severity provided by OSV)"
+                    )
 
             summary = str(full_v.get("summary") or full_v.get("details") or "").strip()
             evidence = f"{vuln_id}: {summary[:300]}".strip()
@@ -989,7 +990,7 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
                 "title": title,
                 "severity": sev,
                 "masvs": "MASVS-CODE-3",
-                "confidence": "confirmed",
+                "confidence": confidence,
                 "evidence": evidence,
                 "location": dep_name,
                 "dependency": dep_name,
@@ -1003,8 +1004,11 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
                 "osv_id": vuln_id,
                 "source": "osv",
             }
-            if note:
-                finding["note"] = note
+            if identity_basis:
+                finding["identity_basis"] = identity_basis
+                finding["identity_confidence"] = confidence
+            if notes:
+                finding["note"] = "; ".join(notes)
             findings.append(finding)
 
     return findings
@@ -1013,77 +1017,33 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
 def _parse_version_key(ver: str) -> tuple:
     """Convert a Maven/SemVer/OpenSSL version string into a sortable tuple key.
 
-    Distinguishes dash-separated pre-release qualifiers (``1.0.0-alpha01 < 1.0.0``)
-    from OpenSSL-style patch letters attached to digits (``1.1.1 < 1.1.1a < 1.1.1w``).
+    Thin seam over :func:`lib.versioning.parse_version_key` (shared with the
+    OSV-Scanner adapter): distinguishes dash-separated pre-release qualifiers
+    (``1.0.0-alpha01 < 1.0.0``) from OpenSSL-style patch letters attached to
+    digits (``1.1.1 < 1.1.1a < 1.1.1w``).
     """
-    cleaned = (ver or "").strip().split("+", 1)[0]
-    if not cleaned:
-        return ((), (0, 0, 0, ""))
-    # Split off first hyphen suffix only when followed by non-digit (qualifier) vs build digits
-    main_part = cleaned
-    suffix_part = ""
-    if "-" in cleaned:
-        idx = cleaned.find("-")
-        main_part = cleaned[:idx]
-        suffix_part = cleaned[idx + 1:].strip()
-
-    tokens: list[tuple[int, object]] = []
-    for part in main_part.split("."):
-        part = part.strip()
-        if not part:
-            continue
-        m = re.match(r"^(\d+)([a-zA-Z][A-Za-z0-9]*)?$", part)
-        if m:
-            tokens.append((1, int(m.group(1))))
-            if m.group(2):
-                tokens.append((2, m.group(2).lower()))
-        else:
-            tokens.append((2, part.lower()))
-
-    if suffix_part:
-        lower_suf = suffix_part.lower()
-        m_pre = re.match(r"^([a-z]+)[._-]?(\d+)?(.*)$", lower_suf)
-        if m_pre and m_pre.group(1) in _PRERELEASE_RANKS:
-            rank = _PRERELEASE_RANKS[m_pre.group(1)]
-            num = int(m_pre.group(2)) if m_pre.group(2) else 0
-            tail = m_pre.group(3) or ""
-            suf_key = (0, rank, num, tail)
-        elif lower_suf in ("final", "ga", "release"):
-            suf_key = (1, 0, 0, "")
-        else:
-            suf_key = (2, 0, 0, lower_suf)
-    else:
-        suf_key = (1, 0, 0, "")
-
-    return (tuple(tokens), suf_key)
+    return VER.parse_version_key(ver)
 
 
 def _compare_versions(a: str, b: str) -> int:
     """Compare two version strings: return -1 if a < b, 0 if equal, 1 if a > b."""
-    if a == b:
-        return 0
-    ka, s_a = _parse_version_key(a)
-    kb, s_b = _parse_version_key(b)
-    # Pad shorter main token tuples with (1, 0) ONLY when suffix is identical or trailing zeros match
-    max_len = max(len(ka), len(kb))
-    pa = ka + ((1, 0),) * (max_len - len(ka))
-    pb = kb + ((1, 0),) * (max_len - len(kb))
-    if pa < pb:
-        return -1
-    if pa > pb:
-        return 1
-    if s_a < s_b:
-        return -1
-    if s_a > s_b:
-        return 1
-    return 0
+    return VER.compare_versions(a, b)
 
 
 def _version_in_range(version: str, rng: dict) -> bool:
-    """Evaluate an OSV ECOSYSTEM/SEMVER range object against a version string."""
+    """Evaluate an OSV ECOSYSTEM/SEMVER range object against a version string.
+
+    SEMVER ranges order with strict SemVer 2.0.0 semantics (the OSV schema
+    requires it); ECOSYSTEM ranges keep the hybrid Maven/OpenSSL ordering.
+    """
     rtype = str(rng.get("type") or "").upper()
     if rtype not in ("ECOSYSTEM", "SEMVER"):
         return False
+    scheme = "semver" if rtype == "SEMVER" else "maven"
+
+    def _cmp(a: str, b: str) -> int:
+        return VER.compare_versions(a, b, scheme=scheme)
+
     events = rng.get("events") or []
     if not isinstance(events, list):
         return False
@@ -1095,22 +1055,22 @@ def _version_in_range(version: str, rng: dict) -> bool:
             continue
         if "introduced" in ev:
             intro = str(ev["introduced"]).strip()
-            if intro == "0" or (intro and _compare_versions(version, intro) >= 0):
+            if intro == "0" or (intro and _cmp(version, intro) >= 0):
                 active_intro = intro
                 matched = True
         if "fixed" in ev and active_intro is not None:
             fixed = str(ev["fixed"]).strip()
-            if fixed and _compare_versions(version, fixed) >= 0:
+            if fixed and _cmp(version, fixed) >= 0:
                 matched = False
                 active_intro = None
         if "last_affected" in ev and active_intro is not None:
             last_aff = str(ev["last_affected"]).strip()
-            if last_aff and _compare_versions(version, last_aff) > 0:
+            if last_aff and _cmp(version, last_aff) > 0:
                 matched = False
                 active_intro = None
         if "limit" in ev and active_intro is not None:
             limit = str(ev["limit"]).strip()
-            if limit and limit != "*" and _compare_versions(version, limit) >= 0:
+            if limit and limit != "*" and _cmp(version, limit) >= 0:
                 matched = False
                 active_intro = None
     return matched

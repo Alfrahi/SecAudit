@@ -2637,7 +2637,16 @@ rm -f "$nvd_prop"
     `SQLite`, `libpng`, `libcurl`, `FFmpeg`, `zlib`, `libwebp`,
     `libjpeg-turbo`, `expat`, `libxml2`) into `pkg:generic/<artifact>@<version>`
     purls (reporting `version=null` rather than guessing ABI numbers when only
-    `DT_SONAME` is present).
+    `DT_SONAME` is present). A banner or SONAME is a *self-reported heuristic*,
+    so component-identity confidence is recorded separately on the inventory
+    entry (`identity.basis`/`identity.confidence`: `likely` for a banner that
+    states a version, `potential` for an unversioned banner or bare SONAME),
+    and an advisory matched through it is emitted with those fields flattened
+    onto the finding (`identity_basis`/`identity_confidence`) at that
+    confidence with a review note instead of `confirmed` — vendor forks and
+    backported patches cannot be distinguished from the reported upstream
+    version, and a version at/after a fixed boundary simply matches nothing
+    (no "patched" claim is ever made).
 * **CVE dedupe:** the same advisory for the same component version found by
   several engines (dependency-check, built-in OSV / offline DB, `osv_scanner`)
   is collapsed to one finding, matching aliases and normalized coordinates across
@@ -2674,6 +2683,15 @@ rm -f "$nvd_prop"
     `com.squareup.okhttp3:okhttp`). One alias table (`osv.MAVEN_COORDINATE_ALIASES`)
     feeds both the online query builder and the offline database matcher, so
     the two paths always look up the same coordinate set.
+  * **Version ordering & severity:** `SEMVER` ranges evaluate with strict
+    SemVer 2.0.0 ordering (numeric pre-release identifiers below alphanumeric
+    ones, build metadata ignored); `ECOSYSTEM` ranges use the hybrid
+    Maven/OpenSSL ordering (qualifier ranks, OpenSSL patch letters,
+    trailing-zero components insignificant). CVSS 3.0/3.1 and 4.0 vectors both
+    compute base scores (4.0 over the official FIRST macrovector table); a
+    non-finite or out-of-range numeric score is rejected rather than
+    serialised, and an advisory with no usable severity still says so in a
+    note on the finding.
   * **Online API (opt-in):** setting `sca.osv.enabled: true` (with
     `offline_db_path` unset) queries `https://api.osv.dev/v1/querybatch`. When
     both are unconfigured, no network requests occur and coverage notes record
@@ -2755,7 +2773,13 @@ run by `all` (skip it with `--skip sbom`):
   falls back to `sca.osv.offline_db_path` if that is a directory; otherwise it
   must exist, be non-empty, and stay within `max_db_bytes`, default 2 GiB).
   Findings are redacted, deduplicated, and written to `findings.osv_scanner.json`,
-  which `report` merges and deduplicates against `SCA-CVE`. If `osv-scanner`
+  which `report` merges and deduplicates against `SCA-CVE`. The engine's JSON
+  contract is enforced where it is characterized: every released 1.x/2.x
+  `--format json` output carries a top-level `results` array (empty on a
+  no-vulnerability run, which stays a valid clean response), so a missing or
+  non-array `results` from a recognized engine version is a tool failure
+  (stage `error`), while an unrecognized engine banner leaves the shape
+  disclosed as a warning instead of assumed either way. If `osv-scanner`
   is not installed on air-gapped runners, set `sca.osv.offline_db_path` instead
   to run SecAudit's built-in pure-Python offline OSV matcher against extracted
   `META-INF/*.version` and native purls.
@@ -4173,7 +4197,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2947 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2979 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
