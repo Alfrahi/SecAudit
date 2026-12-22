@@ -514,7 +514,8 @@ class TestDevicePrivacySurfaceRules(unittest.TestCase):
         self.assertFalse(any(f.rule_id == "PLAT-OVERLAY-WINDOW" for f in self._scan(safe)))
 
     def test_cert_pinning_is_a_positive_control(self):
-        findings = self._scan('class P { void f(OkHttpClient c) { c.newBuilder().certificatePinner(new CertificatePinner.Builder().add("api.example.com", "sha256/AAAA").build()); } }')
+        # The pin literal is a real base64-encoded digest, as OkHttp requires.
+        findings = self._scan('class P { void f(OkHttpClient c) { c.newBuilder().certificatePinner(new CertificatePinner.Builder().add("api.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build()); } }')
         pin = [f for f in findings if f.rule_id == "NET-CERT-PINNING"]
         self.assertEqual(len(pin), 1)
         self.assertEqual(pin[0].severity, "info")
@@ -674,12 +675,21 @@ class TestAuditFixesRound2(unittest.TestCase):
         self.assertFalse(any(f.rule_id == "NET-CERT-PINNING"
                              for f in self._scan('import okhttp3.CertificatePinner;\n'
                                                  'class P { /* TODO: add CertificatePinner */ void f() {} }')))
-        # real construction still fires
+        # real construction with an actual pin still fires
         self.assertTrue(any(f.rule_id == "NET-CERT-PINNING"
-                            for f in self._scan('class P { void f() { new CertificatePinner.Builder().add("h", "sha256/AA==").build(); } }')))
-        # the OkHttp setter form fires too
+                            for f in self._scan('class P { void f() { new CertificatePinner.Builder().add("h", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build(); } }')))
+        # an empty builder pins nothing and is not a pinning control
+        self.assertFalse(any(f.rule_id == "NET-CERT-PINNING"
+                             for f in self._scan('class P { void f() { new CertificatePinner.Builder().build(); } }')))
+        # a direct no-pin construction is not pinning either
+        self.assertFalse(any(f.rule_id == "NET-CERT-PINNING"
+                             for f in self._scan('class P { void f() { new CertificatePinner(); } }')))
+        # the OkHttp setter form fires too (a pinner variable configured elsewhere)
         self.assertTrue(any(f.rule_id == "NET-CERT-PINNING"
                             for f in self._scan('class P { void f(OkHttpClient.Builder b, CertificatePinner p) { b.certificatePinner(p); } }')))
+        # an empty pinner built inline in the setter is not a pinning control
+        self.assertFalse(any(f.rule_id == "NET-CERT-PINNING"
+                             for f in self._scan('class P { void f(OkHttpClient.Builder b) { b.certificatePinner(new CertificatePinner.Builder().build()); } }')))
 
     def test_util_events_surface_as_coverage_findings(self):
         events = [
@@ -770,6 +780,9 @@ class TestAuditFixesRound2(unittest.TestCase):
             '    const-string v2, "SHA-256"\n'
             '    invoke-static {v0}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;\n'
             '    new-instance v3, Lokhttp3/CertificatePinner$Builder;\n'
+            '    const-string v5, "api.example.com"\n'
+            '    const-string v6, "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n'
+            '    invoke-virtual {v3, v5, v6}, Lokhttp3/CertificatePinner$Builder;->add(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/CertificatePinner$Builder;\n'
             '    const/4 v4, 0x7f0a0002  # TYPE_SYSTEM_ERROR\n'
             '    return-void\n'
             '.end method\n')
@@ -902,6 +915,9 @@ class TestAuditFixesRound2(unittest.TestCase):
         (app / "P.smali").write_text(
             '.method public f()V\n'
             '    new-instance v0, Lokhttp3/CertificatePinner$Builder;\n'
+            '    const-string v1, "api.example.com"\n'
+            '    const-string v2, "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n'
+            '    invoke-virtual {v0, v1, v2}, Lokhttp3/CertificatePinner$Builder;->add(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/CertificatePinner$Builder;\n'
             '    return-void\n'
             '.end method\n')
         findings = S.scan_smali(self.src / "smali3")
@@ -1141,10 +1157,24 @@ class TestRuleRepairs(unittest.TestCase):
         )
         self.assertFalse(S._has_code_pinning(self.src, app_package="com.example"))
 
+        # An empty builder configures no pins: it is not pinning evidence and
+        # must not silence the missing-pinning lead.
         (app_dir / "AppNet.java").write_text(
             'package com.example;\n'
             'public class AppNet {\n'
             '    CertificatePinner p = new CertificatePinner.Builder().build();\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertFalse(S._has_code_pinning(self.src, app_package="com.example"))
+
+        # An installed pin pair is.
+        (app_dir / "AppNet.java").write_text(
+            'package com.example;\n'
+            'public class AppNet {\n'
+            '    CertificatePinner p = new CertificatePinner.Builder()\n'
+            '        .add("api.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")\n'
+            '        .build();\n'
             '}\n',
             encoding="utf-8",
         )
@@ -1157,7 +1187,9 @@ class TestRuleRepairs(unittest.TestCase):
         (sdk_pin_dir / "SdkNet.java").write_text(
             'package com.customsdk;\n'
             'public class SdkNet {\n'
-            '    CertificatePinner p = new CertificatePinner.Builder().build();\n'
+            '    CertificatePinner p = new CertificatePinner.Builder()\n'
+            '        .add("sdk.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")\n'
+            '        .build();\n'
             '}\n',
             encoding="utf-8",
         )
@@ -1223,6 +1255,44 @@ class TestRuleRepairs(unittest.TestCase):
             }
             out = S.analyse_apk(apk, skip_decompile=True, cfg=run_cfg)
             self.assertIn("MANIFEST-NO-PINNING", {f["rule_id"] for f in out["findings"]})
+
+    def test_empty_pinner_builder_neither_proves_nor_suppresses_pinning(self):
+        """An empty CertificatePinner.Builder() pins nothing: MANIFEST-NO-PINNING
+        stays visible and NET-CERT-PINNING stays silent; a builder that installs
+        an actual pin pair suppresses the lead and earns the positive control."""
+        app_dir = self.src / "com" / "example"
+        app_dir.mkdir(parents=True)
+        (app_dir / "Net.java").write_text(
+            'package com.example;\n'
+            'public class Net {\n'
+            '    CertificatePinner p = new CertificatePinner.Builder().build();\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        mf = {
+            "package_attr": "com.example",
+            "flags": {},
+            "sdk": {"targetSdkVersion": "34"},
+            "components": [], "deeplinks": [], "custom_perms": [], "uses_permissions": [],
+        }
+        empty_rids = {f.rule_id for f in S.manifest_findings(mf, [], self.src)}
+        self.assertIn("MANIFEST-NO-PINNING", empty_rids)
+
+        code_findings = S.scan_code(self.src)
+        self.assertNotIn("NET-CERT-PINNING", {f.rule_id for f in code_findings})
+
+        (app_dir / "Net.java").write_text(
+            'package com.example;\n'
+            'public class Net {\n'
+            '    CertificatePinner p = new CertificatePinner.Builder()\n'
+            '        .add("api.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")\n'
+            '        .build();\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        pinned_rids = {f.rule_id for f in S.manifest_findings(mf, [], self.src)}
+        self.assertNotIn("MANIFEST-NO-PINNING", pinned_rids)
+        self.assertIn("NET-CERT-PINNING", {f.rule_id for f in S.scan_code(self.src)})
 
     def test_pin_set_expiration_date_comparison(self):
         """Expired or malformed pin-set expiration dates emit medium NET-PIN-STRENGTH."""

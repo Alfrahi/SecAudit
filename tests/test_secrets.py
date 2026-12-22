@@ -745,6 +745,33 @@ class TestResourceSecretScan(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertIn("values-v21", findings[0].location)
 
+    def test_distinct_secrets_on_one_line_survive_dedupe(self):
+        """Two different secrets sharing one line are both reported; an
+        overlapping pattern emitting the same value still deduplicates."""
+        raw_dir = self.root / "res" / "raw"
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "bundle.properties").write_text(
+            'api_key=abcdef1234567890 client_secret=uvwxyz9876543210qrstuv\n'
+        )
+        findings = S.scan_resources(self.root)
+        assign = [f for f in findings if f.rule_id == "SECRET-ASSIGN"]
+        self.assertEqual(len(assign), 2)
+        self.assertEqual(len({f.location for f in assign}), 1)
+        # Each finding carries its own (redacted) value evidence.
+        self.assertNotIn("abcdef1234567890", assign[0].snippet)
+        self.assertNotIn("uvwxyz9876543210qrstuv", assign[1].snippet)
+
+        # Minified JSON: both credentials live on the single content line.
+        assets = self.root / "assets"
+        assets.mkdir(exist_ok=True)
+        (assets / "config.min.json").write_text(
+            json.dumps({"api_key": "a7c41b6e3d5801abf9a8", "secret_key": "e5f29d8c7014bb36cd90"})
+        )
+        findings = S.scan_resources(self.root)
+        json_assigns = [f for f in findings
+                        if f.rule_id == "SECRET-ASSIGN" and "config.min.json" in f.location]
+        self.assertEqual(len(json_assigns), 2)
+
     def test_publishable_stripe_key_title_and_positive(self):
         res_values = self.root / "res" / "values"
         res_values.mkdir(parents=True)

@@ -557,6 +557,23 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
         F.append(_mk("MANIFEST-DEBUGGABLE", "confirmed", 'android:debuggable="true"'))
     if flags.get("allowBackup") == "true":
         F.append(_mk("MANIFEST-ALLOWBACKUP", "confirmed", 'android:allowBackup="true"'))
+    elif "allowBackup" not in flags and not mf.get("unparsed"):
+        # The attribute's absence leaves the platform default (backup enabled)
+        # in force, but whether data is actually extractable depends on the
+        # device's backup transport, OEM backup policy and the user's backup
+        # settings, none of which the manifest can prove - so this stays
+        # informational/potential configuration context, never a medium
+        # exposure claim.
+        F.append(_mk(
+            "MANIFEST-ALLOWBACKUP",
+            "potential",
+            "android:allowBackup is not declared; the platform default keeps "
+            "backup enabled, but actual extraction additionally depends on the "
+            "device backup transport, OEM backup policy and user backup "
+            "settings (and on targetSdk>=31 on any dataExtractionRules the app "
+            "configures), so extractable data is not proven",
+            severity="info",
+        ))
     if mf.get("shared_user_id"):
         F.append(_mk(
             "MANIFEST-SHARED-USER-ID",

@@ -22,6 +22,9 @@ _UNSIGNED_EVIDENCE_RE = re.compile(
 )
 _REJECT_EVIDENCE_RE = re.compile(r"DOES NOT VERIFY|^\s*ERROR: ", re.M)
 
+# versionCode='7' / versionName='1.0' attributes inside an aapt "package:" line.
+_PACKAGE_VERSION_ATTR_RE = re.compile(r"\b(versionCode|versionName)='([^']*)'")
+
 
 def apksigner_bin(cfg: C.Config | dict | None = None) -> str | None:
     return C.find_sdk_tool("apksigner", cfg=cfg)
@@ -53,6 +56,14 @@ def _parse_badging(text: str) -> dict:
         if key in ("sdkVersion", "targetSdkVersion", "versionName", "versionCode"):
             val = val.strip("'\"")
         out.setdefault(key, []).append(val)
+        # Normal aapt output carries the app versions only inside the
+        # "package:" line (versionCode='7' versionName='1.0'); standalone
+        # versionName:/versionCode: lines never exist.  Derive the normalized
+        # scalar entries from that line so the firsts map records the real
+        # values instead of staying null.
+        if key == "package":
+            for attr in _PACKAGE_VERSION_ATTR_RE.finditer(val):
+                out.setdefault(attr.group(1), []).append(attr.group(2))
     # first occurrence fields
     firsts: dict = {}
     for key in ("package", "launchable-activity", "application-label", "native-code",

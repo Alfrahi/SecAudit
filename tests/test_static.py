@@ -397,6 +397,9 @@ class TestCoverageMarkers(unittest.TestCase):
         (ap2 / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
         (smali2 / "PinNet.smali").write_text(
             ".class public Lcom/example/pin/PinNet;\n"
+            'const-string v1, "api.example.com"\n'
+            'const-string v2, "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n'
+            "invoke-virtual {v0, v1, v2}, Lokhttp3/CertificatePinner$Builder;->add(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/CertificatePinner$Builder;\n"
             "invoke-virtual {v0}, Lokhttp3/CertificatePinner$Builder;->build()Lokhttp3/CertificatePinner;\n",
             encoding="utf-8",
         )
@@ -493,6 +496,113 @@ class TestCoverageMarkers(unittest.TestCase):
         self.assertNotIn("pin_retry_count", joined)
         self.assertNotIn("token_expires_ts", joined)
         self.assertNotIn("spinner_index", joined)
+
+    def test_unrelated_crypto_does_not_encrypt_datastore_by_association(self):
+        """A Tink/Keystore reference in one class of a file must not encrypt a
+        plaintext DataStore declared in another class of the same file, and a
+        plaintext serializer in a Tink-importing file stays plaintext; a
+        serializer whose own declaration uses Tink still earns the credit."""
+        pkg_dir = self.root / "assoc_src" / "com" / "demo" / "assoc"
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / "MixedStore.kt").write_text(
+            "package com.demo.assoc\n"
+            "import com.google.crypto.tink.Aead\n"
+            "class CryptoHelper {\n"
+            "    lateinit var aead: Aead\n"
+            "}\n"
+            "\n"
+            "class PlainPrefsSerializer : Serializer<String> {\n"
+            "    override suspend fun readFrom(input: InputStream): String = input.readBytes().decodeToString()\n"
+            "    override suspend fun writeTo(t: String, output: OutputStream) { output.write(t.toByteArray()) }\n"
+            "}\n"
+            "\n"
+            "class PlainStore {\n"
+            "    val ds = DataStoreFactory.create(serializer = PlainPrefsSerializer, produceFile = { null })\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        findings = S.scan_code(pkg_dir, app_package="com.demo.assoc")
+        plaintext = [f for f in findings if f.rule_id == "STORE-PLAINTEXT"]
+        store_files = [f.location for f in plaintext if "MixedStore.kt" in f.location]
+        self.assertTrue(store_files, "plaintext DataStore hidden by an unrelated Tink reference")
+        self.assertNotIn("STORE-ENCRYPTED-DATASTORE", {f.rule_id for f in findings})
+
+        # The same DataStore with a serializer that itself references Tink
+        # (import attached to its declaration) is the secure negative.
+        (pkg_dir / "SecureStore.kt").write_text(
+            "package com.demo.assoc\n"
+            "import com.google.crypto.tink.Aead\n"
+            "class SecurePrefsSerializer(private val aead: Aead) : Serializer<String> {\n"
+            "    override suspend fun readFrom(input: InputStream): String = String(aead.decrypt(input.readBytes()))\n"
+            "    override suspend fun writeTo(t: String, output: OutputStream) { output.write(aead.encrypt(t.toByteArray())) }\n"
+            "}\n"
+            "\n"
+            "class SecureStore {\n"
+            "    val ds = DataStoreFactory.create(serializer = SecurePrefsSerializer, produceFile = { null })\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        findings = S.scan_code(pkg_dir, app_package="com.demo.assoc")
+        secure_store = [f for f in findings if f.rule_id == "STORE-ENCRYPTED-DATASTORE"]
+        self.assertTrue(secure_store, "Tink-backed serializer must earn the encrypted DataStore credit")
+        plaintext_secure = [f for f in findings if f.rule_id == "STORE-PLAINTEXT"
+                            and "SecureStore.kt" in f.location]
+        self.assertFalse(plaintext_secure, "secure DataStore must not be reported as plaintext")
+
+    def test_backup_rules_modulation_never_raises_the_not_declared_context(self):
+        """The backup-rules annotation appends its verdict to every
+        android:allowBackup finding, but only the explicit true (medium) may
+        drop to low when the rules harden the transports; the informational
+        not-declared context stays informational."""
+        manifest_xml = (
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.bk">'
+            '<uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>'
+            "<application{attrs}/></manifest>"
+        )
+        rules_xml = (
+            "<data-extraction-rules>"
+            '<cloud-backup><include domain="database" path="app.db"/></cloud-backup>'
+            '<device-transfer><include domain="sharedpref" path="."/></device-transfer>'
+            "</data-extraction-rules>"
+        )
+        variants = {}
+        for name, attrs in (
+            ("omitted", ' android:dataExtractionRules="@xml/extract_rules"'),
+            ("explicit", ' android:allowBackup="true" android:dataExtractionRules="@xml/extract_rules"'),
+        ):
+            apk = self.root / f"bk_{name}.apk"
+            apk.write_bytes(b"PK\x03\x04bk")
+            wd = self.work_dir / f"com.example.bk.{name}"
+            ap = wd / "apktool"
+            (ap / "res" / "xml").mkdir(parents=True)
+            (ap / "AndroidManifest.xml").write_text(
+                manifest_xml.format(attrs=attrs)
+                .replace('package="com.example.bk"', f'package="com.example.bk.{name}"'),
+                encoding="utf-8",
+            )
+            (ap / "res" / "xml" / "extract_rules.xml").write_text(rules_xml, encoding="utf-8")
+            (wd / "jadx" / "sources").mkdir(parents=True)
+            (wd / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {
+                "package": f"com.example.bk.{name}", "sha256": f"hash-{name}",
+                "cert": {"schemes": ["v2"]}, "badging": {},
+            })
+            variants[name] = apk
+
+        out_omitted = S.analyse_apk(variants["omitted"], skip_decompile=True)
+        omitted = [f for f in out_omitted["findings"] if f["rule_id"] == "MANIFEST-ALLOWBACKUP"]
+        self.assertEqual(len(omitted), 1)
+        self.assertEqual(omitted[0]["severity"], "info")
+        self.assertEqual(omitted[0]["confidence"], "potential")
+        self.assertTrue(omitted[0]["backup_exclusions_configured"])
+        self.assertIn("backup restricted to an <include> allowlist", omitted[0]["evidence"])
+
+        out_explicit = S.analyse_apk(variants["explicit"], skip_decompile=True)
+        explicit = [f for f in out_explicit["findings"] if f["rule_id"] == "MANIFEST-ALLOWBACKUP"]
+        self.assertEqual(len(explicit), 1)
+        self.assertEqual(explicit[0]["severity"], "low")
+        self.assertEqual(explicit[0]["confidence"], "confirmed")
+        self.assertTrue(explicit[0]["backup_exclusions_configured"])
 
     def test_modern_ipc_target_sdk_gating(self):
         """IPC-PENDING-UNSAFE-IMPLICIT (34+) and IPC-UNTYPED-PARCELABLE (33+) respect min_target_sdk and safe overloads."""

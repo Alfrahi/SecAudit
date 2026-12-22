@@ -774,7 +774,11 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                 f.extra["backup_exclusions_configured"] = hardened
                 f.extra["backup_hardening"] = "hardened" if hardened else "unrestricted"
                 if hardened:
-                    f.severity = "low"
+                    # Only the explicit android:allowBackup="true" finding carries
+                    # medium severity; the informational not-declared context must
+                    # not be raised when the backup rules harden the transports.
+                    if f.severity == "medium":
+                        f.severity = "low"
                     f.evidence += f" (backup restricted to an <include> allowlist in {backup_finding.location})"
                 else:
                     f.evidence += (

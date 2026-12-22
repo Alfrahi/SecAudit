@@ -758,7 +758,7 @@ class TestRuleCorpus(unittest.TestCase):
         ),
         "NET-CERT-PINNING": (
             [
-                'CertificatePinner pinner = new CertificatePinner.Builder().add("api.example.com", "sha256/AAAA").build();',
+                'CertificatePinner pinner = new CertificatePinner.Builder().add("api.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=").build();',
             ],
             [
                 'OkHttpClient client = new OkHttpClient.Builder().build();',

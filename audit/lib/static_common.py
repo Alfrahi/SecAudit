@@ -74,7 +74,13 @@ _JAVA_COMMENT_OR_STR_RE = re.compile(
     r'|/\*[\s\S]*?\*/'
 )
 _NON_NEWLINE_RE = re.compile(r'[^\n]')
-_CODE_PINNING_RE = re.compile(
+# A usable OkHttp pin literal: "sha256/<base64>" or "sha1/<base64>".  The
+# base64 payload is the digest itself, so it is long (>= 27 chars for a
+# 20-byte SHA-1, 43 for a 32-byte SHA-256) and base64-padded; requiring the
+# padding terminator keeps short placeholder strings and unrelated hex
+# digests from reading as pin evidence.
+_CODE_PIN_LITERAL_RE = re.compile(r'["\'](?:sha256|sha1)/[A-Za-z0-9+/]{20,}={1,2}["\']')
+_CODE_PINNING_TYPE_RE = re.compile(
     r'\bCertificatePinner\b|\bTrustKit\b|Lokhttp3/CertificatePinner[;$]'
 )
 
@@ -320,56 +326,44 @@ def _extract_smali_context(text: str, pos: int, rel_path: str) -> tuple[str, str
     return cls_name, method_name, smali_cls
 
 
-def _scan_files_for_any(
-    pattern: re.Pattern[str] | tuple[str, ...],
-    path: Path,
-    *,
-    app_package: str = "",
-    cfg: C.Config | dict | None = None,
-    skip_thirdparty: bool = False,
-    strip_comments: bool = False,
-) -> bool:
-    if not path or not path.exists():
+def _has_code_pinning(src: Path, app_package: str = "",
+                      cfg: C.Config | dict | None = None) -> bool:
+    """True when app-owned code carries actual certificate-pinning evidence.
+
+    A ``CertificatePinner`` type mention alone pins nothing - an empty
+    ``new CertificatePinner.Builder().build()`` configures no pins - so OkHttp
+    evidence additionally requires a ``sha256/``-style pin literal in the same
+    file (the digest a ``Builder().add(host, pin)`` pair installs).  TrustKit
+    stays a single-token signal because its pin set lives in bundled XML
+    configuration rather than in the code that initialises it.
+    """
+    if not src or not Path(src).exists():
         return False
-    c = _effective_cfg(cfg) if skip_thirdparty else None
-    skip = c.get("scan.skip_thirdparty_paths", []) if c is not None else []
+    c = _effective_cfg(cfg)
+    skip = c.get("scan.skip_thirdparty_paths", [])
     targets = (
-        [path]
-        if path.is_file()
-        else [p for p in path.rglob("*") if p.is_file() and p.suffix in (".java", ".kt", ".smali")]
+        [Path(src)]
+        if Path(src).is_file()
+        else [p for p in Path(src).rglob("*") if p.is_file() and p.suffix in (".java", ".kt", ".smali")]
     )
     for f in targets:
-        if skip_thirdparty and not path.is_file():
-            rel = str(f.relative_to(path))
+        if not Path(src).is_file():
+            rel = str(f.relative_to(src))
             origin, _ = RC.classify_path(rel, app_package=app_package, extra=skip)
             if origin in ("platform", "sdk"):
                 continue
         try:
-            content = f.read_text(encoding="utf-8", errors="replace")
-            if strip_comments:
-                content = _strip_comments_preserve_lines(content, smali=(f.suffix == ".smali"))
-            if isinstance(pattern, re.Pattern):
-                if pattern.search(content):
-                    return True
-            else:
-                for pat in pattern:
-                    if pat in content:
-                        return True
+            content = _strip_comments_preserve_lines(
+                f.read_text(encoding="utf-8", errors="replace"),
+                smali=(f.suffix == ".smali"),
+            )
         except Exception:
             continue
+        if not _CODE_PINNING_TYPE_RE.search(content):
+            continue
+        if "TrustKit" in content or _CODE_PIN_LITERAL_RE.search(content):
+            return True
     return False
-
-
-def _has_code_pinning(src: Path, app_package: str = "",
-                      cfg: C.Config | dict | None = None) -> bool:
-    return _scan_files_for_any(
-        _CODE_PINNING_RE,
-        src,
-        app_package=app_package,
-        cfg=cfg,
-        skip_thirdparty=True,
-        strip_comments=True,
-    )
 
 
 _FLAG_SECURE_CODE_RE = re.compile(

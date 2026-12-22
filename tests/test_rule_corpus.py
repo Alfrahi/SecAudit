@@ -615,7 +615,12 @@ class TestSmaliRuleCorpus(unittest.TestCase):
         ),
         "NET-CERT-PINNING": (
             [
-                'new-instance v0, Lokhttp3/CertificatePinner$Builder;',
+                (
+                    'new-instance v0, Lokhttp3/CertificatePinner$Builder;\n'
+                    'const-string v1, "api.example.com"\n'
+                    'const-string v2, "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="\n'
+                    'invoke-virtual {v0, v1, v2}, Lokhttp3/CertificatePinner$Builder;->add(Ljava/lang/String;Ljava/lang/String;)Lokhttp3/CertificatePinner$Builder;'
+                ),
             ],
             [
                 'new-instance v0, Lokhttp3/OkHttpClient$Builder;',
@@ -1306,7 +1311,9 @@ class TestManifestRuleCorpus(unittest.TestCase):
                     "manifest": _manifest_xml(),
                     "java": (
                         "package com.example.test;\n"
-                        "class Net { CertificatePinner p = new CertificatePinner.Builder().build(); }"
+                        "class Net { CertificatePinner p = new CertificatePinner.Builder()\n"
+                        "    .add(\"api.example.com\", \"sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\")\n"
+                        "    .build(); }"
                     ),
                 },
             ],

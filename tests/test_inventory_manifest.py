@@ -30,11 +30,20 @@ class TestStaticPinningAndSecureFlag(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_has_code_pinning_directory_search(self):
-        # Verify that passing a DIRECTORY does not raise IsADirectoryError and detects pattern
+        # Verify that passing a DIRECTORY does not raise IsADirectoryError and
+        # detects an installed pin pair (a type import alone is not pinning).
         sub_dir = self.src_dir / "com" / "example"
         sub_dir.mkdir(parents=True)
         java_file = sub_dir / "NetworkClient.java"
-        java_file.write_text("import okhttp3.CertificatePinner;\npublic class NetworkClient {}")
+        java_file.write_text(
+            'import okhttp3.CertificatePinner;\n'
+            'public class NetworkClient {\n'
+            '    CertificatePinner pinner() {\n'
+            '        return new CertificatePinner.Builder()\n'
+            '            .add("api.example.com", "sha256/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")\n'
+            '            .build();\n'
+            '    }\n'
+            '}')
 
         self.assertTrue(S._has_code_pinning(self.src_dir))
 
@@ -496,6 +505,31 @@ class TestBadgingScalarParsing(unittest.TestCase):
         self.assertIn("name='com.example'", parsed["lines"]["package"][0])
         self.assertEqual(parsed["lines"]["uses-permission"],
                          ["name='android.permission.INTERNET'"])
+
+    def test_package_line_versions_populate_normalized_fields(self):
+        """Normal aapt output carries the app versions only on the package:
+        line, so the normalized versionName/versionCode entries are derived
+        from it and the firsts map records the real values."""
+        parsed = INV._parse_badging(
+            "package: name='com.example.app' versionCode='70412' versionName='7.4.12' "
+            "platformBuildVersionName='14' compileSdkVersion='34'\n"
+            "sdkVersion:'24'\n"
+            "targetSdkVersion:'34'\n"
+            "application-label:'Example App'\n"
+        )
+        self.assertEqual(parsed["lines"]["versionCode"], ["70412"])
+        self.assertEqual(parsed["lines"]["versionName"], ["7.4.12"])
+        self.assertEqual(parsed["firsts"]["versionCode"], "70412")
+        self.assertEqual(parsed["firsts"]["versionName"], "7.4.12")
+        # The verbatim package line keeps every attribute for regex consumers.
+        self.assertIn("versionName='7.4.12'", parsed["lines"]["package"][0])
+        # Other key='value' attributes on the line are not mistaken for
+        # version scalars.
+        self.assertNotIn("platformBuildVersionName", parsed["lines"])
+        # A package line without versions leaves the normalized fields unset.
+        parsed_noversion = INV._parse_badging("package: name='com.example.bare'\n")
+        self.assertIsNone(parsed_noversion["firsts"]["versionName"])
+        self.assertIsNone(parsed_noversion["firsts"]["versionCode"])
 
 
 class TestManifestParsing(unittest.TestCase):

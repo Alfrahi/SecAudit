@@ -436,6 +436,32 @@ class TestNativeElfAnalysis(unittest.TestCase):
         self.assertIn(RC._NET_CLEARTEXT_LOOKAHEAD, native_rule["regex"])
         self.assertIn(RC._NET_CLEARTEXT_LOOKAHEAD, smali_rule["regex"])
 
+    def test_multiple_matches_in_one_string_preserve_occurrences(self):
+        """Distinct matches inside one printable string run each count toward
+        the finding's occurrences and carry their own evidence fragment."""
+        one_run = (
+            b"\x7fELF\x02\x01\x01\x00\x00"
+            b"get http://a.example.org/v1/login then http://b.example.net/stream end"
+            b"\x00"
+        )
+        self._write_lib("arm64-v8a", "libmultimatch.so", one_run)
+        findings = [f for f in S.scan_native(self.lib_dir) if f.rule_id == "NATIVE-CLEARTEXT"]
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f.extra["occurrences"], 2)
+        snippets = {loc["snippet"] for loc in f.extra["locations"]}
+        self.assertEqual(len(snippets), 2)
+        self.assertTrue(any("a.example.org" in s for s in snippets))
+        self.assertTrue(any("b.example.net" in s for s in snippets))
+
+        # A second, separate string run adds its own occurrence.
+        self._write_lib(
+            "arm64-v8a", "libmultimatch.so",
+            one_run + b"see http://c.example.com/x too\x00",
+        )
+        findings = [f for f in S.scan_native(self.lib_dir) if f.rule_id == "NATIVE-CLEARTEXT"]
+        self.assertEqual(findings[0].extra["occurrences"], 3)
+
     @unittest.skipUnless(shutil.which("gcc") and shutil.which("readelf"), "gcc/readelf unavailable")
     def test_real_gcc_compiled_shared_libraries_crosscheck(self):
         src = self.root / "jni_sample.c"

@@ -17,6 +17,7 @@ from . import secrets
 from .static_common import (
     _AUTOFILL_CREDENTIAL_RE,
     _AUTOFILL_TRANSIENT_RE,
+    _CODE_PIN_LITERAL_RE,
     _INPUT_SENSITIVE_RE,
     _JavaKotlinContextIndex,
     _effective_cfg,
@@ -155,6 +156,15 @@ _NOTIF_SENSITIVE_TERM_RE = re.compile(
 _NOTIF_PRIVATE_VIS_RE = re.compile(
     r'\.set(?:Lockscreen)?Visibility\s*\(\s*(?:Notification(?:Compat)?\s*\.\s*)?VISIBILITY_(?:PRIVATE|SECRET)\s*\)'
 )
+# Cipher-suite names appear in allowlists (enabling a weak suite) and in
+# denylists (removing one).  Only an allowlist use is a defect, but the
+# literal alone cannot tell them apart, so a deny/exclusion mention near the
+# suite literal keeps the hit visible as uncertain context instead of a
+# certain high.
+_WEAK_CIPHER_DENY_RE = re.compile(
+    r'(?i)\b(?:excluded?|excludes|disabled?|removed?|denied?|deny|blocked?'
+    r'|blacklist|blocklist|forbidden|disallowed|deprecated|banned)\w*\b'
+)
 def _webview_surface_for(
     webview_model: dict | None,
     rel: str,
@@ -228,20 +238,70 @@ def _text_has_datastore_crypto(comment_mask: str) -> bool:
     return "AndroidKeyStore" in comment_mask and bool(_DATASTORE_CIPHER_RE.search(comment_mask))
 
 
+def _serializer_decl_has_crypto(comment_mask: str, m: re.Match) -> bool:
+    """Return True when crypto evidence is attributable to one Serializer declaration.
+
+    The attributed span runs from the declaration (plus the import/annotation
+    lines directly attached above it, which carry the serializer's own Tink
+    import) through its brace-delimited body.  Crypto used elsewhere in the
+    file - another class, another serializer - stays outside the span and must
+    not encrypt this serializer by association.
+    """
+    start = m.start()
+    lines = comment_mask[:start].split("\n")
+    # Walk back over the declaration's preamble: import/annotation lines and
+    # the blank lines between them.  Any other code line (e.g. the closing
+    # brace of an unrelated class) stops the walk, so an unrelated class's
+    # crypto reference is never attached to this serializer.  Blank lines
+    # contribute their newline byte to the offset so the span start stays
+    # exact across gaps inside the import block.
+    preamble_start = start - len(lines[-1])
+    pending_newlines = 0
+    for ln in reversed(lines[:-1]):
+        stripped = ln.strip()
+        if stripped.startswith(("import ", "@")):
+            preamble_start -= len(ln) + 1 + pending_newlines
+            pending_newlines = 0
+        elif not stripped:
+            pending_newlines += 1
+        else:
+            break
+    body_start = comment_mask.find("{", m.start(), m.end() + 400)
+    end = m.end()
+    if body_start != -1:
+        body_end = _matching_brace(comment_mask, body_start)
+        end = body_end + 1 if body_end != -1 else body_start + 1
+    span = comment_mask[max(0, preamble_start):min(len(comment_mask), end)]
+    return _text_has_datastore_crypto(span)
+
+
 def _datastore_has_encryption(
     comment_mask: str,
     m: re.Match,
     encrypted_serializers: set[str] | None = None,
 ) -> bool:
-    """Return True when a DataStore declaration/factory uses Tink AEAD or Keystore encryption."""
-    if _text_has_datastore_crypto(comment_mask):
+    """Return True when a DataStore declaration/factory itself carries encryption evidence.
+
+    Evidence is scoped to the declaration: a Tink/AndroidKeyStore reference
+    inside the create()/dataStore() call (including an inline serializer
+    object body), or a serializer named in the call that is recorded as
+    encrypted.  A Serializer declaration matched by the positive rule carries
+    encryption only when its own attributed span references crypto.  An
+    unrelated Tink/Keystore reference elsewhere in the file does not encrypt
+    this DataStore.
+    """
+    if m.group(0).startswith(("class", "object")):
+        return _serializer_decl_has_crypto(comment_mask, m)
+    open_p = comment_mask.find("(", m.start(), m.end() + 1)
+    end = m.end() + 500
+    if open_p != -1:
+        close_p = _matching_paren(comment_mask, open_p)
+        if close_p != -1:
+            end = close_p + 1
+    stmt = comment_mask[max(0, m.start() - 120):min(len(comment_mask), end)]
+    if _text_has_datastore_crypto(stmt):
         return True
     if encrypted_serializers:
-        stmt_end = comment_mask.find("\n\n", m.start())
-        limit = min(len(comment_mask), m.end() + 500)
-        if stmt_end != -1 and stmt_end > m.end():
-            limit = min(limit, stmt_end)
-        stmt = comment_mask[max(0, m.start() - 120):limit]
         for s_name in encrypted_serializers:
             if re.search(rf'\b{re.escape(s_name)}\b', stmt):
                 return True
@@ -899,9 +959,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
             or ("@kotlin.Metadata" in text or "@Metadata" in text)
         )
         file_texts.append((f, rel, origin, sdk_pkg, text, comment_mask, is_kt_source))
-        if "Serializer" in comment_mask and _text_has_datastore_crypto(comment_mask):
+        if "Serializer" in comment_mask:
+            # Serializer-level attribution: a serializer counts as encrypted
+            # only when crypto evidence sits in its own declaration (preamble
+            # plus body), never because the file mentions Tink/Keystore
+            # somewhere else.
             for sm in _DATASTORE_SERIALIZER_DECL_RE.finditer(comment_mask):
-                encrypted_serializers.add(sm.group(1))
+                if _serializer_decl_has_crypto(comment_mask, sm):
+                    encrypted_serializers.add(sm.group(1))
 
     # Precompute WebView trust-boundary model when any file references WebView
     # APIs so WEB-CONTENT-ACCESS can inspect untrusted loads accurately even for
@@ -1096,10 +1161,13 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         continue
 
                 elif rule_id == "STORE-PLAINTEXT-DB":
+                    # Only SQLCipher evidence near the call site encrypts this
+                    # database; an unrelated reference elsewhere in the file
+                    # must not suppress the plaintext finding.
                     w_start = max(0, m.start() - 300)
                     w_end = min(len(comment_mask), m.end() + 300)
                     window = comment_mask[w_start:w_end]
-                    if any(sqlc in window or sqlc in comment_mask for sqlc in ("net.sqlcipher", "SQLiteDatabase.loadLibs", "SQLCipher")):
+                    if any(sqlc in window for sqlc in ("net.sqlcipher", "SQLiteDatabase.loadLibs", "SQLCipher")):
                         continue
 
                 elif rule_id in ("CRYPTO-KEYSTORE-NO-AUTH", "CRYPTO-KEY-PROTECTION"):
@@ -1200,6 +1268,47 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         w_win_ks = comment_mask[w_start_ks:m.start()]
                         if _DYNAMIC_KEYSTORE_DERIVATION_RE.search(w_win_ks):
                             continue
+
+                elif rule_id == "NET-CERT-PINNING":
+                    if in_comment:
+                        continue
+                    # A CertificatePinner without pins pins nothing: require
+                    # the pin literal a Builder().add(host, pin) pair (or an
+                    # equivalent construction) installs before the usage
+                    # counts as the pinning positive control.
+                    open_p = (
+                        m.end() - 1
+                        if m.group(0).endswith("(")
+                        else comment_mask.find("(", m.start(), m.end() + 40)
+                    )
+                    if open_p == -1:
+                        continue
+                    is_builder = ".Builder" in comment_mask[m.start():open_p]
+                    if is_builder:
+                        if _builder_lacks_config(comment_mask, m.start(), _CODE_PIN_LITERAL_RE):
+                            continue
+                    else:
+                        close_p = _matching_paren(comment_mask, open_p)
+                        args = comment_mask[open_p + 1:close_p] if close_p != -1 else ""
+                        if "certificatePinner" in m.group(0):
+                            # Setter form: an inline (possibly empty) pinner
+                            # must carry its own pin; a configured pinner
+                            # variable built elsewhere stays a valid signal.
+                            if "CertificatePinner" in args and not _CODE_PIN_LITERAL_RE.search(args):
+                                continue
+                        elif not _CODE_PIN_LITERAL_RE.search(args):
+                            continue
+
+                elif rule_id == "NET-WEAK-CIPHER-SUITE":
+                    w_start = max(0, m.start() - 300)
+                    w_end = min(len(comment_mask), m.end() + 300)
+                    if _WEAK_CIPHER_DENY_RE.search(comment_mask[w_start:w_end]):
+                        # Exclusion/removal context: the suite is most likely
+                        # being denied, not enabled.  Keep the hit as heuristic
+                        # context rather than a high-certainty defect.
+                        sev = "info"
+                        c_conf = "potential"
+                        context_bucket = "weak_cipher_denylist"
 
                 elif rule_id == "STORE-EXTERNAL":
                     if (
@@ -1324,6 +1433,9 @@ def scan_code(src: Path, target_sdk: int | None = None,
             )
         )
         ev_text = _occurrence_prose(len(locs), len(by_file))
+        if context_bucket == "weak_cipher_denylist":
+            ev_text += ("; suite named in an exclusion/removal context, so an enabled use is "
+                        "not proven (heuristic context, not a confirmed weak-suite selection)")
         if has_test_code:
             ev_text += "; test/mock source path"
         findings.append(RM.Finding(

@@ -341,7 +341,7 @@ def _scan_json_obj(obj, rel_path: str, lines: list[str],
                 line_no = idx
                 snippet = line
                 break
-        loc_key = (rule_id, f"{rel_path}:{line_no}")
+        loc_key = (rule_id, f"{rel_path}:{line_no}", val)
         if loc_key not in seen:
             seen.add(loc_key)
             findings.append(_mk_resource_finding(
@@ -364,7 +364,11 @@ def _scan_text_lines(lines: list[str], fpath: Path, rel_path: str,
             )
             if kind != "non_secret":
                 rule_id = _resource_rule_id(val)
-                loc_key = (rule_id, f"{rel_path}:{idx}")
+                # The value is part of the dedupe key so distinct secrets
+                # sharing one line (a minified JSON blob, a joined properties
+                # line) each survive; overlapping patterns emitting the same
+                # value still collapse.
+                loc_key = (rule_id, f"{rel_path}:{idx}", val)
                 if loc_key not in seen:
                     seen.add(loc_key)
                     findings.append(_mk_resource_finding(
@@ -383,7 +387,7 @@ def _scan_text_lines(lines: list[str], fpath: Path, rel_path: str,
                 )
                 if kind != "non_secret":
                     rule_id = _resource_rule_id(val)
-                    loc_key = (rule_id, f"{rel_path}:{idx}")
+                    loc_key = (rule_id, f"{rel_path}:{idx}", val)
                     if loc_key not in seen:
                         seen.add(loc_key)
                         findings.append(_mk_resource_finding(
@@ -468,7 +472,10 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
                         line_no = idx
                         snippet = line
                         break
-                loc_key = (rule_id, f"{rel_path}:{line_no}")
+                # The value joins the location key so two distinct secrets on
+                # one XML line are both reported; identical (rule, key, value)
+                # declarations stay deduplicated by seen_secrets above.
+                loc_key = (rule_id, f"{rel_path}:{line_no}", val)
                 if loc_key not in seen:
                     seen.add(loc_key)
                     findings.append(_mk_resource_finding(

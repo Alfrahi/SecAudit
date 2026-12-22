@@ -59,6 +59,91 @@ class TestExpandedStaticRules(unittest.TestCase):
         }
         self.assertFalse(any(f.rule_id == "MANIFEST-LEGACY-STORAGE" for f in S.manifest_findings(data_safe, [], None)))
 
+    def test_weak_cipher_suite_denylist_context_stays_uncertain(self):
+        """A weak suite named in an exclusion/removal context is heuristic
+        context (info/potential), not a high-certainty defect; the same
+        literal in an enabled-suites allowlist stays high/likely."""
+        deny = (
+            'class Tls {\n'
+            '    private static final Set<String> EXCLUDED_SUITES = Set.of("TLS_RSA_WITH_RC4_128_MD5");\n'
+            '    void filter(String[] supported, SSLSocket s) {\n'
+            '        List<String> enabled = new ArrayList<>();\n'
+            '        for (String suite : supported) { if (!EXCLUDED_SUITES.contains(suite)) enabled.add(suite); }\n'
+            '        s.setEnabledCipherSuites(enabled.toArray(new String[0]));\n'
+            '    }\n'
+            '}'
+        )
+        (self.src / "TlsDeny.java").write_text(deny)
+        findings = [f for f in S.scan_code(self.src) if f.rule_id == "NET-WEAK-CIPHER-SUITE"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "info")
+        self.assertEqual(findings[0].confidence, "potential")
+        self.assertIn("not proven", findings[0].evidence)
+        self.assertEqual(findings[0].extra.get("context"), "weak_cipher_denylist")
+
+        allow = (
+            'class Tls2 {\n'
+            '    void enable(SSLSocket s) {\n'
+            '        s.setEnabledCipherSuites(new String[]{"TLS_RSA_WITH_RC4_128_MD5"});\n'
+            '    }\n'
+            '}'
+        )
+        (self.src / "TlsDeny.java").unlink()
+        (self.src / "TlsAllow.java").write_text(allow)
+        findings = [f for f in S.scan_code(self.src) if f.rule_id == "NET-WEAK-CIPHER-SUITE"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "high")
+        self.assertEqual(findings[0].confidence, "likely")
+
+    def test_manifest_allow_backup_omitted_is_context_not_defect(self):
+        """Omitted android:allowBackup records the platform default as
+        informational/potential context - device transport, OEM policy and
+        user settings decide actual extraction, so it is never a medium
+        defect - while an explicit true stays the confirmed finding."""
+        # Explicit true -> confirmed medium (unchanged).
+        data_true = {
+            "flags": {"allowBackup": "true"},
+            "sdk": {"targetSdkVersion": "34"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        f_true = [f for f in S.manifest_findings(data_true, [], None)
+                  if f.rule_id == "MANIFEST-ALLOWBACKUP"]
+        self.assertEqual(len(f_true), 1)
+        self.assertEqual(f_true[0].severity, "medium")
+        self.assertEqual(f_true[0].confidence, "confirmed")
+
+        # Attribute omitted -> contextual informational evidence only.
+        data_omitted = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "34"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        f_omitted = [f for f in S.manifest_findings(data_omitted, [], None)
+                     if f.rule_id == "MANIFEST-ALLOWBACKUP"]
+        self.assertEqual(len(f_omitted), 1)
+        self.assertEqual(f_omitted[0].severity, "info")
+        self.assertEqual(f_omitted[0].confidence, "potential")
+        self.assertIn("not declared", f_omitted[0].evidence)
+        self.assertIn("not proven", f_omitted[0].evidence)
+
+        # An explicit false stays silent.
+        data_false = {
+            "flags": {"allowBackup": "false"},
+            "sdk": {"targetSdkVersion": "34"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-ALLOWBACKUP"
+                             for f in S.manifest_findings(data_false, [], None)))
+
+        # An unparsed manifest cannot prove the attribute is absent, so it
+        # never claims the default either.
+        unparsed = {
+            "unparsed": True, "flags": {}, "sdk": {"targetSdkVersion": "34"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-ALLOWBACKUP"
+                             for f in S.manifest_findings(unparsed, [], None)))
+
     def test_manifest_exported_provider_path(self):
         # vulnerable: exported, grantUriPermissions=true, no permission
         data_vuln = {
@@ -1775,6 +1860,25 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
             findings = [f.rule_id for f in S.scan_code(src)]
             self.assertNotIn("STORE-PLAINTEXT-DB", findings)
             self.assertIn("STORE-ENCRYPTED-DB", findings)
+
+    def test_distant_sqlcipher_reference_does_not_suppress_plaintext_db(self):
+        """A SQLCipher reference in one class must not encrypt a plaintext
+        database opened by an unrelated class in the same file."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            filler = '    public void unrelated(int n) { log.debug("filler"); }\n' * 8
+            (src / "Mixed.java").write_text(
+                'import net.sqlcipher.database.SQLiteDatabase;\n'
+                'public class Mixed {\n'
+                '    public void init(Context c) { SQLiteDatabase.loadLibs(c); }\n'
+                + filler +
+                '    public void plain() {\n'
+                '        SQLiteDatabase db = openOrCreateDatabase("user_credentials.db", MODE_PRIVATE, null);\n'
+                '    }\n'
+                '}'
+            )
+            findings = [f.rule_id for f in S.scan_code(src)]
+            self.assertIn("STORE-PLAINTEXT-DB", findings)
 
     def test_dynamic_ssl_pinning_active_empty_pinner_suppressed(self):
         """Verify empty certificate pinner does not emit active pinning."""

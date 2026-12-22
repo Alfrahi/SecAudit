@@ -1880,9 +1880,13 @@ SMALI_RULES = [
         masvs="MASVS-NETWORK-2",
         cwe="CWE-295",
         confidence="confirmed",
-        # A type reference in app-owned smali means actual use (smali has no
-        # imports); okhttp3's own files are skipped as third-party.
-        regex=r'Lokhttp3/CertificatePinner[;$]',
+        # Only the call that installs a pin (Builder.add, or a Pin instance
+        # being constructed) proves pinning; a bare CertificatePinner or
+        # Builder type reference - including an empty builder - pins nothing
+        # (smali has no imports, so okhttp3's own files are skipped as
+        # third-party instead).
+        regex=(r'Lokhttp3/CertificatePinner\$Builder;->add\('
+               r'|Lokhttp3/CertificatePinner\$Pin;-><init>'),
         note="Positive control: an OkHttp CertificatePinner binds connections to expected public keys.",
     ),
     dict(
