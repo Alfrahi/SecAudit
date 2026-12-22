@@ -341,6 +341,7 @@ class TestSyftPlugin(unittest.TestCase):
         self.assertEqual(doc["engine"], "syft")
         self.assertTrue(doc["offline"])
         self.assertEqual(doc["syft_version"], "1.57.2")
+        self.assertEqual(doc["tool_versions"], {"syft": "1.57.2"})
         self.assertEqual(doc["components_total"], 3)
         self.assertEqual(doc["cyclonedx_artefact"], SY.CDX_ARTEFACT_NAME)
         dumped = json.dumps(doc)

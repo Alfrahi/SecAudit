@@ -147,6 +147,12 @@ class CompiledTrackersDb:
     network_rules: list[tuple[str, re.Pattern[str]]]
     catalogue_version: str
     skipped_patterns: int
+    # Identity of the exact database file these matchers were compiled from:
+    # the bare file name plus its SHA-256 and byte size, so an artefact can
+    # prove which signature set produced its matches.
+    db_name: str = ""
+    db_sha256: str = ""
+    db_bytes: int = 0
 
 
 def _section(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, Any]:
@@ -564,6 +570,15 @@ def load_trackers_db(
             outcome="error",
         ) from exc
 
+    # Identity of the exact file this run matched against: a small JSON
+    # catalogue is hashed whole, before any pattern is compiled, so the
+    # artefact can name the signature set even when a custom trackers_file
+    # is in play.
+    try:
+        db_sha256 = C.sha256_file(path)
+    except OSError:
+        db_sha256 = ""
+
     raw_items, ver = _extract_raw_tracker_items(doc)
     entries: dict[str, TrackerEntry] = {}
     prefix_buckets: dict[str, list[tuple[str, str]]] = {}
@@ -655,6 +670,9 @@ def load_trackers_db(
         network_rules=network_rules,
         catalogue_version=ver,
         skipped_patterns=skipped_patterns,
+        db_name=path.name,
+        db_sha256=db_sha256,
+        db_bytes=size,
     )
 
 
@@ -1455,6 +1473,19 @@ def scan_apk(
         "offline": True,
         "license_note": PLUGIN_LICENSE_NOTE,
         "trackers_catalogue_version": db.catalogue_version,
+        # Identity of the exact signature database the matches came from
+        # (bare file name, whole-file SHA-256, byte size).
+        "trackers_db": {
+            "file": db.db_name,
+            "sha256": db.db_sha256,
+            "bytes": db.db_bytes,
+            "entries": len(db.entries),
+        },
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest (shallow str->str; empty values are omitted).
+        "tool_versions": C.provenance_tool_versions(
+            (("exodus_trackers", db.catalogue_version),),
+        ),
         "trackers_loaded": len(db.entries),
         "matched_trackers": match_meta["total_matched_trackers"],
         "metadata": meta,

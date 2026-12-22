@@ -807,6 +807,11 @@ def scan_apk(
         "offline": True,
         "license_note": PLUGIN_LICENSE_NOTE,
         "androguard_version": meta.get("androguard_version", ""),
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest (shallow str->str; empty versions are omitted).
+        "tool_versions": C.provenance_tool_versions(
+            (("androguard", meta.get("androguard_version")),),
+        ),
         "metadata": meta,
         "skipped_thirdparty": meta.get("skipped_thirdparty", 0),
         "skipped_platform": meta.get("skipped_platform", 0),

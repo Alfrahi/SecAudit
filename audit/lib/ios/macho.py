@@ -1140,7 +1140,14 @@ def run_rizin_macho(binary_path: Path, cfg: C.Config | dict | None = None) -> di
     c = C.as_config(cfg)
     rz_bin = str(c.get("analyzers.rizin.binary") or "rizin")
     resolved = C.which(rz_bin)
-    container_img = C.has_analyzer_container(c) if (not resolved and rz_bin == "rizin") else None
+    container_identity: dict[str, str] | None = None
+    container_img = None
+    if not resolved and rz_bin == "rizin":
+        # The sidecar's digest pin is enforced inside this resolution; the
+        # captured identity is recorded on the result so the static artefact
+        # names the exact image that inspected the Mach-O binary.
+        container_identity = C.analyzer_container_identity(c)
+        container_img = str(container_identity.get("analyzer_container")) if container_identity else None
     if not resolved and not container_img:
         return {"available": False, "status": "unavailable", "reason": f"{rz_bin} binary not installed"}
     if not binary_path.is_file() or binary_path.is_symlink():
@@ -1172,7 +1179,14 @@ def run_rizin_macho(binary_path: Path, cfg: C.Config | dict | None = None) -> di
         C.docker_rm_force(container_name)
     if res.returncode != 0:
         return {"available": True, "status": "error", "reason": C.redact(res.stderr[:200] or "rizin failed")}
-    return {"available": True, "status": "ok", "stdout": C.redact(res.stdout[:65536])}
+    out: dict[str, Any] = {
+        "available": True,
+        "status": "ok",
+        "stdout": C.redact(res.stdout[:65536]),
+    }
+    if container_identity:
+        out["container"] = C.redact_data(dict(container_identity))
+    return out
 
 
 def run_ipsw_info(ipa_path: Path, cfg: C.Config | dict | None = None) -> dict[str, Any]:

@@ -2357,8 +2357,11 @@ def _write_passive_artefacts(
         "capture_source": capture_source,
         "capture_id": capture_id,
         "mitmproxy_version": mitm_version,
-        # Bare file name, like every other plugin artefact: full host paths
-        # (usernames, layout) must not persist into CI-compared artefacts.
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest (shallow str->str; empty versions are omitted).
+        "tool_versions": C.provenance_tool_versions(
+            (("mitmproxy", mitm_version),),
+        ),
         "apk": apk_path.name,
         "package": package,
         "passive_artefact": PASSIVE_RECORD_REL,

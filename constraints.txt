@@ -35,8 +35,12 @@
 #
 # Integrity note: these are name==version pins — resolution-reproducible
 # but hash-less, so a same-version republish or mirror swap would still
-# install. A hashed lock with --require-hashes in the weekly scan is
-# deliberate future work, not an oversight.
+# install. The additional high-assurance surface for exactly that threat is
+# requirements-hashes.txt (same pin set, artifact SHA-256 per pin), consumed
+# with `pip install --require-hashes` over an offline wheelhouse built and
+# verified by scripts/build_wheelhouse.py; regenerate both files together in
+# the monthly review above — tests/test_wheelhouse.py fails when the two
+# pin sets drift apart.
 #
 # Scope note: requirements-pip-audit.txt (the CI scanner pin) is
 # deliberately outside this lock — it pins a separate environment, the same

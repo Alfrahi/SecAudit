@@ -572,6 +572,7 @@ class TestAndroguardPlugin(unittest.TestCase):
         written = json.loads(art.read_text(encoding="utf-8"))
         self.assertEqual(written["engine"], "androguard")
         self.assertEqual(written["androguard_version"], "4.9.0-stub")
+        self.assertEqual(written["tool_versions"], {"androguard": "4.9.0-stub"})
         self.assertEqual(written["findings"], [])
         self.assertTrue(written["metadata"]["signing"]["v2"])
 

@@ -320,6 +320,19 @@ class TestExodusPlugin(unittest.TestCase):
         self.assertEqual(doc["engine"], "exodus")
         self.assertTrue(doc["offline"])
         self.assertIn("no AGPL-3.0", doc["license_note"])
+        # The signature database's identity rides the artefact: bare file
+        # name, whole-file SHA-256 and byte size of the exact JSON the
+        # matches came from, plus the catalogue version as the forwarded
+        # engine-provenance record.  No custom trackers_file is configured
+        # here, so the scan matched against the bundled catalogue.
+        db_file = ROOT / "audit" / "plugins" / "exodus" / "trackers.json"
+        import hashlib as _hashlib
+        self.assertEqual(doc["trackers_db"]["file"], db_file.name)
+        self.assertEqual(doc["trackers_db"]["sha256"], _hashlib.sha256(db_file.read_bytes()).hexdigest())
+        self.assertEqual(doc["trackers_db"]["bytes"], db_file.stat().st_size)
+        self.assertGreater(doc["trackers_db"]["entries"], 0)
+        self.assertEqual(doc["tool_versions"],
+                         {"exodus_trackers": doc["trackers_catalogue_version"]})
         names = {f["extra"]["tracker_name"] for f in doc["findings"]}
         self.assertEqual(names, {"AppsFlyer", "Sentry", "Adjust"})
 

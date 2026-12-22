@@ -803,6 +803,11 @@ def scan_apk(
         "license_note": PLUGIN_LICENSE_NOTE,
         "flowspec": flowspec_ref,
         "flowdroid_version": meta.get("flowdroid_version", ""),
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest (shallow str->str; empty versions are omitted).
+        "tool_versions": C.provenance_tool_versions(
+            (("flowdroid", meta.get("flowdroid_version")),),
+        ),
         "counts": counts,
         "meta": meta,
         "findings": findings,

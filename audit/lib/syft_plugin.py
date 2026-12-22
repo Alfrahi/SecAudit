@@ -826,6 +826,12 @@ def scan_apk(
             ) from exc
 
     binary = syft_bin(c, _repo_root=_repo_root)
+    # When the analyzer sidecar route runs the engine, capture the image's
+    # immutable identity up front so the artefact can record exactly what
+    # executed (never re-resolved after the fact).
+    container_identity: dict[str, str] | None = (
+        C.analyzer_container_identity(c) if binary.startswith("docker:") else None
+    )
     budget = float(timeout_sec(c))
     if _timeout_cap is not None and _timeout_cap > 0:
         budget = min(budget, float(_timeout_cap))
@@ -929,6 +935,13 @@ def scan_apk(
         "offline": True,
         "license_note": PLUGIN_LICENSE_NOTE,
         "syft_version": meta.get("syft_version", ""),
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest: the engine version plus, when the analyzer sidecar
+        # executed the engine, the image reference and immutable image ID.
+        "tool_versions": C.provenance_tool_versions(
+            (("syft", meta.get("syft_version")),),
+            container=container_identity,
+        ),
         "components_total": meta.get("components_total", 0),
         "cyclonedx_artefact": cdx_written,
         "metadata": {

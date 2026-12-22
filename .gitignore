@@ -20,6 +20,10 @@ __pycache__/
 .venv/
 .venv-analyzers/
 .venv-androguard/
+# Offline hash-validated wheelhouse materialised by
+# scripts/build_wheelhouse.py (manifest + artifacts; requirements-hashes.txt
+# itself is tracked). Same shape as tools/: regenerate locally, never commit.
+wheelhouse/
 env/
 envs/
 venv/

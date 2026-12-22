@@ -449,6 +449,10 @@ class TestRizinPlugin(unittest.TestCase):
         self.assertNotIn("1234567890abcdef1234567890abcdef1234", raw_txt)
         self.assertIn("ghp_[REDACTED]", raw_txt)
         self.assertEqual(doc["skipped_thirdparty_libs"], 1)
+        # Engine provenance rides the artefact in the shallow str->str shape
+        # the plugin host forwards into the run manifest; a host-binary run
+        # records the engine version and no container identity.
+        self.assertEqual(doc["tool_versions"], {"rizin": doc["rizin_version"]})
 
         for f in doc["findings"]:
             self.assertIn(f["confidence"], ("confirmed", "likely", "potential"))
@@ -467,6 +471,35 @@ class TestRizinPlugin(unittest.TestCase):
         badge = RR._format_source({"source": "rizin", "sources": ["rizin"]})
         self.assertIn("rizin", badge)
         self.assertEqual(CE.rule_stage("RIZIN-COMMAND-EXEC-IMPORT"), "rizin")
+
+    def test_scan_apk_records_sidecar_identity_when_rizin_runs_in_the_container(self):
+        # A container-routed scan records the sidecar's image reference and
+        # immutable image ID in the artefact's tool_versions, next to the
+        # engine version — the record a report can cite as "what ran".
+        wd = self.work / "com.example.nat"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.nat", "sha256": "cafebabe" * 8})
+
+        def _fake_runner(_so, member, _bin, _t, _cap):
+            return {"info": {"core": {"version": "0.7.3"}}, "imports": []}
+
+        image_id = "sha256:" + "ab" * 32
+        with (
+            mock.patch.object(RZ, "rizin_bin", return_value="docker:secaudit-analyzers:latest"),
+            mock.patch("shutil.which", side_effect=lambda n: "/usr/bin/docker" if n == "docker" else None),
+            mock.patch.object(C.subprocess, "run",
+                              return_value=subprocess.CompletedProcess([], 0, image_id + "\n", "")),
+        ):
+            doc = RZ.scan_apk(self.apk, cfg=self._cfg(), workdir=wd, runner=_fake_runner)
+        tv = doc["tool_versions"]
+        self.assertEqual(tv["analyzer_container"], "secaudit-analyzers:latest")
+        self.assertEqual(tv["analyzer_container_id"], image_id)
+        self.assertEqual(tv["rizin"], "0.7.3")
+
+        # The persisted artefact carries the same record (the run manifest's
+        # plugin entry forwards exactly this shape).
+        raw = json.loads((wd / RZ.ARTEFACT_NAME).read_text(encoding="utf-8"))
+        self.assertEqual(raw["tool_versions"], tv)
 
     def test_scan_apk_pure_java_partial_timeout_preservation_and_full_timeout(self):
         java_apk = self.root / "purejava.apk"

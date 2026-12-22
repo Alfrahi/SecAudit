@@ -276,6 +276,7 @@ KNOWN_CONFIG_SCHEMA = {
         "inherit_env": (bool,),
         "network_isolation": (str,),
         "container_image": (str,),
+        "container_image_digest": (str,),
         "ai": (dict,),
     },
     "budgets": {
@@ -1025,6 +1026,11 @@ def default_config() -> dict:
                 "binary": "osv-scanner",
                 "offline_db_dir": "",
                 "max_db_bytes": 2147483648,
+                # Budget for hashing the offline DB into the artefact's
+                # identity record: files are hashed smallest-first until the
+                # budget is spent; anything left is counted, not hashed, and
+                # the record says so.  0 disables DB hashing entirely.
+                "db_digest_max_bytes": 134217728,
                 "timeout_sec": 120,
             },
             "semgrep": {
@@ -1161,6 +1167,12 @@ def default_config() -> dict:
             # "off" leaves the manifest's network: denied convention-only.
             "network_isolation": "auto",
             "container_image": "secaudit-analyzers:latest",
+            # Image-ID pin (sha256:<64 hex>, as `docker image inspect
+            # --format {{.Id}} <image>` prints) for the analyzer sidecar:
+            # a rebuilt or substituted image that no longer matches is
+            # refused loudly instead of run silently; empty = floating tag
+            # (allowed, but warned about every run that uses the sidecar).
+            "container_image_digest": "",
             "ai": {"allow_remote": False},
         },
         "ai": {

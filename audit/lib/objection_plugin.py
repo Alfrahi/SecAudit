@@ -2040,6 +2040,11 @@ def scan_apk(
         "offline": is_offline,
         "source": source_kind,
         "objection_version": obj_version,
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest (shallow str->str; empty versions are omitted).
+        "tool_versions": C.provenance_tool_versions(
+            (("objection", obj_version),),
+        ),
         # Bare file name, like every other plugin artefact: full host paths
         # (usernames, layout) must not persist into CI-compared artefacts.
         "apk": apk_path.name,

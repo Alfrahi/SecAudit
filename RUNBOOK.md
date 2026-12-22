@@ -94,10 +94,12 @@ fix delivery. Process one batch like this:
 1. Review the pending `pip` + `github-actions` PRs. A `python-pins` PR must
    carry the matching `pyproject.toml` bump in the same change (the pin sets
    mirror the venv by hand; `TestSupplyChainMeta` keeps that true). The
-   grouped PR may also carry `constraints.txt` bumps if Dependabot picks the
-   lock up as a manifest — never merge those blind: fold them into the
-   regeneration check in the next step, so the recorded closure stays a
-   verbatim fresh-venv freeze rather than a hand- or bot-patched list.
+   grouped PR may also carry `constraints.txt` — or `requirements-hashes.txt`
+   — bumps if Dependabot picks one of the lock surfaces up as a manifest;
+   never merge those blind: fold them into the regeneration checks in the
+   next steps, so the recorded closure stays a verbatim fresh-venv freeze
+   and the hashed surface stays a `build_wheelhouse.py` product rather than
+   a hand- or bot-patched list.
 2. **Regenerate `constraints.txt` in the same merge** — the transitive lock
    goes stale whenever a top-level pin moves ahead of it. Procedure (fresh
    venv, never the working `.venv` — the host checkout may carry extra
@@ -114,7 +116,32 @@ fix delivery. Process one batch like this:
    top-level pin moved, the header is the only thing you rewrite by hand —
    the pin list must stay a verbatim `pip freeze` of the fresh closure
    (`test_requirements_pins_mirror_pyproject` fails on any mismatch).
-3. Sanity-check the lock before pushing:
+3. **Regenerate the hashed surface in the same merge** —
+   `requirements-hashes.txt` (artifact SHA-256 per pin) and the wheelhouse
+   it refers to must move with the lock, or the offline high-assurance
+   install path and the lock drift apart
+   (`tests/test_wheelhouse.py` fails on any pin drift):
+
+   ```bash
+   python scripts/build_wheelhouse.py build --dest wheelhouse
+   # writes wheelhouse/manifest.json + rewrites requirements-hashes.txt;
+   # every downloaded artifact is cross-checked against the digest the
+   # index reports for it before anything is recorded
+   python scripts/build_wheelhouse.py verify --wheelhouse wheelhouse/
+   ```
+
+   Then prove the offline install path once:
+
+   ```bash
+   python3 -m venv /tmp/sa-hashcheck && /tmp/sa-hashcheck/bin/pip install \
+       --no-index --find-links wheelhouse/ --require-hashes \
+       -r requirements-hashes.txt
+   ```
+
+   The wheelhouse is platform/interpreter-specific (the hashes cover the
+   artifact set the generating environment resolved); rebuild it on the
+   interpreter/platform class you will install on.
+4. Sanity-check the lock before pushing:
    a. a fresh venv installed with `-c constraints.txt` must freeze back to
       exactly the lock's pin list;
    b. the lock must also resolve on the **lowest** supported interpreter
@@ -133,7 +160,7 @@ fix delivery. Process one batch like this:
       `--dry-run` resolves fully and checks installability without
       installing, so it exercises exactly the resolution CI's constrained
       installs will perform on that leg.
-4. Record the review (date, merged/rejected + reason) in this section's
+5. Record the review (date, merged/rejected + reason) in this section's
    history or the commit message.
 
 Review history — **2026-12-18**: packaging PR #11, certifi PR #9, and
@@ -198,6 +225,12 @@ cp .env.example .env                                   # $EDITOR .env — see be
 `-c constraints.txt` resolves the transitive dependency closure to the locked
 versions (the same constraint every CI install carries); it is regenerated
 monthly with the Dependabot batch — see "Monthly dependency review" above.
+On a host that must install with no network at all, build the hash-validated
+wheelhouse once (networked, same monthly cadence) and install from it:
+`python scripts/build_wheelhouse.py build --dest wheelhouse` then
+`pip install --no-index --find-links wheelhouse/ --require-hashes -r
+requirements-hashes.txt` — see audit/README.md → *Offline hash-validated
+dependency install*.
 
 Always drive everything through the `./sec-audit` wrapper (it is
 `exec .venv/bin/python audit/audit.py "$@"`); the stage modules only import
@@ -550,6 +583,34 @@ not exercise.
 * The local checkout was one commit ahead of the published tip at drill time
   (a type-annotation-only promotion touching no pipeline path), so the drill
   reflects exactly what any machine cloning the repository receives today.
+
+### Secondary toolchain copy (record a mirror, then test the restore)
+
+The release asset is the single tracked anchor; a verified off-host copy is
+the tested resilience path. Keep the two steps separate and do them after a
+drill that already fetched the archive:
+
+1. **Record the copy.** Keep the archive you downloaded (or copy it to an
+   org-internal HTTPS location) and list it as a mirror in
+   `audit/toolchain.json` — `"mirrors": [{"label": "org-copy", "url":
+   "https://…/secaudit-toolchain-2026.12.15.tar.gz"}]`. The entry names a
+   copy of the SAME pinned archive; the digest decides what installs, never
+   the source.
+2. **Test the restore from the copy** (no trust in the primary):
+
+   ```bash
+   # either from a manifest-listed mirror:
+   python3 scripts/fetch_tools.py --mirror org-copy --dest /tmp/tc-restore
+   # or from an ad-hoc HTTPS copy / a local off-host file:
+   python3 scripts/fetch_tools.py --url https://…/secaudit-toolchain-2026.12.15.tar.gz --dest /tmp/tc-restore
+   python3 scripts/fetch_tools.py --archive ~/backups/secaudit-toolchain-2026.12.15.tar.gz --dest /tmp/tc-restore
+   ```
+
+   Every path prints `sha256 verified (<version>)` before extracting; a copy
+   whose bytes differ from the pin is refused with `digest mismatch` and
+   installs nothing (that refusal is exactly the point — record it when a
+   copy fails it). Re-run the restore whenever the toolchain pin is bumped,
+   so the secondary copy and the new anchor move together.
 
 ## 11. Fixed performance host (design record, 2026-12-22)
 

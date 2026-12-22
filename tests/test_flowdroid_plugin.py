@@ -406,6 +406,9 @@ class TestFlowdroidPluginHostContract(unittest.TestCase):
         doc = C.read_json(self.work / "findings.flowdroid.json")
         self.assertEqual(doc["engine"], "flowdroid")
         self.assertTrue(doc["experimental"])
+        # The engine version the fake binary self-reports is forwarded as
+        # engine provenance (and lands in the run manifest via the host).
+        self.assertEqual(res["tool_versions"], {"flowdroid": "fake-1.0"})
         self.assertEqual(doc["confidence_ceiling"], "potential")
         blob = json.dumps(doc)
         self.assertNotIn("ghp_syntheticMultiWordTokenValue12345abcdef", blob)

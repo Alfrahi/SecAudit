@@ -743,22 +743,35 @@ class TestToolchainFetch(unittest.TestCase):
         return match.group(0)
 
     def test_manifest_pins_an_https_release_archive_with_a_digest(self):
-        self.assertEqual(sorted(self.manifest), ["sha256", "url", "version"])
+        self.assertEqual(sorted(self.manifest), ["mirrors", "sha256", "url", "version"])
         self.assertTrue(self.manifest["url"].startswith("https://"))
         self.assertIn("/releases/download/", self.manifest["url"])
         digest = self.manifest["sha256"]
         self.assertEqual(len(digest), 64)
         self.assertEqual(digest, digest.lower())
         int(digest, 16)  # hex
+        # Mirrors are secondary copies of the SAME pinned archive (the
+        # digest, not the source, decides what installs); every listed one
+        # must be HTTPS and labelled.
+        mirrors = self.manifest["mirrors"]
+        self.assertIsInstance(mirrors, list)
+        for entry in mirrors:
+            self.assertTrue(str(entry["url"]).startswith("https://"), entry)
+            self.assertTrue(str(entry["label"]).strip(), entry)
 
     def test_fetch_script_is_fail_closed(self):
         # Digest before extraction, HTTPS-only downloads, and the manifest as
-        # the single source of the pinned archive.
+        # the single source of the pinned archive. The secondary restore
+        # paths (--mirror / --url) are also digest-verified: the manifest
+        # digest is the one trust anchor, whatever the source.
         self.assertIn("toolchain.json", self.fetch_script)
         self.assertIn('startswith("https://")', self.fetch_script)
         self.assertIn("digest mismatch", self.fetch_script)
         self.assertIn("sha256", self.fetch_script)
         self.assertIn("extractall", self.fetch_script)
+        for flag in ("--mirror", "--url", "--archive"):
+            self.assertIn(flag, self.fetch_script, flag)
+        self.assertIn("mutually exclusive", self.fetch_script)
 
     def test_ci_fetches_the_toolchain_in_exactly_the_jobs_that_need_it(self):
         for job in self.TOOLS_JOBS:
@@ -772,6 +785,47 @@ class TestToolchainFetch(unittest.TestCase):
         self.assertRegex(GITIGNORE.read_text(encoding="utf-8"), r"(?m)^tools/$")
         for doc in (README_MD, AGENTS_MD, RUNBOOK_MD):
             self.assertIn("fetch_tools.py", doc.read_text(encoding="utf-8"), doc.name)
+
+
+class TestAnalyzerSidecarProvenance(unittest.TestCase):
+    """The analyzer sidecar's build and runtime provenance.
+
+    Dockerfile.analyzers builds the sidecar (secaudit-analyzers) locally, so
+    its base image is digest-pinned at build time (FROM tag@digest) and the
+    resulting image is pinned at run time by plugins.container_image_digest
+    (the image ID docker reports).  Together they close both mutable-image
+    surfaces: a rebuilt base changes the build, and a rebuilt image is
+    refused at run time until the pin is bumped deliberately.
+    """
+
+    DOCKERFILE = ROOT / "Dockerfile.analyzers"
+    CONFIG = ROOT / "audit" / "config.json"
+
+    def setUp(self):
+        self.text = self.DOCKERFILE.read_text(encoding="utf-8")
+
+    def test_the_base_image_is_digest_pinned_in_every_stage(self):
+        self.assertRegex(self.text, r"(?m)^ARG BASE_IMAGE=\S+$")
+        digest_arg = re.search(r"(?m)^ARG BASE_IMAGE_DIGEST=(sha256:[0-9a-f]{64})$", self.text)
+        self.assertIsNotNone(
+            digest_arg, "BASE_IMAGE_DIGEST must pin a sha256:<64 lowercase hex> index digest")
+        froms = [ln for ln in self.text.splitlines() if ln.startswith("FROM ")]
+        self.assertTrue(froms, "no FROM lines found")
+        for ln in froms:
+            self.assertIn("@${BASE_IMAGE_DIGEST}", ln,
+                          f"stage FROM is not digest-pinned: {ln!r}")
+        # No unpinned FROM survives: every FROM is exactly the pinned ref.
+        for ln in froms:
+            self.assertNotRegex(ln, r"FROM \$\{BASE_IMAGE\}($|\s)", ln)
+
+    def test_the_sidecar_pin_config_surface_exists(self):
+        cfg = json.loads(self.CONFIG.read_text(encoding="utf-8"))
+        self.assertIn("container_image_digest", cfg["plugins"])
+        self.assertIsInstance(cfg["plugins"]["container_image_digest"], str)
+        sys.path.insert(0, str(ROOT / "audit"))
+        from lib.common.config import KNOWN_CONFIG_SCHEMA, default_config
+        self.assertIn("container_image_digest", KNOWN_CONFIG_SCHEMA["plugins"])
+        self.assertIn("container_image_digest", default_config()["plugins"])
 
 
 class TestScriptVenvReexecGuards(unittest.TestCase):

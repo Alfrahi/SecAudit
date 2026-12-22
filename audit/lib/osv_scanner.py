@@ -8,6 +8,7 @@ directory exists and passes the configured disk-footprint measurement gate.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import secrets
@@ -25,6 +26,10 @@ from . import schema as SC
 
 ARTEFACT_NAME = "findings.osv_scanner.json"
 DEFAULT_MAX_DB_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+# Digest budget for the offline-DB identity record (128 MiB): DBs up to this
+# size are hashed whole; larger ones are hashed smallest-first and the
+# record discloses the truncation.
+DEFAULT_DB_DIGEST_MAX_BYTES = 128 * 1024 * 1024
 DEFAULT_TIMEOUT_SEC = 120
 MAX_STDOUT_BYTES = 16 * 1024 * 1024
 
@@ -78,6 +83,17 @@ def osv_scanner_bin(cfg: C.Config | dict | None = None) -> str | None:
     return found
 
 
+def db_digest_max_bytes(cfg: C.Config | dict | None) -> int:
+    """Resolve ``analyzers.osv_scanner.db_digest_max_bytes`` (0 disables DB hashing)."""
+    raw = _section(cfg).get("db_digest_max_bytes", DEFAULT_DB_DIGEST_MAX_BYTES)
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_DB_DIGEST_MAX_BYTES
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return DEFAULT_DB_DIGEST_MAX_BYTES
+
+
 def _offline_db_limits(cfg: C.Config | dict | None) -> tuple[str, int, int]:
     sec = _section(cfg)
     db_dir = str(sec.get("offline_db_dir") or "").strip()
@@ -118,11 +134,20 @@ def measure_offline_db(
     db_dir: str | Path,
     *,
     max_bytes: int = DEFAULT_MAX_DB_BYTES,
+    digest_max_bytes: int = DEFAULT_DB_DIGEST_MAX_BYTES,
 ) -> dict[str, Any]:
     """Measure the local OSV offline database and enforce the footprint gate.
 
     Raises ``OsvScannerStageError`` when the directory is unconfigured,
     missing, empty, or exceeds ``max_bytes``.
+
+    Within ``digest_max_bytes`` (0 disables hashing entirely) the walk also
+    hashes the DB files — smallest first, so the identity record covers as
+    many files as the budget allows — and folds them into a deterministic
+    tree digest over the sorted ``(relative path, sha256)`` pairs.  Files
+    the budget does not cover are counted, not hashed, and the record says
+    so (``digest_truncated``): a truncated digest is a partial identity,
+    never a claim to have fingerprinted the whole DB.
     """
     raw = str(db_dir or "").strip()
     if not raw:
@@ -142,10 +167,14 @@ def measure_offline_db(
 
     total_bytes = 0
     file_count = 0
+    hashed: list[tuple[str, str]] = []
+    hashed_bytes = 0
+    digest_truncated = False
     for root, dirs, files in os.walk(path, followlinks=False):
-        # Do not traverse symlinks out of the measured DB tree.
-        dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
-        for fname in files:
+        # Deterministic order for both the gate and the digest: symlinked
+        # directories are still excluded from traversal.
+        dirs[:] = sorted(d for d in dirs if not (Path(root) / d).is_symlink())
+        for fname in sorted(files):
             fpath = Path(root) / fname
             if fpath.is_symlink():
                 continue
@@ -153,14 +182,29 @@ def measure_offline_db(
                 st = fpath.stat()
             except OSError:
                 continue
+            size = int(st.st_size)
             file_count += 1
-            total_bytes += int(st.st_size)
+            total_bytes += size
             if total_bytes > max_bytes:
                 raise OsvScannerStageError(
                     f"OSV offline database exceeds measurement gate "
                     f"({total_bytes} > {max_bytes} bytes)",
                     outcome="unavailable",
                 )
+            if digest_max_bytes <= 0:
+                continue
+            if hashed_bytes + size <= digest_max_bytes:
+                try:
+                    hashed.append(
+                        (fpath.relative_to(path).as_posix(), C.sha256_file(fpath)))
+                    hashed_bytes += size
+                except OSError:
+                    # A file that cannot be read is not covered by the
+                    # digest — the record must disclose the gap, not imply
+                    # a whole-tree fingerprint.
+                    digest_truncated = True
+            else:
+                digest_truncated = True
 
     if file_count == 0 or total_bytes == 0:
         raise OsvScannerStageError(
@@ -168,12 +212,29 @@ def measure_offline_db(
             outcome="unavailable",
         )
 
-    return {
+    out: dict[str, Any] = {
         "path": str(path),
         "files": file_count,
         "bytes": total_bytes,
         "max_bytes": max_bytes,
     }
+    if digest_max_bytes <= 0:
+        out["digest_disabled"] = True
+        return out
+    if hashed:
+        tree = hashlib.sha256()
+        for rel, fdigest in sorted(hashed):
+            tree.update(rel.encode("utf-8", errors="replace"))
+            tree.update(b"\0")
+            tree.update(fdigest.encode("ascii"))
+            tree.update(b"\0")
+        out["digest"] = {
+            "sha256": tree.hexdigest(),
+            "files": len(hashed),
+            "bytes": hashed_bytes,
+        }
+    out["digest_truncated"] = digest_truncated
+    return out
 
 
 def _severity_from_vuln(vuln: dict) -> tuple[str, float | None]:
@@ -376,9 +437,17 @@ def scan_apk(
     db_dir, max_bytes, timeout = _offline_db_limits(c)
     if _timeout_cap is not None:
         timeout = max(1, min(int(timeout), int(_timeout_cap)))
-    db_stats = measure_offline_db(db_dir, max_bytes=max_bytes)
+    db_stats = measure_offline_db(
+        db_dir, max_bytes=max_bytes, digest_max_bytes=db_digest_max_bytes(c))
 
     binary = osv_scanner_bin(c)
+    # When the analyzer sidecar route runs the engine, capture the image's
+    # immutable identity up front so the artefact can record exactly what
+    # executed (never re-resolved after the fact).
+    container_identity: dict[str, str] | None = (
+        C.analyzer_container_identity(c)
+        if binary and binary.startswith("docker:") else None
+    )
     if not binary:
         raise OsvScannerStageError(
             "osv-scanner binary not found on PATH "
@@ -539,12 +608,13 @@ def scan_apk(
         # forwards into the run manifest (shallow str->str; empty values are
         # omitted).  The version was probed before the scan and charged
         # against the same budget; the DB identity itself (path footprint,
-        # file count, byte size) is the offline_db block above.
-        "tool_versions": {
-            k: v for k, v in (
-                ("osv-scanner", scanner_version),
-            ) if v
-        },
+        # file count, byte size, bounded tree digest) is the offline_db
+        # block above, and a container-routed run records the sidecar's
+        # image reference and immutable image ID.
+        "tool_versions": C.provenance_tool_versions(
+            (("osv-scanner", scanner_version),),
+            container=container_identity,
+        ),
         "findings": findings,
         "assessment": AC.assessment_block(base, apk=apk_path, cfg=c),
         "generated_at": C.now_iso(),

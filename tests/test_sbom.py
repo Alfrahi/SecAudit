@@ -848,6 +848,69 @@ class TestOsvScannerPlugin(unittest.TestCase):
             self.assertEqual(res["status"], "unavailable")
             self.assertEqual(res["returncode"], 0)
 
+    def test_offline_db_digest_identity_is_bounded_and_honest(self):
+        # The DB identity record folds each file's SHA-256 into a
+        # deterministic tree digest, smallest-first, within the digest
+        # budget; whatever the budget does not cover is counted, not hashed,
+        # and the record discloses the truncation instead of claiming a
+        # whole-DB fingerprint.
+        from lib import osv_scanner as OS
+
+        (self.db_dir / "small.zip").write_bytes(b"S" * 100)
+        (self.db_dir / "large.zip").write_bytes(b"L" * 4096)
+        # setUp already placed maven.zip (16 bytes): three files, all hashed.
+        stats = OS.measure_offline_db(self.db_dir, max_bytes=1 << 20)
+        digest = stats["digest"]
+        self.assertRegex(digest["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(digest["files"], 3)
+        self.assertEqual(digest["bytes"], 16 + 100 + 4096)
+        self.assertFalse(stats["digest_truncated"])
+
+        # The tree digest is stable across calls and orderings.
+        again = OS.measure_offline_db(self.db_dir, max_bytes=1 << 20)
+        self.assertEqual(again["digest"]["sha256"], digest["sha256"])
+
+        # A budget too small for the large file hashes only the two smaller
+        # ones (smallest first) and marks the record truncated.
+        part = OS.measure_offline_db(self.db_dir, max_bytes=1 << 20, digest_max_bytes=512)
+        self.assertEqual(part["digest"]["files"], 2)
+        self.assertEqual(part["digest"]["bytes"], 16 + 100)
+        self.assertTrue(part["digest_truncated"])
+
+        # A budget that excludes every file records an honest "nothing
+        # hashed" instead of a fake digest.
+        none = OS.measure_offline_db(self.db_dir, max_bytes=1 << 20, digest_max_bytes=1)
+        self.assertNotIn("digest", none)
+        self.assertTrue(none["digest_truncated"])
+
+        # digest_max_bytes=0 disables hashing entirely and says so.
+        off = OS.measure_offline_db(self.db_dir, max_bytes=1 << 20, digest_max_bytes=0)
+        self.assertTrue(off["digest_disabled"])
+        self.assertNotIn("digest", off)
+
+        # A single mutated byte in one DB file changes the tree digest.
+        original = (self.db_dir / "small.zip").read_bytes()
+        (self.db_dir / "small.zip").write_bytes(b"X" * 100)
+        mutated = OS.measure_offline_db(self.db_dir, max_bytes=1 << 20)
+        self.assertNotEqual(mutated["digest"]["sha256"], digest["sha256"])
+        (self.db_dir / "small.zip").write_bytes(original)
+
+    def test_missing_binary_after_db_gate_reports_unavailable_without_crashing(self):
+        # A valid DB with no osv-scanner binary resolves the binary to None;
+        # the container-identity capture (which strings off the resolved
+        # reference) must never dereference that None.
+        from lib import osv_scanner as OS
+
+        with mock.patch.object(OS, "osv_scanner_bin", return_value=None):
+            with self.assertRaises(OS.OsvScannerStageError) as ctx:
+                OS.scan_apk(
+                    self.apk,
+                    cfg={"analyzers": {"osv_scanner": {
+                        "enabled": True, "offline_db_dir": str(self.db_dir)}}},
+                    workdir=self.work,
+                )
+        self.assertEqual(ctx.exception.outcome, "unavailable")
+
     def test_osv_scanner_runs_offline_writes_canonical_findings_and_redacts(self):
         import subprocess
         from lib import osv_scanner as OS

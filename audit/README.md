@@ -265,6 +265,71 @@ bootstrapped via `./scripts/setup_analyzers.sh`, or built via
 optional for building universal APKs from `.aab` app bundles (`aab.py`).
 The pipeline never downloads or installs one.
 
+The optional **analyzer sidecar** (`secaudit-analyzers`, built from
+`Dockerfile.analyzers`, used when rizin / osv-scanner / syft are absent from
+PATH) is pinned on two layers. At build time the base image is digest-pinned
+(`ARG BASE_IMAGE` + `ARG BASE_IMAGE_DIGEST`; every stage's `FROM` is
+`tag@sha256:…`, so a rebuild resolves byte-exact base layers or fails). At
+run time `plugins.container_image_digest` pins the image ID
+(`docker image inspect --format '{{.Id}}' <image>`): a rebuilt or substituted
+image that no longer matches the pin is **refused** with a loud warning, a
+malformed pin refuses the route the same way (a typo can never degrade into a
+floating image), and an unpinned sidecar works as before but warns once per
+run whenever it is actually used — set the pin to the printed image ID to
+silence it deliberately. Both pin surfaces must be bumped deliberately
+(rebuild → read the new ID → update `plugins.container_image_digest` in both
+`audit/config.json` and `default_config()`). Whichever plugins run through
+the sidecar record its identity — the image reference and the immutable
+image ID — in their artefact's `tool_versions`, which the run manifest
+forwards: a report can name the exact image that executed the analyzer,
+just as the MobSF stage names its engine.
+
+### Offline hash-validated dependency install (wheelhouse)
+
+Beside the normal pinned install (`pip install -r requirements.txt -r
+requirements-dev.txt -c constraints.txt`, unchanged) the repository carries
+a *high-assurance* surface for offline installs:
+`requirements-hashes.txt` records, for every pin of the `constraints.txt`
+closure, the SHA-256 of the exact artifact it resolved to, and
+`scripts/build_wheelhouse.py` builds and verifies the wheelhouse those
+hashes refer to:
+
+```bash
+# once, networked — regenerate monthly together with the lock (RUNBOOK):
+python scripts/build_wheelhouse.py build --dest wheelhouse
+
+# from then on, fully offline — every artifact digest-verified by pip:
+pip install --no-index --find-links wheelhouse/ \
+    --require-hashes -r requirements-hashes.txt
+
+# verify an existing wheelhouse without installing anything (offline):
+python scripts/build_wheelhouse.py verify --wheelhouse wheelhouse/
+```
+
+`--require-hashes` makes pip refuse any artifact whose digest is not the
+recorded one — a same-version republish or a mirror swap that a
+name==version lock still accepts cannot install. `verify` fails on a
+tampered or missing artifact, an unknown file in the directory, a lying
+manifest, a hash-less pin, and any version drift between the hashed lock
+and `constraints.txt` (the parity is also pinned by
+`tests/test_wheelhouse.py`). The wheelhouse directory is git-ignored and
+platform/interpreter-specific; the hashed lock is tracked like every other
+pin file.
+
+### Toolchain mirrors (secondary restore copies)
+
+`audit/toolchain.json` may list secondary copies of the SAME pinned archive
+under `"mirrors"` (`[{"label": …, "url": "https://…"}]`). The digest stays
+the single trust anchor: `scripts/fetch_tools.py --mirror LABEL` (or
+`--url https://…` for an ad-hoc copy, or `--archive FILE` for a local one)
+verifies against the same pinned `sha256` before anything is extracted, so
+a mirror can *restore* the toolchain when the primary release is gone but
+can never *redefine* it. A mirror URL that is not HTTPS is refused, an
+unknown mirror label fails closed, and the source flags are mutually
+exclusive. Record an off-host copy of a release asset as a mirror entry
+after the fresh-clone drill (RUNBOOK §10) so the restore path is tested,
+not just documented.
+
 ### Upgrading the fetched toolchain (drift response)
 
 `tools/` is never hand-patched or partially re-vendored. The only source is
@@ -689,6 +754,12 @@ machine-specific absolute paths.
                "container_image": "secaudit-analyzers:latest",
                // container fallback for the optional analyzer CLIs (see Tools);
                // built from Dockerfile.analyzers, used when a binary is absent
+               "container_image_digest": "",
+               // image-ID pin (sha256:<64 hex>, as `docker image inspect
+               // --format {{.Id}} <image>` prints) for the analyzer sidecar:
+               // a rebuilt or substituted image that no longer matches is
+               // refused loudly instead of run silently; empty = floating
+               // tag (allowed, but warned about whenever the sidecar is used)
                "ai": { "allow_remote": false } },   // AI triage remote-endpoint gate
 
   "ai":     { "enabled": false,        // experimental: also needs SECAUDIT_EXPERIMENTAL=1
@@ -4085,7 +4156,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2861 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2930 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4245,7 +4316,12 @@ snapshot, not a live resolution: it goes stale as the top-level pins move
 ahead of it, which is why the parity test
 (`test_requirements_pins_mirror_pyproject`) fails on any version mismatch
 between the requirement files and the lock, and why regeneration is a
-documented monthly step rather than an automatic one.
+documented monthly step rather than an automatic one. Because a
+name==version lock still accepts a same-version republish, the tracked
+`requirements-hashes.txt` records the artifact SHA-256 of every pin (the
+offline `--require-hashes` install path documented under *Tools* →
+*Offline hash-validated dependency install*), and `tests/test_wheelhouse.py`
+fails when the hashed pin set drifts from the lock.
 `TestSupplyChainMeta` in `tests/test_lint_config.py` pins all of this.
 
 `.github/SECURITY.md` states the

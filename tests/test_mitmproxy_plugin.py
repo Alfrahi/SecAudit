@@ -684,6 +684,7 @@ class TestMitmproxyPlugin(unittest.TestCase):
             self.assertIn("secaudit-mitm-decode-", child_env["HOME"])
             self.assertEqual(child_env["HOME"], child_env["XDG_CONFIG_HOME"])
             self.assertEqual(res["mitmproxy_version"], "12.3.1")
+            self.assertEqual(res["tool_versions"], {"mitmproxy": "12.3.1"})
             self.assertEqual(res["findings"][0]["rule_id"], "MITM-CLEARTEXT-TRAFFIC")
 
         # Timeout terminates process tree cleanly

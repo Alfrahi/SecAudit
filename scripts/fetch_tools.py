@@ -11,7 +11,18 @@ Usage:
     python scripts/fetch_tools.py                  # download the pinned release asset
     python scripts/fetch_tools.py --archive FILE   # verify + install a local copy
                                                    # (offline bootstrap; no network)
+    python scripts/fetch_tools.py --mirror LABEL   # download from a manifest-listed
+                                                   # secondary copy (same archive)
+    python scripts/fetch_tools.py --url URL        # download from an ad-hoc HTTPS copy
     python scripts/fetch_tools.py --dest DIR       # install under another root
+
+The digest in audit/toolchain.json is the single trust anchor: every source
+(the pinned URL, a manifest-listed mirror, an ad-hoc --url copy, or a local
+--archive file) is verified against that one digest, so a secondary copy can
+restore the toolchain after the primary release disappears but can never
+substitute different content. Mirrors are declared in the manifest's
+"mirrors" list ([{"label": ..., "url": "https://..."}], same archive bytes;
+typically an off-host copy recorded after the fresh-clone drill).
 
 Release assets on a private repository need a token: set
 SECAUDIT_TOOLCHAIN_TOKEN (in CI this is secrets.GITHUB_TOKEN).
@@ -50,6 +61,23 @@ def _load_manifest(path: Path) -> dict:
     for key in ("version", "url", "sha256"):
         if not isinstance(manifest.get(key), str) or not manifest[key]:
             sys.exit(f"error: manifest {path} is missing a non-empty '{key}' string")
+    mirrors = manifest.get("mirrors", [])
+    if not isinstance(mirrors, list):
+        sys.exit(f"error: manifest {path}: 'mirrors' must be a list")
+    seen_labels: set[str] = set()
+    for entry in mirrors:
+        if not isinstance(entry, dict):
+            sys.exit(f"error: manifest {path}: every mirror must be an object")
+        label = str(entry.get("label") or "").strip()
+        url = str(entry.get("url") or "").strip()
+        if not label or not url:
+            sys.exit(
+                f"error: manifest {path}: every mirror needs a non-empty 'label' and 'url'")
+        if label in seen_labels:
+            sys.exit(f"error: manifest {path}: duplicate mirror label {label!r}")
+        seen_labels.add(label)
+        if not url.startswith("https://"):
+            sys.exit(f"error: manifest {path}: mirror {label!r} is not HTTPS: {url}")
     return manifest
 
 
@@ -62,15 +90,32 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _redact_url_userinfo(url: str) -> str:
+    """A URL safe to echo to output: any ``user:password@`` authority is masked.
+
+    An ad-hoc ``--url`` copy may carry credentials in its authority
+    component; the request needs them, the console line does not.  The
+    host[:port] part is reused verbatim from the raw netloc (last ``@``
+    separates userinfo) so IPv6 brackets and ports survive untouched.
+    """
+    from urllib.parse import urlsplit, urlunsplit
+    parts = urlsplit(url)
+    if "@" not in (parts.netloc or ""):
+        return url
+    host_port = parts.netloc.rpartition("@")[2]
+    return urlunsplit((parts.scheme, f"[REDACTED]@{host_port}",
+                       parts.path, parts.query, parts.fragment))
+
+
 def _download(url: str, dest: Path) -> None:
     """Download the archive over HTTPS (token-authenticated when configured)."""
     if not url.startswith("https://"):
-        sys.exit(f"error: refusing non-HTTPS toolchain URL: {url}")
+        sys.exit(f"error: refusing non-HTTPS toolchain URL: {_redact_url_userinfo(url)}")
     headers = {"User-Agent": "secaudit-fetch-tools/1.0", "Accept": "application/octet-stream"}
     token = os.environ.get("SECAUDIT_TOOLCHAIN_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    print(f"downloading {url}")
+    print(f"downloading {_redact_url_userinfo(url)}")
     try:
         with urlopen(Request(url, headers=headers)) as resp, dest.open("wb") as out:
             total = 0
@@ -116,16 +161,40 @@ def _extract(archive: Path, dest: Path) -> Path:
     return tools
 
 
+def _mirror_url(manifest: dict, label: str, manifest_path: Path) -> str:
+    """The URL of a manifest-listed mirror, failing closed on an unknown label."""
+    mirrors = manifest.get("mirrors") or []
+    for entry in mirrors:
+        if str(entry.get("label") or "").strip() == label:
+            return str(entry["url"]).strip()
+    known = ", ".join(sorted(str(e.get("label") or "").strip()
+                             for e in mirrors if isinstance(e, dict))) or "(none listed)"
+    sys.exit(
+        f"error: no toolchain mirror labelled {label!r} in {manifest_path} "
+        f"(known: {known}) - the pinned primary URL remains the default source")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Verify then install the pinned toolchain; exit non-zero on any failure."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--archive", type=Path, default=None,
                         help="verify and install this local archive instead of downloading")
+    parser.add_argument("--mirror", default=None, metavar="LABEL",
+                        help="download from the manifest mirror with this label "
+                             "(the digest pin still decides whether it installs)")
+    parser.add_argument("--url", default=None, metavar="URL",
+                        help="download from this HTTPS URL instead of the pinned one "
+                             "(ad-hoc secondary copy; the digest pin still decides "
+                             "whether it installs)")
     parser.add_argument("--dest", type=Path, default=ROOT,
                         help="installation root (default: the repository root)")
     parser.add_argument("--manifest", type=Path, default=MANIFEST,
                         help="toolchain manifest to verify against")
     args = parser.parse_args(argv)
+
+    chosen = [flag for flag in (args.archive, args.mirror, args.url) if flag is not None]
+    if len(chosen) > 1:
+        sys.exit("error: --archive, --mirror and --url are mutually exclusive - pick one source")
 
     manifest = _load_manifest(args.manifest)
     expected = manifest["sha256"].lower()
@@ -139,10 +208,16 @@ def main(argv: list[str] | None = None) -> int:
         source = args.archive
         print(f"verifying local archive {source}")
     else:
+        if args.mirror is not None:
+            url = _mirror_url(manifest, args.mirror, args.manifest)
+        elif args.url is not None:
+            url = args.url.strip()
+        else:
+            url = manifest["url"]
         fd, tmpname = tempfile.mkstemp(prefix="secaudit-toolchain-", suffix=".tar.gz")
         os.close(fd)
         tmp = source = Path(tmpname)
-        _download(manifest["url"], source)
+        _download(url, source)
 
     try:
         actual = _sha256(source)

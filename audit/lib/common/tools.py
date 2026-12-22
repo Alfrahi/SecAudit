@@ -5,6 +5,7 @@ import os
 import re
 import zipfile
 from pathlib import Path
+from typing import Iterable
 
 from .config import Config
 
@@ -278,6 +279,17 @@ DEFAULT_ANALYZER_CONTAINER_IMAGE = "secaudit-analyzers:latest"
 _CONTAINER_IMAGE_RE = None
 _CONTAINER_PATH_RE = None
 
+# The only digest shape the sidecar pin accepts: image IDs are sha256 and a
+# canonical lowercase form keeps comparisons unambiguous (mirrors the MobSF
+# engine pin).
+_ANALYZER_DIGEST_RE = None
+
+# Floating-image and digest-pin warnings already emitted in this process, so
+# a sidecar resolved once per plugin per scan cannot spam the console.  The
+# sets are keyed by the offending value; tests clear them directly.
+_FLOATING_IMAGE_WARNED: set[str] = set()
+_DIGEST_PROBLEM_WARNED: set[str] = set()
+
 
 def _is_safe_image_ref(image: str) -> bool:
     import re
@@ -327,18 +339,102 @@ def analyzer_container_image(cfg: Config | dict | None = None) -> str:
     return image
 
 
-def has_analyzer_container(cfg: Config | dict | None = None) -> str | None:
-    """Return the sidecar image name when Docker is available and the image exists locally."""
+def _analyzer_digest_re():
+    global _ANALYZER_DIGEST_RE
+    if _ANALYZER_DIGEST_RE is None:
+        import re
+        _ANALYZER_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+    return _ANALYZER_DIGEST_RE
+
+
+def _plugins_section(cfg: Config | dict | None) -> dict:
+    """The ``plugins`` section as a dict, or {} for any malformed value.
+
+    ``validate_config`` only warns about a wrong-typed section, so every
+    read must guard by shape itself instead of assuming the validator
+    rejected the file.
+    """
+    from .. import common as C
+    plugins = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else {})).get("plugins")
+    return plugins if isinstance(plugins, dict) else {}
+
+
+def analyzer_container_digest(cfg: Config | dict | None = None) -> str:
+    """The ``plugins.container_image_digest`` pin, normalised, or "".
+
+    A bare hex string is accepted and prefixed with ``sha256:``; anything
+    that is not ``sha256:<64 lowercase hex digits>`` returns "" — an unusable
+    digest is never built into a broken reference
+    (:func:`analyzer_container_digest_problem` names that case separately).
+    The pin is the *image ID* (``docker image inspect --format {{.Id}}``) of
+    the locally built sidecar: the analyzer container is not pulled from a
+    registry, so a registry-style RepoDigest cannot pin it.
+    """
+    plugins_sec = _plugins_section(cfg)
+    raw = str(plugins_sec.get("container_image_digest") or "").strip()
+    if not raw:
+        return ""
+    candidate = raw if ":" in raw else f"sha256:{raw}"
+    return candidate if _analyzer_digest_re().match(candidate) else ""
+
+
+def analyzer_container_digest_problem(cfg: Config | dict | None = None) -> str:
+    """Why ``plugins.container_image_digest`` is unusable, or "" when unset or valid.
+
+    Distinguishes a malformed value from an unset one so a typo cannot
+    suppress the floating-image warning by looking like a pin.
+    """
+    plugins_sec = _plugins_section(cfg)
+    raw = str(plugins_sec.get("container_image_digest") or "").strip()
+    if not raw:
+        return ""
+    candidate = raw if ":" in raw else f"sha256:{raw}"
+    if _analyzer_digest_re().match(candidate):
+        return ""
+    if ":" in raw and not raw.startswith("sha256:"):
+        return f"unsupported algorithm ({raw.split(':', 1)[0]}) - only sha256 is supported"
+    return "expected sha256:<64 lowercase hex digits>"
+
+
+def _resolve_analyzer_container(
+    cfg: Config | dict | None = None,
+) -> tuple[str | None, str | None]:
+    """Resolve the sidecar against Docker: ``(image_ref, image_id)`` or ``(None, None)``.
+
+    One ``docker image inspect`` decides availability exactly as before.  On
+    top of it, the digest pin is enforced here — the single point every
+    container-route consumer goes through — so the pin's verdicts cannot
+    diverge between callers:
+
+    * a malformed pin refuses the route with a loud warning (a typo must
+      never degrade into a floating image);
+    * a well-formed pin that does not match the inspected image ID refuses
+      the route with a loud warning (a rebuilt or substituted image can
+      never run silently under a stale pin);
+    * no pin warns once per process while the *floating* sidecar is
+      actually used, naming the config key and the command that prints the
+      value to pin.
+    """
     from .. import common as C
     image = analyzer_container_image(cfg)
     if not image:
-        return None
+        return None, None
     is_custom = image != DEFAULT_ANALYZER_CONTAINER_IMAGE
     docker_bin = C.which("docker")
     if not docker_bin:
         if is_custom:
             C.warn(f"plugins.container_image={image!r} configured, but 'docker' is not on PATH")
-        return None
+        return None, None
+
+    problem = analyzer_container_digest_problem(cfg)
+    if problem:
+        raw = str(_plugins_section(cfg).get("container_image_digest") or "").strip()
+        if raw not in _DIGEST_PROBLEM_WARNED:
+            _DIGEST_PROBLEM_WARNED.add(raw)
+            C.warn(f"plugins.container_image_digest={raw!r} is unusable ({problem}) - "
+                   "refusing the analyzer container route until the pin is fixed or removed")
+        return None, None
+
     try:
         res = C.subprocess.run(
             [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
@@ -346,16 +442,91 @@ def has_analyzer_container(cfg: Config | dict | None = None) -> str | None:
             text=True,
             timeout=5,
         )
-        if res.returncode == 0 and (res.stdout or "").strip():
-            return image
-        if is_custom:
-            detail = (res.stderr or res.stdout or "").strip()[:160]
-            C.warn(f"plugins.container_image={image!r} unavailable ({detail or 'image not found'})")
+        if res.returncode != 0 or not (res.stdout or "").strip():
+            if is_custom:
+                detail = (res.stderr or res.stdout or "").strip()[:160]
+                C.warn(f"plugins.container_image={image!r} unavailable ({detail or 'image not found'})")
+            return None, None
+        image_id = (res.stdout or "").strip()
     except Exception as exc:
         if is_custom:
             C.warn(f"plugins.container_image={image!r} check failed: {exc}")
+        return None, None
+
+    pin = analyzer_container_digest(cfg)
+    if pin and not image_id.startswith(pin):
+        if image_id not in _FLOATING_IMAGE_WARNED:
+            _FLOATING_IMAGE_WARNED.add(image_id)
+            C.warn(f"plugins.container_image_digest={pin!r} does not match the installed "
+                   f"{image!r} image (id {image_id}) - refusing the analyzer container route; "
+                   "rebuild the image and update the pin deliberately")
+        return None, None
+    if not pin and image not in _FLOATING_IMAGE_WARNED:
+        _FLOATING_IMAGE_WARNED.add(image)
+        C.warn(f"analyzer sidecar {image!r} is not digest-pinned - set "
+               "plugins.container_image_digest to the image ID printed by "
+               f"`docker image inspect --format {{{{.Id}}}} {image}` "
+               "so a rebuilt image cannot run silently")
+    return image, image_id
+
+
+def has_analyzer_container(cfg: Config | dict | None = None) -> str | None:
+    """Return the sidecar image name when Docker is available and the image exists locally.
+
+    A configured digest pin is enforced here: an unusable pin, or one that
+    does not match the installed image, refuses the route (None) with a loud
+    warning instead of silently running a floating image.
+    """
+    ref, _image_id = _resolve_analyzer_container(cfg)
+    return ref
+
+
+def analyzer_container_identity(cfg: Config | dict | None = None) -> dict[str, str] | None:
+    """Engine-provenance record for a run that went through the sidecar route.
+
+    Returns ``{"analyzer_container": <image ref>, "analyzer_container_id":
+    <image ID>}`` when the configured sidecar resolves under Docker (the
+    same resolution — and the same digest-pin enforcement —
+    :func:`has_analyzer_container` applies), and ``None`` when the route is
+    unused or refused.  Adapters merge this into the artefact's
+    ``tool_versions`` so the run manifest records the immutable identity of
+    the image that actually executed the analyzer.
+    """
+    ref, image_id = _resolve_analyzer_container(cfg)
+    if not ref or not image_id:
         return None
-    return None
+    return {"analyzer_container": ref, "analyzer_container_id": image_id}
+
+
+def provenance_tool_versions(
+    pairs: Iterable[tuple[str, object]] | None,
+    container: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Build the shallow ``{str: str}`` engine-provenance record an artefact carries.
+
+    The plugin host forwards exactly this shape into ``run_manifest.json``
+    (and drops everything else), so adapters build it here once: empty or
+    absent engine versions are omitted — an absent key reads as "not
+    measured" rather than an empty-string version — non-bool scalars are
+    coerced, keys are normalized, and the result is sorted so the record is
+    byte-stable across runs.  ``container`` is the mapping
+    :func:`analyzer_container_identity` returns for a run that executed
+    through the analyzer sidecar; its identity keys ride alongside the
+    engine versions.
+    """
+    out: dict[str, str] = {}
+    for key, value in pairs or ():
+        k = str(key or "").strip()
+        if not k or isinstance(value, bool):
+            continue
+        text = str(value).strip() if value is not None else ""
+        if text:
+            out[k] = text
+    for k, v in (container or {}).items():
+        ks, vs = str(k or "").strip(), str(v or "").strip()
+        if ks and vs:
+            out[ks] = vs
+    return {k: out[k] for k in sorted(out)}
 
 
 def docker_analyzer_run_cmd(

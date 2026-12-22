@@ -1029,6 +1029,12 @@ def scan_apk(
         )
 
     binary = rizin_bin(c)
+    # When the analyzer sidecar route runs the engine, capture the image's
+    # immutable identity up front so the artefact can record exactly what
+    # executed (never re-resolved after the fact).
+    container_identity: dict[str, str] | None = (
+        C.analyzer_container_identity(c) if binary.startswith("docker:") else None
+    )
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     total_budget = float(timeout_sec(c))
     if _timeout_cap is not None and _timeout_cap > 0:
@@ -1124,6 +1130,13 @@ def scan_apk(
         "offline": True,
         "license_note": PLUGIN_LICENSE_NOTE,
         "rizin_version": meta.get("rizin_version", ""),
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest: the engine version plus, when the analyzer sidecar
+        # executed the engine, the image reference and immutable image ID.
+        "tool_versions": C.provenance_tool_versions(
+            (("rizin", meta.get("rizin_version")),),
+            container=container_identity,
+        ),
         "skipped_thirdparty_libs": extract_stats.get("libraries_skipped_thirdparty", 0),
         "metadata": meta,
         "counts": counts,

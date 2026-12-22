@@ -374,7 +374,15 @@ def plugin_readiness_summary(cfg: C.Config | dict | None = None) -> list[dict[st
             ):
                 container_img = C.has_analyzer_container(c)
                 if container_img:
-                    resolved = f"docker:{container_img} ({default_bin})"
+                    # The pin state is part of the readiness fact: a floating
+                    # sidecar can be rebuilt under the same tag, so the row
+                    # says which posture the analyzer would run under.
+                    posture = (
+                        "digest-pinned"
+                        if C.analyzer_container_digest(c)
+                        else "floating tag"
+                    )
+                    resolved = f"docker:{container_img} ({default_bin}, {posture})"
             cli_status = "installed" if resolved else "missing"
             cli_path = resolved or str(default_bin or name)
 

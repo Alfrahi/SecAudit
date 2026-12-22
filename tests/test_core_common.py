@@ -1935,5 +1935,153 @@ def _completed(stdout: str):
     return r
 
 
+class TestAnalyzerContainerProvenance(unittest.TestCase):
+    """The analyzer sidecar's digest pin and recorded identity.
+
+    The sidecar is built locally, so the pin is the image ID
+    (``docker image inspect --format {{.Id}}``), not a registry RepoDigest.
+    The resolution helpers enforce it in one place: a malformed pin refuses
+    the container route loudly (a typo must never degrade into a floating
+    image), a pin that does not match the installed image refuses the route,
+    and an unpinned sidecar warns once per process while it is actually
+    used.  Every container-route consumer resolves through the same call, so
+    the recorded provenance ({analyzer_container, analyzer_container_id})
+    always describes the image that really executed.
+    """
+
+    IMAGE = "secaudit-analyzers:latest"
+    ID = "sha256:" + "ab" * 32
+
+    def setUp(self):
+        from lib.common import tools as TOOLS
+        TOOLS._FLOATING_IMAGE_WARNED.clear()
+        TOOLS._DIGEST_PROBLEM_WARNED.clear()
+
+    def _docker(self, image_id: str = ""):
+        """Patch docker discovery + inspect for an offline test."""
+        return (
+            mock.patch.object(C, "which", side_effect=lambda n: "/usr/bin/docker" if n == "docker" else None),
+            mock.patch.object(
+                C.subprocess, "run",
+                return_value=_completed(image_id + "\n") if image_id else _completed(""),
+            ),
+        )
+
+    def test_digest_normalization_accepts_bare_hex_and_canonical_form(self):
+        pin = "a" * 64
+        self.assertEqual(C.analyzer_container_digest({"plugins": {"container_image_digest": pin}}),
+                         f"sha256:{pin}")
+        self.assertEqual(
+            C.analyzer_container_digest({"plugins": {"container_image_digest": f"sha256:{pin}"}}),
+            f"sha256:{pin}")
+        self.assertEqual(C.analyzer_container_digest({"plugins": {"container_image_digest": ""}}), "")
+        self.assertEqual(C.analyzer_container_digest({}), "")
+        # Wrong algorithm, wrong length and uppercase are unusable (empty),
+        # never silently built into a broken reference.
+        self.assertEqual(C.analyzer_container_digest({"plugins": {"container_image_digest": "md5:" + "a" * 32}}), "")
+        self.assertEqual(C.analyzer_container_digest({"plugins": {"container_image_digest": "sha256:xyz"}}), "")
+        self.assertEqual(C.analyzer_container_digest({"plugins": {"container_image_digest": "A" * 64}}), "")
+
+    def test_digest_problem_names_malformed_pins_but_not_unset(self):
+        self.assertEqual(C.analyzer_container_digest_problem({}), "")
+        self.assertEqual(
+            C.analyzer_container_digest_problem({"plugins": {"container_image_digest": "sha256:" + "a" * 64}}), "")
+        problem = C.analyzer_container_digest_problem({"plugins": {"container_image_digest": "md5:abc"}})
+        self.assertIn("unsupported algorithm", problem)
+        problem = C.analyzer_container_digest_problem({"plugins": {"container_image_digest": "nothex"}})
+        self.assertIn("expected sha256", problem)
+
+    def test_identity_and_availability_agree_on_a_pinned_matching_image(self):
+        w, r = self._docker(self.ID)
+        cfg = {"plugins": {"container_image": self.IMAGE,
+                           "container_image_digest": self.ID}}
+        with w, r:
+            self.assertEqual(C.has_analyzer_container(cfg), self.IMAGE)
+            identity = C.analyzer_container_identity(cfg)
+        self.assertEqual(identity, {"analyzer_container": self.IMAGE,
+                                    "analyzer_container_id": self.ID})
+
+    def test_mismatched_pin_refuses_the_route_and_warns(self):
+        w, r = self._docker("sha256:" + "cd" * 32)
+        cfg = {"plugins": {"container_image": self.IMAGE,
+                           "container_image_digest": self.ID}}
+        with mock.patch.object(C, "warn") as warn, w, r:
+            self.assertIsNone(C.has_analyzer_container(cfg))
+            self.assertIsNone(C.analyzer_container_identity(cfg))
+        self.assertTrue(warn.called)
+        self.assertIn("does not match", warn.call_args[0][0])
+
+    def test_malformed_pin_refuses_the_route_and_never_floats(self):
+        w, r = self._docker(self.ID)
+        cfg = {"plugins": {"container_image": self.IMAGE,
+                           "container_image_digest": "md5:abc"}}
+        with mock.patch.object(C, "warn") as warn, w, r as inspect_run:
+            self.assertIsNone(C.has_analyzer_container(cfg))
+        self.assertTrue(warn.called)
+        self.assertIn("unusable", warn.call_args[0][0])
+        # The refusal must not be a silent fallback into the floating image:
+        # the inspect call is never reached with a malformed pin.
+        self.assertFalse(inspect_run.called)
+
+    def test_floating_sidecar_warns_once_per_process_while_used(self):
+        w, r = self._docker(self.ID)
+        cfg = {"plugins": {"container_image": self.IMAGE}}
+        with mock.patch.object(C, "warn") as warn, w, r:
+            self.assertEqual(C.has_analyzer_container(cfg), self.IMAGE)
+            self.assertEqual(C.has_analyzer_container(cfg), self.IMAGE)
+        self.assertEqual(warn.call_count, 1)
+        self.assertIn("not digest-pinned", warn.call_args[0][0])
+
+    def test_pinned_sidecar_does_not_emit_the_floating_warning(self):
+        w, r = self._docker(self.ID)
+        cfg = {"plugins": {"container_image": self.IMAGE,
+                           "container_image_digest": self.ID}}
+        with mock.patch.object(C, "warn") as warn, w, r:
+            self.assertEqual(C.has_analyzer_container(cfg), self.IMAGE)
+        warn.assert_not_called()
+
+    def test_absent_image_stays_unavailable_and_quiet_for_the_default(self):
+        w, r = self._docker("")
+        with mock.patch.object(C, "warn") as warn, w, r:
+            self.assertIsNone(C.has_analyzer_container({"plugins": {}}))
+        warn.assert_not_called()
+
+    def test_identity_is_none_when_the_route_is_unused(self):
+        # No docker at all, no custom image: provenance stays None instead
+        # of inventing an identity.
+        with mock.patch.object(C, "which", return_value=None):
+            self.assertIsNone(C.analyzer_container_identity({"plugins": {}}))
+            self.assertIsNone(C.analyzer_container_identity(
+                {"plugins": {"container_image": ""}}))
+
+    def test_malformed_plugins_section_fails_closed_without_crashing(self):
+        # validate_config only warns about a wrong-typed section, so the
+        # digest helpers must guard by shape themselves: a garbage plugins
+        # value reads as "no pin configured", never as a resolver crash.
+        for bad in ("garbage", 7, True, ["a"], {"plugins": None}):
+            cfg = bad if isinstance(bad, dict) else {"plugins": bad}
+            self.assertEqual(C.analyzer_container_digest(cfg), "")
+            self.assertEqual(C.analyzer_container_digest_problem(cfg), "")
+            self.assertEqual(C.analyzer_container_image(cfg), C.DEFAULT_ANALYZER_CONTAINER_IMAGE)
+            with mock.patch.object(C, "which", return_value=None):
+                self.assertIsNone(C.has_analyzer_container(cfg))
+                self.assertIsNone(C.analyzer_container_identity(cfg))
+
+    def test_provenance_tool_versions_shape(self):
+        rec = C.provenance_tool_versions(
+            (("engine", "1.2.3"), ("empty", ""), ("flag", True), (None, "x")),
+            container={"analyzer_container": self.IMAGE, "analyzer_container_id": self.ID},
+        )
+        self.assertEqual(
+            rec,
+            {"analyzer_container": self.IMAGE, "analyzer_container_id": self.ID,
+             "engine": "1.2.3"},
+        )
+        # Sorted keys keep the record byte-stable across runs.
+        self.assertEqual(list(rec), sorted(rec))
+        self.assertEqual(C.provenance_tool_versions(None), {})
+        self.assertEqual(C.provenance_tool_versions((("e", ""),)), {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -9,12 +9,21 @@
 #
 # Build: docker build -f Dockerfile.analyzers -t secaudit-analyzers:latest .
 
+# The base image is digest-pinned so every rebuild starts from byte-exact
+# layers: BASE_IMAGE_DIGEST must be the multi-arch index digest of the
+# BASE_IMAGE tag (resolve with
+#   docker buildx imagetools inspect <tag>
+# or the registry manifest API) and is bumped deliberately together with the
+# tag. An override that changes the tag without the digest fails the build
+# (the FROM reference becomes invalid) rather than silently pulling a
+# floating base.
 ARG BASE_IMAGE=alpine:3.21
+ARG BASE_IMAGE_DIGEST=sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
 
 # ---------------------------------------------------------------------------
 # Stage 1: Fetch & verify standalone CLI binaries (osv-scanner, syft)
 # ---------------------------------------------------------------------------
-FROM ${BASE_IMAGE} AS cli-builder
+FROM ${BASE_IMAGE}@${BASE_IMAGE_DIGEST} AS cli-builder
 
 ARG OSV_SCANNER_VERSION=2.7.1
 ARG OSV_SCANNER_SHA256_AMD64=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
@@ -52,7 +61,7 @@ RUN apk add --no-cache ca-certificates curl tar \
 # - amd64: extract only bin/rizin from the verified static release (avoids ~570MB of unused rz-*)
 # - arm64: upstream has no Linux arm64 static release, so build only binrz/rizin/rizin from source
 # ---------------------------------------------------------------------------
-FROM ${BASE_IMAGE} AS rizin-builder
+FROM ${BASE_IMAGE}@${BASE_IMAGE_DIGEST} AS rizin-builder
 
 ARG RIZIN_VERSION=0.9.1
 ARG RIZIN_SHA256_AMD64=9102249a9f0b6319c5334a2e5cf8d9cc3f2035e1d3def027c41f6a90f647e8cf
@@ -109,7 +118,7 @@ RUN apk add --no-cache binutils ca-certificates curl tar xz \
 # ---------------------------------------------------------------------------
 # Stage 3: Minimal non-root Alpine runtime image (~141MB total)
 # ---------------------------------------------------------------------------
-FROM ${BASE_IMAGE}
+FROM ${BASE_IMAGE}@${BASE_IMAGE_DIGEST}
 
 COPY --from=cli-builder /out/bin/ /usr/local/bin/
 COPY --from=rizin-builder /out/bin/ /usr/local/bin/

@@ -114,7 +114,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2861 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2930 passed,
   9 skipped (~5 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -548,6 +548,23 @@ discrepancy and fix the right doc — don't silently pick one.
   fails on a key present on only one side, an undocumented value difference, or
   a recorded divergence that stopped differing. Deliberate divergences belong in
   that script's `INTENTIONAL_DIVERGENCES` table **with a reason**.
+- Provenance pins are fail-closed, not advisory. The analyzer sidecar is
+  pinned twice: `Dockerfile.analyzers` pins its base image by digest
+  (`ARG BASE_IMAGE_DIGEST`; every `FROM` is `tag@sha256:…`), and
+  `plugins.container_image_digest` pins the built image's ID —
+  `_resolve_analyzer_container()` in `lib/common/tools.py` refuses the
+  container route on a mismatched or malformed pin (loud warning, never a
+  silent float) and warns once per run while an unpinned sidecar is used.
+  Container-routed plugin runs record `analyzer_container` +
+  `analyzer_container_id` in the artefact's `tool_versions`; adapters build
+  that record with `C.provenance_tool_versions()` (empty versions are
+  omitted — absence reads as "not measured"). `audit/toolchain.json` may
+  list `"mirrors"`; `fetch_tools.py --mirror/--url/--archive` all verify
+  against the same pinned `sha256`, so a secondary copy restores the
+  toolchain but can never redefine it. `requirements-hashes.txt` mirrors
+  `constraints.txt` pin-for-pin with artifact SHA-256s — regenerate both
+  together monthly (`scripts/build_wheelhouse.py`, `tests/test_wheelhouse.py`
+  fails on pin drift).
 - Every text that reaches a report passes through `common.redact()` (and
   `report_render.redact_finding()` deep-redacts finding fields regardless of
   `rule_id`). New secret-shaped patterns belong in `common._redact_patterns`,

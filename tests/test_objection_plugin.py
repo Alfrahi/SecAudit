@@ -330,6 +330,11 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
 
         res = OBJ.scan_apk(self.apk, wd, cfg=self._cfg())
         self.assertTrue(res["offline"])
+        # Engine provenance rides the artefact in the forwarded str->str
+        # shape; a transcript-sourced run has no version probe, and an
+        # unknown version is honestly absent rather than an empty string.
+        expected_tv = {"objection": res["objection_version"]} if res["objection_version"] else {}
+        self.assertEqual(res["tool_versions"], expected_tv)
         self.assertEqual(
             res["commands_run"],
             [

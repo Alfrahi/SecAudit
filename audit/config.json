@@ -130,6 +130,7 @@
       "binary": "osv-scanner",
       "offline_db_dir": "",
       "max_db_bytes": 2147483648,
+      "db_digest_max_bytes": 134217728,
       "timeout_sec": 120
     },
     "semgrep": {
@@ -262,6 +263,7 @@
     "inherit_env": false,
     "network_isolation": "auto",
     "container_image": "secaudit-analyzers:latest",
+    "container_image_digest": "",
     "ai": {
       "allow_remote": false
     }
