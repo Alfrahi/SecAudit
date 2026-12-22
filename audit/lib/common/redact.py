@@ -178,12 +178,18 @@ _redact_patterns = [
     # balanced expression and the call's closing parenthesis rather than to the
     # first quote/space.  The receiver is optional (the lookbehind accepts the
     # start of a snippet as well as `editor.`), because truncated evidence can
-    # begin at the method name.
+    # begin at the method name.  Between the quoted key and the separator
+    # comma, stray non-comma/non-parenthesis characters are tolerated: byte
+    # corruption or truncation can leave duplicated or partial tokens there
+    # (e.g. `putString("api_key"api_key", "…")`), and the value after the
+    # separator stays a real credential even when its key argument is mangled.
     (
         re.compile(
             r"(?i)((?<![A-Za-z0-9_$])"
             r"(?:putStringSet|putString|putInt|putLong|putFloat|putBoolean|putBytes)"
-            r"\s*\(\s*[\"'][^\"']*" + _SINK_KEY_NAMES + r"[^\"']*[\"']\s*,\s*)"
+            r"\s*\(\s*[\"'][^\"']*" + _SINK_KEY_NAMES + r"[^\"']*[\"']"
+            r"(?:[^,()])*?"
+            r"\s*,\s*)"
             r"(" + _sink_expr(2) + r")"
             r"(\s*\))"
         ),

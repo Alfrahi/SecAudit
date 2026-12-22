@@ -1,0 +1,83 @@
+name: mutation-campaign
+
+# Scheduled seeded parser/plugin mutation campaign. Deliberately separate
+# from CI: like pip-audit, this workflow runs weekly and on demand and never
+# gates pushes or pull requests (ci.yml's core jobs own the push/PR path,
+# which carries the small always-on mutation subset in tests/adversarial/
+# test_mutation_harness.py instead).
+#
+# The campaign runs every registered parser target (tests/adversarial/
+# targets.py) with per-mutation subprocess isolation and resource limits, and
+# uploads the measured summary (mutations run, wall clock per family,
+# conforming/violating split) as a workflow artefact on red runs too. A
+# violation fails the job; the fix workflow is: fix the parser gap, commit
+# the minimised crash seed the run wrote (tests/adversarial/crashes/), and
+# let test_crash_seeds.py guard it permanently.
+#
+# The scale below is the measured first-run scale (9000 subprocess-isolated
+# mutations, ~165 ms/mutation measured locally, roughly 25 minutes of
+# runner time). It is a starting point chosen after measurement, not a
+# claim about the campaign's ultimate depth; raise it when runner budget
+# allows and record the new measurement with the change.
+
+on:
+  schedule:
+    # Sundays 03:41 UTC, offset from the pip-audit (Monday 05:17) and
+    # device-smoke (nightly) schedules.
+    - cron: "41 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      mutations:
+        description: "Mutations per target"
+        required: false
+        default: "500"
+      seed:
+        description: "Campaign seed string"
+        required: false
+        default: "scheduled-campaign"
+
+permissions:
+  contents: read
+
+jobs:
+  campaign:
+    name: Parser mutation campaign (seeded, subprocess-isolated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the pinned runtime dependencies
+        # The campaign targets are pure-Python (no apktool/jadx/apksigner
+        # needed), so the pinned runtime requirements are sufficient;
+        # requirements-dev.txt is installed anyway so the suite's lint-gate
+        # tests (which the campaign does not run, but a follow-up suite run
+        # might) see their pins, and -c constraints.txt resolves the
+        # transitive closure exactly like CI's install does.
+        run: |
+          python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
+
+      - name: Run the seeded mutation campaign (measured summary, blocking)
+        run: |
+          python scripts/mutate_artifacts.py \
+            --mutations "${{ github.event.inputs.mutations || '500' }}" \
+            --seed "${{ github.event.inputs.seed || 'scheduled-campaign' }}" \
+            --isolate process \
+            --out reports/mutation-campaign.json
+
+      - name: Upload the measured summary
+        # Always upload, red or green: the summary is the campaign's receipt
+        # (what ran, how long it took, what it found). Fixture-scoped path,
+        # never a bare reports/ sweep.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mutation-campaign-summary
+          path: reports/mutation-campaign.json
+          if-no-files-found: warn

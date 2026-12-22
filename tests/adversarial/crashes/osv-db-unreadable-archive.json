@@ -1,0 +1,31 @@
+{
+ "detail": "a compressed offline OSV database whose container headers declared an unsupported extract version raised NotImplementedError out of the archive open; the scanner now records an invalid database health verdict instead",
+ "environment": {
+  "platform": "linux",
+  "python": "3.13.16"
+ },
+ "expectation": "ok",
+ "family": "osv",
+ "history": [
+  {
+   "behavior": "a compressed offline OSV database whose container headers declared an unsupported extract version raised NotImplementedError out of the archive open; the scanner now records an invalid database health verdict instead",
+   "observed": "2026-12-22"
+  },
+  {
+   "behavior": "input now replays within the target's contract",
+   "resolved": "2026-12-22"
+  }
+ ],
+ "id": "osv-db-unreadable-archive",
+ "input": {
+  "data": "UEsDBBQAAAAIACIell1u/VW+2wAAAG4BAAAYAAAATWF2ZW4vT1NWLVNFRUQtMDAwMS5qc29uZU7NagMhEL7vUwxzThbTY67tHkMOlkIpOVidTaVRFzUhEvbd65glpfQgM/P9eusArcEt4F6+reUwvKyFEBtcVTydnVOxMCmLz1+UrQZlLjaFWGAMESoGiciAoYm8Ia9Lc6pxJJ2Jcz86gFt9gJPS3+pIFWs3IOmQSsrkuGGnLuTZzIxXjnWog+vpqtx0op57tif7yRNZNjcxRuWPlJampavCuUwtYnjey3f5OuyW7Fpbi/Kv4WGplPU5BnPW7ee46UUvcCHn1T/1aK934dMf4X0eusfBa10O3fwDUEsBAhQD/wAAAAgAIh6WXW79Vb7bAAAAbgEAABgAAAAAAAAAAAAAAIABAAAAAE1hdmVuL09TVi1TRUVELTAwMDEuanNvblBLBQYAAAAAAQABAEYAAAARAQAAAAA=",
+  "encoding": "base64",
+  "input_name": "osvdb.zip",
+  "size_bytes": 365
+ },
+ "invariant": "no_silent_clean",
+ "minimization": "seed constructed to the exact recorded shape (unsupported extract version in the central directory) rather than rng-minimised, so the regression input is self-describing",
+ "minimized": false,
+ "schema_version": "1.0",
+ "target": "osv.query_offline_db"
+}

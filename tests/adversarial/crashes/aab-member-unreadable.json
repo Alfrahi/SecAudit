@@ -1,0 +1,31 @@
+{
+ "detail": "a mutated AAB member (unsupported compression/encrypted flag bits) raised archive-internal exceptions (NotImplementedError/RuntimeError) out of the bounded reader instead of its documented ValueError",
+ "environment": {
+  "platform": "linux",
+  "python": "3.13.16"
+ },
+ "expectation": "handled:ValueError",
+ "family": "aab",
+ "history": [
+  {
+   "behavior": "a mutated AAB member (unsupported compression/encrypted flag bits) raised archive-internal exceptions (NotImplementedError/RuntimeError) out of the bounded reader instead of its documented ValueError",
+   "observed": "2026-12-22"
+  },
+  {
+   "behavior": "input now replays within the target's contract",
+   "resolved": "2026-12-22"
+  }
+ ],
+ "id": "aab-member-unreadable",
+ "input": {
+  "data": "UEsDBBQAAAAIAJsdll1bugrsLgAAACwAAAAhAAAAYmFzZS9tYW5pZmVzdC9BbmRyb2lkTWFuaWZlc3QueG1s49KS4shNzMtMSy0uUZITYi9ITM5OTE+VEk7Oz9VLrUjMLchJ1StOTU1JLCgAAFBLAwQUAAAACACbHZZdvKXH6RMAAABwAAAAFAAAAGJhc2UvZGV4L2NsYXNzZXMuZGV4S0mt4DIwNmXABQqIEMelBhsAAFBLAwQUAAAACACbHZZdQBxLrlQAAADFAAAAHQAAAGJhc2UvbGliL2FybTY0LXY4YS9saWJzZWVkLnNvq3f1cWNiZGSAAWaG7QwIHgI4YLAdGJiAKjmBLG4kuTNALAHETEAMMocDymcEm42qThCJz4hEC6GohIKczKTi1NQUveJ8Bga9lMq84spcCF1SxAAAUEsDBBQAAAAIAJsdll2viy4RogAAAMsAAAAaAAAAYmFzZS9hc3NldHMvd3d3L2luZGV4Lmh0bWx1jk8LgjAcQO/7FGOnggj/l0IHJYXwuCDqMub2U5eiMqeQ0XeP8NzxwXvwQO6HyVCjVVdtCB8Ua+BFdphkCwWQ+RwKr7DhIB0elGSLRFnhE35jIloFnWEjCA2GRH8C/EHxZOpeq4Ub1XcRToBr0Hi1VzhwW4TgFr60Sqf2nmhsWKtmYKv0mxvAki745ZHbhSNQnF/i7EHT9BzfqB0k92tK0RdQSwMEFAAAAAgAmx2WXSQyqbAWAAAAFAAAACoAAABCVU5ETEUtTUVUQURBVEEvY29tLkFUQS9jb20uZXhhbXBsZS5zZWVkL25vdGVzLnR4dCtOTU1RSCrNS8lJVchNLUlMSSxJBABQSwECFAMUAAAACACbHZZdW7oK7C4AAAAsAAAAIQAAAAAAAAAAAAAAgAEAAAAAYmFzZS9tYW5pZmVzdC9BbmRyb2lkTWFuaWZlc3QueG1sUEsBAhQDFAAAAAgAmx2WXbylx+kTAAAAcAAAABQAAAAAAAAAAAAAAIABbQAAAGJhc2UvZGV4L2NsYXNzZXMuZGV4UEsBAhQDFAAAAAgAmx2WXUAcS65UAAAAxQAAAB0AAAAAAAAAAAAAAIABsgAAAGJhc2UvbGliL2FybTY0LXY4YS9saWJzZWVkLnNvUEsBAhQDFAAAAAgAmx2WXa+LLhGiAAAAywAAABoAAAAAAAAAAAAAAIABQQEAAGJhc2UvYXNzZXRzL3d3dy9pbmRleC5odG1sUEsBAhQDFAAAAAgAmx2WXSQyqbAWAAAAFAAAACoAAAAAAAAAAAAAAIABGwIAAEJVTkRMRS1NRVRBREFUQS9jb20uZXhhbXBsZS5zZWVkL25vdGVzLnR4dFBLBQYAAAAABQAFAHwBAAB5AgAAAAA=",
+  "encoding": "base64",
+  "input_name": "input.aab",
+  "size_bytes": 1043
+ },
+ "invariant": "exception_contract",
+ "minimization": "input already minimal (no span removal kept the failure path)",
+ "minimized": false,
+ "schema_version": "1.0",
+ "target": "aab.extract_aab"
+}

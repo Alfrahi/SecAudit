@@ -1,0 +1,31 @@
+{
+ "detail": "a structurally valid IPA whose member header declared an unsupported compression method raised NotImplementedError out of the bounded reader instead of its documented ValueError",
+ "environment": {
+  "platform": "linux",
+  "python": "3.13.16"
+ },
+ "expectation": "handled:ValueError",
+ "family": "ipa",
+ "history": [
+  {
+   "behavior": "a structurally valid IPA whose member header declared an unsupported compression method raised NotImplementedError out of the bounded reader instead of its documented ValueError",
+   "observed": "2026-12-22"
+  },
+  {
+   "behavior": "input now replays within the target's contract",
+   "resolved": "2026-12-22"
+  }
+ ],
+ "id": "ipa-member-unreadable",
+ "input": {
+  "data": "UEsDBBQAAAAIAJsdll3JXmifywAAAAYBAAAeAAAAUGF5bG9hZC9TZWVkQXBwLmFwcC9JbmZvLnBsaXN0SyrIySwuMTC4xsjEzMLKxs7BzsnFHS8g5OzmVJqXkpPqWpGaXFqSmJSTiiTomZKaV5KZlplaFAMT8kvMBaqQgnGDM/KLSsJSi4oz8/OCS4oy89LjBfhhklDxeAExv2DHgoKQosS84gKg+mCgVUWZJZXhwampKUCJeAHh5PxcvdSKxNyCnFS9YqBoYkFBqKGekZ5xkKHRRR5eiBE5OfnlxY5FSZklRYlFlT75iSnFHByiWvY+mdVT5mzasXvfdQYwYGSE0Ax8DKjgBgBQSwMEFAAAAAgAmx2WXZ3nLgzjAAAAIQEAABsAAABQYXlsb2FkL1NlZWRBcHAuYXBwL1NlZWRBcHA7/+vtPx4GBkYGIGBigDAkQBwGBTCpA+M7ALEAAxxklJQUFFvp6xenpqbopVYk5hbkpOqVpBaX6CcWZDIAxQpKS4JLijLz0jWUgCLx2amVSjoKSm5VwUAN3mWWySZJhqnmKUaJZmlKmlzJaekKtgrVCkrJOZmpeSXxxanJRaklSlY4NCjUcjmWlmTkF2VWJZZk5udZKTilJhalFilAVEM45omGyZapxkmmKQZpRhkmWVzF2fE5mWWp8RBFIMcVpBqkGKeaplkkGiYZJXM5ens6ukUFu7q6OIYHG5o5RYa4BnMBAFBLAgQUAAAACACbHZZds42K2f8AAAB0AQAALAAAAFBheWxvYWQvU2VlZEFwcC5hcHAvZW1iZWRkZWQubW9iaWxlcHJvdmlzaW9uVZAxT8MwEIXFmPwK4xHJubIh5KaCJkiVIohEOjBazpFadRzLNqRd+eU4TUvFYNm6+967d1783Fi+OvSafKPzajBLep8tKEEjh1aZbkm3zQt7oKs85bfF27r5qEtitfKB1NvnarMmlAE8WasRoGgKUleb94ZED4DylRK6C8E+AozjmImJyuTQT6CH2g0WXThW0YxFQdaGlsYxs/u/OLHaKhnyNOF7POalCSpo7NEEz2GqxMYZmIkOAwvC75nQehgvTMI/hfYIf1g8cieUYUJK9J51bviy/ooL58TplXAfXPyOPKbP8CD6aROP2MadsjsO5+6kgYuIwxzpep82y9NfUEsDBBQAAAAIAJsdll0qE2p12AAAAEYBAAApAAAAUGF5bG9hZC9TZWVkQXBwLmFwcC9Qcml2YWN5SW5mby54Y3ByaXZhY3mNkMFKxDAQhs/2KWLu7ehNJNultisUyhrY7MFjSEYNm21CErbm7U1dEMSL15nv/+dj2PbzbMkFQzRu3tD75o4SnJXTZn7f0KN4rh/otq3Y7fDSi1e+I96amAg/Pk1jT2gN0HlvEWAQA+HTeBCkdADs9pTQj5T8I8CyLI1cqUa58wpG4MF5DClPpawugUYnTcuZa/svnTLVRqW2umEnzO3+wIO5SJU7pTBG1B0fRfYYGazrQskQZIY/fO+sRZVQDzLJfyVEkOpU/vDDvUkbsXAMrkYMvn3b6gtQSwMEFAAAAAgAmx2WXa+LLhGiAAAAywAAACEAAABQYXlsb2FkL1NlZWRBcHAuYXBwL21haW4uanNidW5kbGV1jk8LgjAcQO/7FGOnggj/l0IHJYXwuCDqMub2U5eiMqeQ0XeP8NzxwXvwQO6HyVCjVVdtCB8Ua+BFdphkCwWQ+RwKr7DhIB0elGSLRFnhE35jIloFnWEjCA2GRH8C/EHxZOpeq4Ub1XcRToBr0Hi1VzhwW4TgFr60Sqf2nmhsWKtmYKv0mxvAki745ZHbhSNQnF/i7EHT9BzfqB0k92tK0RdQSwECFAMUAAAACACbHZZdyV5on8sAAAAGAQAAHgAAAAAAAAAAAAAAgAEAAAAAUGF5bG9hZC9TZWVkQXBwLmFwcC9JbmZvLnBsaXN0UEsBAhQDFAAAAAgAmx2WXZ3nLgzjAAAAIQEAABsAAAAAAAAAAAAAAIABBwEAAFBheWxvYWQvU2VlZEFwcC5hcHAvU2VlZEFwcFBLAQIUAxQAAAAIAJsdll2zjYrZ/wAAAHQBAAAsAAAAAAAAAAAAAACAASMCAABQYXlsb2FkL1NlZWRBcHAuYXBwL2VtYmVkZGVkLm1vYmlsZXByb3Zpc2lvblBLAQIUAxQAAAAIAJsdll0qE2p12AAAAEYBAAApAAAAAAAAAAAAAACAAWwDAABQYXlsb2FkL1NlZWRBcHAuYXBwL1ByaXZhY3lJbmZvLnhjcHJpdmFjeVBLAQIUAxQAAAAIAJsdll2viy4RogAAAMsAAAAhAAAAAAAAAAAAAACAAYsEAABQYXlsb2FkL1NlZWRBcHAuYXBwL21haW4uanNidW5kbGVQSwUGAAAAAAUABQCVAQAAbAUAAAAA",
+  "encoding": "base64",
+  "input_name": "input.ipa",
+  "size_bytes": 1815
+ },
+ "invariant": "exception_contract",
+ "minimization": "input already minimal (no span removal kept the failure path)",
+ "minimized": false,
+ "schema_version": "1.0",
+ "target": "ipa.inspect_ipa"
+}

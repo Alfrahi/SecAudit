@@ -11,6 +11,7 @@ import re
 import shutil
 import tempfile
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -61,12 +62,36 @@ def _read_bounded_zip_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_byte
     if info.file_size > max_bytes:
         raise ValueError(f"{info.filename} exceeds entry size cap ({max_bytes} bytes)")
     buf = bytearray()
-    with zf.open(info, "r") as src:
-        while chunk := src.read(65536):
-            if len(buf) + len(chunk) > max_bytes:
-                raise ValueError(f"{info.filename} exceeded entry size cap during decompression")
-            buf.extend(chunk)
+    try:
+        with zf.open(info, "r") as src:
+            while chunk := src.read(65536):
+                if len(buf) + len(chunk) > max_bytes:
+                    raise ValueError(f"{info.filename} exceeded entry size cap during decompression")
+                buf.extend(chunk)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError) as exc:
+        # A structurally valid archive can still carry an unreadable member
+        # (unsupported compression, patched/encrypted flag bits, corrupt
+        # deflate stream, lying CRC/sizes).  The bounded reader's documented
+        # failure type is ValueError, so every member-level read failure is
+        # normalised to one instead of leaking the archive-internal exception.
+        raise ValueError(f"{info.filename} is not readable: {exc}") from exc
     return bytes(buf)
+
+
+def _open_zip_read(path: Path) -> zipfile.ZipFile:
+    """Open an untrusted zip for reading, normalising unsupported-feature failures.
+
+    Container headers declaring features zipfile cannot decode (a too-new
+    extract version, patched data, encryption) raise ``NotImplementedError`` /
+    ``RuntimeError`` outside zipfile's own ``BadZipFile`` vocabulary.  This
+    parser's documented failure type for malformed input is ``ValueError``, so
+    those are normalised; ``BadZipFile`` (not an archive at all) passes
+    through unchanged.
+    """
+    try:
+        return zipfile.ZipFile(path, "r")
+    except (NotImplementedError, RuntimeError, zlib.error) as exc:
+        raise ValueError(f"{Path(path).name} is not readable: {exc}") from exc
 
 
 def detect_manifest_format(raw: bytes) -> str:
@@ -251,7 +276,7 @@ def extract_aab(
             res = None
         try:
             if res is not None and res.returncode == 0 and apks_out.is_file():
-                with zipfile.ZipFile(apks_out, "r") as zf:
+                with _open_zip_read(apks_out) as zf:
                     if "universal.apk" in zf.namelist():
                         univ_info = zf.getinfo("universal.apk")
                         univ_bytes = _read_bounded_zip_entry(zf, univ_info, AAB_MAX_TOTAL_BYTES)
@@ -291,7 +316,7 @@ def extract_aab(
     os.close(fd_tmp)
     tmp_base = Path(tmp_base_name)
     try:
-        with zipfile.ZipFile(aab, "r") as src_zf, zipfile.ZipFile(
+        with _open_zip_read(aab) as src_zf, zipfile.ZipFile(
             tmp_base, "w", compression=zipfile.ZIP_DEFLATED
         ) as dst_zf:
             for idx, info in enumerate(src_zf.infolist()):

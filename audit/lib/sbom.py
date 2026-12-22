@@ -58,6 +58,7 @@ import time
 import urllib.parse
 import uuid
 import zipfile
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -742,7 +743,7 @@ def fingerprint_dex(
                     deps.append(_marker_dependency(sig, version))
                 if data[:4] == b"dex\n":
                     deps.extend(extract_dex_buildconfigs(data, app_package=app_package))
-    except (zipfile.BadZipFile, OSError) as exc:
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError) as exc:
         coverage["truncated"] = True
         coverage["reason"] = C.redact(f"cannot read DEX entries: {exc}")
         return [], coverage
@@ -1895,8 +1896,16 @@ def _parse_package_resolved(blob: bytes, rel_path: str) -> tuple[list[dict], lis
 def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
     if info.file_size > cap:
         raise ValueError(f"ZIP entry {info.filename!r} exceeds cap ({info.file_size} > {cap})")
-    with zf.open(info, "r") as fh:
-        data = fh.read(cap + 1)
+    try:
+        with zf.open(info, "r") as fh:
+            data = fh.read(cap + 1)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError) as exc:
+        # A structurally valid archive can still carry an unreadable member
+        # (unsupported compression, patched/encrypted flag bits, corrupt
+        # deflate stream, lying CRC/sizes).  The bounded reader's documented
+        # failure type is ValueError, so every member-level read failure is
+        # normalised to one instead of leaking the archive-internal exception.
+        raise ValueError(f"ZIP entry {info.filename!r} is not readable: {exc}") from exc
     if len(data) > cap:
         raise ValueError(f"ZIP entry {info.filename!r} expanded past {cap} bytes")
     return data
@@ -2074,7 +2083,7 @@ def fingerprint_ipa(
                     "identifiers": [purl],
                     "source": "ios-framework",
                 })
-    except (zipfile.BadZipFile, OSError) as exc:
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError) as exc:
         coverage["truncated"] = True
         coverage["reason"] = C.redact(f"cannot read IPA entries: {exc}")
         return [], coverage

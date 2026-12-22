@@ -53,11 +53,12 @@ attacked or probed.
 31. [Disk usage](#disk-usage)
 32. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
 33. [Fixture apps](#fixture-apps)
-34. [Tests](#tests)
-35. [Troubleshooting](#troubleshooting)
-36. [Adding a rule](#adding-a-rule)
-37. [Licensing](#licensing)
-38. [Releases](#releases)
+34. [Parser mutation campaign](#parser-mutation-campaign)
+35. [Tests](#tests)
+36. [Troubleshooting](#troubleshooting)
+37. [Adding a rule](#adding-a-rule)
+38. [Licensing](#licensing)
+39. [Releases](#releases)
 
 Project documentation outside this README: the second-maintainer guide
 ([docs/ONBOARDING.md](../docs/ONBOARDING.md)), the living security-posture
@@ -4010,10 +4011,81 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 .venv/bin/python -m lib.quality_metrics --list-mutants                 # from audit/: metric-oracle mutants
 ```
 
+## Parser mutation campaign
+
+SecAudit's parser surfaces (APK/AAB/IPA archive readers, the AXML/protobuf
+manifest reader, the DEX, ELF and Mach-O parsers, LZ4/XALZ and
+Hermes/IL2CPP/Xamarin metadata readers, the JSON/plugin-output readers and the
+compressed offline OSV database scanner) are covered by a seeded mutation
+campaign in `tests/adversarial/`. It is deliberately **not** a
+coverage-guided fuzzer and adds no dependency: every input is reproducible
+from a seed string, and every input is synthetic (built by
+`tests/adversarial/seeds.py`; never derived from a real application).
+
+The harness mutates each seed with byte-level operators (bit flips,
+truncation, splices, boundary values) plus zip-structure operators (lying
+declared sizes, unsupported compression methods, encrypted/patched flag
+bits, traversal member names, symlink attributes), and enforces an invariant
+set on every mutation:
+
+- the parser either succeeds or raises only its documented failure type
+  (`ValueError`/`OSError`/`zipfile.BadZipFile` for the archive readers) —
+  archive-internal exceptions (`NotImplementedError`, `RuntimeError`,
+  `zlib.error`, CRC/truncation failures) must be normalised by the bounded
+  readers, never escape;
+- a tiny mutated input never makes a bounded parser exceed its wall-clock
+  budget;
+- nothing is created, modified or deleted outside the run's sandbox, and no
+  symlink is created;
+- secret-shaped canary values never appear in parser output or logs inside
+  text the redaction layer's own patterns would mask (the invariant is
+  checked on the output text itself; a mutation that destroys the
+  recognising context — the sink-call shape, the token's word boundary —
+  leaves text the masking contract does not cover, and masking that would
+  require over-masking arbitrary benign literals);
+- decompressed output stays under the decoder caps, and coverage/health
+  verdicts never claim `complete` for malformed evidence.
+
+Scale is split honestly:
+
+- **Every PR** runs a small deterministic subset (six fixed mutation indices
+  per target, in-process, a few seconds) via
+  `tests/adversarial/test_mutation_harness.py` — no opt-in needed, no
+  slowdown.
+- **Full campaigns** run via
+  `python scripts/mutate_artifacts.py --mutations 500 --isolate process
+  --out reports/mutation-campaign.json`: one subprocess per mutation with
+  address-space/CPU/file-size limits (a hang or allocation bomb dies in the
+  worker and is reported as a violation, never wedges the host). The
+  measured full run (18 targets × 500 = 9,000 subprocess-isolated mutations,
+  Python 3.13, Linux) took 1,587 s (~26 min, ≈176 ms per mutation) and found
+  zero violations; that is the scale the weekly scheduled workflow
+  (`.github/workflows/mutation-campaign.yml`) runs. In-process sweeps of the
+  same generator ran 54,000 mutations in ~34 s, which is the cheap way to
+  widen the seed sweep locally.
+- The summary JSON reports exactly what ran (mutations, wall clock per
+  family, conforming/violating split). Scale claims come from that file,
+  never from intent.
+
+A violation fails the campaign (exit 1). The fix workflow: repair the parser
+gap, run with `--minimize-violations` to shrink the input while the violation
+persists, and commit the seed file it writes under
+`tests/adversarial/crashes/` together with the fix — `test_crash_seeds.py`
+then replays every committed seed as a permanent regression test (the seed
+records the recorded expectation, so a regression to the historical
+behaviour fails the suite).
+
+```bash
+python scripts/mutate_artifacts.py --help                     # all knobs
+python scripts/mutate_artifacts.py --families ipa,aab --mutations 200
+python scripts/mutate_artifacts.py --mutations 500 --isolate none   # fast local sweep
+python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
+```
+
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2809 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2861 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

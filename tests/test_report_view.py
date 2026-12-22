@@ -233,10 +233,14 @@ class TestReportEnvelope(_TempConfig):
         self.assertNotIn("report_envelope", doc["metadata"])
 
     def test_envelope_is_identical_across_drivers_in_compact_mode(self):
+        # Deterministic-report mode pins generated_at: the two drivers render
+        # in separate calls, and on the default wall clock a second-boundary
+        # tick between them would flake this comparison.
         apk = _seed_population(self.work, "com.example.envelope5")
+        pinned = C.Config({**C.CONFIG, "report": {"deterministic": True, "source_date_epoch": 1700000000}})
         rendered = json.loads(
-            R.render_app(apk, fmt="json", compact_json=True).path.read_text(encoding="utf-8"))
-        built = R.build_json_report_doc(apk, cfg=C.CONFIG, compact_json=True)
+            R.render_app(apk, fmt="json", compact_json=True, cfg=pinned).path.read_text(encoding="utf-8"))
+        built = R.build_json_report_doc(apk, cfg=pinned, compact_json=True)
         self.assertIn("report", rendered)
         self.assertIn("report", built)
         self.assertEqual(rendered["report"], built["report"])

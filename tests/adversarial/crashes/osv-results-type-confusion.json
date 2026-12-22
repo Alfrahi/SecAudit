@@ -1,0 +1,31 @@
+{
+ "detail": "an OSV querybatch response whose 'results' member held a non-list value (a float from a corrupted document) raised TypeError from parse_osv_results; only real lists are iterated now",
+ "environment": {
+  "platform": "linux",
+  "python": "3.13.16"
+ },
+ "expectation": "ok",
+ "family": "json",
+ "history": [
+  {
+   "behavior": "an OSV querybatch response whose 'results' member held a non-list value (a float from a corrupted document) raised TypeError from parse_osv_results; only real lists are iterated now",
+   "observed": "2026-12-22"
+  },
+  {
+   "behavior": "input now replays within the target's contract",
+   "resolved": "2026-12-22"
+  }
+ ],
+ "id": "osv-results-type-confusion",
+ "input": {
+  "data": "ewogInJlc3VsdHMiOiAzLjUKfQ==",
+  "encoding": "base64",
+  "input_name": "response.json",
+  "size_bytes": 19
+ },
+ "invariant": "exception_contract",
+ "minimization": "seed constructed to the exact recorded shape (non-list 'results' member) rather than rng-minimised, so the regression input is self-describing",
+ "minimized": false,
+ "schema_version": "1.0",
+ "target": "osv.parse_osv_results"
+}

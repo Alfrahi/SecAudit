@@ -6,6 +6,7 @@ import plistlib
 import re
 import stat
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -84,7 +85,7 @@ def is_ipa(path: Path | str) -> bool:
                 norm = name.replace("\\", "/")
                 if norm.startswith("Payload/") and norm.endswith(".app/Info.plist") and norm.count("/") == 2:
                     return True
-    except (OSError, zipfile.BadZipFile):
+    except (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError):
         return False
     return False
 
@@ -108,8 +109,16 @@ def _validate_zip_member(info: zipfile.ZipInfo) -> str | None:
 def _read_member_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, max_bytes: int) -> bytes:
     if info.file_size > max_bytes:
         raise ValueError(f"IPA member {info.filename!r} exceeds cap ({info.file_size} > {max_bytes})")
-    with zf.open(info, "r") as fh:
-        data = fh.read(max_bytes + 1)
+    try:
+        with zf.open(info, "r") as fh:
+            data = fh.read(max_bytes + 1)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError) as exc:
+        # A structurally valid archive can still carry an unreadable member
+        # (unsupported compression, patched/encrypted flag bits, corrupt
+        # deflate stream, lying CRC/sizes).  The bounded reader's documented
+        # failure type is ValueError, so every member-level read failure is
+        # normalised to one instead of leaking the archive-internal exception.
+        raise ValueError(f"IPA member {info.filename!r} is not readable: {exc}") from exc
     if len(data) > max_bytes:
         raise ValueError(f"IPA member uncompressed payload exceeded cap ({max_bytes} bytes)")
     return data
@@ -289,7 +298,16 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
         "skipped_subbundles": [],
     }
 
-    with zipfile.ZipFile(p, "r") as zf:
+    try:
+        zip_ctx = zipfile.ZipFile(p, "r")
+    except (NotImplementedError, RuntimeError, zlib.error) as exc:
+        # A zip-shaped file whose container headers declare unsupported
+        # features (a too-new extract version, patched data, encryption)
+        # raises outside zipfile's BadZipFile vocabulary.  The inspection
+        # failure contract for malformed input is ValueError, so container
+        # level open failures are normalised to match.
+        raise ValueError(f"IPA archive is not readable: {exc}") from exc
+    with zip_ctx as zf:
         infos = zf.infolist()
         if len(infos) > IPA_MAX_ENTRIES:
             raise ValueError(f"IPA entry count {len(infos)} exceeds {IPA_MAX_ENTRIES} cap")
@@ -314,7 +332,14 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
         app_prefix = plist_path[: -len("Info.plist")]
         app_bundle_name = Path(app_prefix[:-1]).name
         plist_blob = _read_member_bounded(zf, by_name[plist_path], IPA_MAX_PLIST_BYTES)
-        parsed = plistlib.loads(plist_blob)
+        try:
+            parsed = plistlib.loads(plist_blob)
+        except Exception as exc:
+            # A truncated or corrupt manifest is malformed input, not a parser
+            # crash: the inspection failure contract for structural problems
+            # elsewhere in this reader is ValueError, so the plist decoder's
+            # own exception type is normalised to match.
+            raise ValueError(f"Info.plist is not a readable property list: {exc}") from exc
         if not isinstance(parsed, dict):
             raise ValueError("Info.plist root must be a dictionary")
         info_plist = parsed

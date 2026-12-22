@@ -20,6 +20,7 @@ import stat
 import time
 import urllib.parse
 import zipfile
+import zlib
 from pathlib import Path
 
 from . import common as C
@@ -868,7 +869,10 @@ def _fetch_vuln_detail(base_url: str, vuln_id: str, timeout: int, max_bytes: int
 
 def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | None = None) -> list[dict]:
     """Convert OSV querybatch results into canonical SCA-OSV findings."""
-    results = data.get("results") or []
+    raw_results = data.get("results")
+    # A mutated or hostile response can put any JSON type in "results" or
+    # "vulns"; only real lists are iterable, anything else degrades to empty.
+    results = raw_results if isinstance(raw_results, list) else []
     findings: list[dict] = []
     seen = set()
     details_map = details_map or {}
@@ -876,7 +880,8 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
     for i, res in enumerate(results):
         if not isinstance(res, dict):
             continue
-        vulns = res.get("vulns") or []
+        raw_vulns = res.get("vulns")
+        vulns = raw_vulns if isinstance(raw_vulns, list) else []
         dep = query_deps[i] if i < len(query_deps) else {}
         dep_name = dep.get("fileName") or "unknown"
         version = dep.get("version")
@@ -895,7 +900,11 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
                 continue
             seen.add(dedupe_key)
 
-            aliases = [str(a).strip() for a in (full_v.get("aliases") or []) if str(a).strip()]
+            raw_aliases = full_v.get("aliases")
+            aliases = [
+                str(a).strip() for a in (raw_aliases if isinstance(raw_aliases, list) else [])
+                if str(a).strip()
+            ]
             if vuln_id not in aliases:
                 aliases.append(vuln_id)
 
@@ -955,7 +964,8 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
             snippet = f"{dep_name} {version}".strip() if version else dep_name
             title = f"{cve} in {dep_name}"
 
-            refs_raw = full_v.get("references") or []
+            raw_refs = full_v.get("references")
+            refs_raw = raw_refs if isinstance(raw_refs, list) else []
             references = []
             for r in refs_raw:
                 if isinstance(r, dict) and r.get("url"):
@@ -1371,7 +1381,7 @@ def query_offline_db(
                     files_scanned += 1
                     total_bytes += len(raw)
                     _process_raw_json(raw, f"{zpath.name}/{zi.filename}")
-        except (zipfile.BadZipFile, OSError) as exc:
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError, zlib.error, EOFError, OSError) as exc:
             # A damaged corpus must not surface as a generic stage failure:
             # recording it as an invalid database keeps the zero-result
             # verdict qualified no matter which archive failed.
@@ -1522,14 +1532,16 @@ def query_batch(
     max_details = int(cfg.get("max_details", DEFAULT_MAX_DETAILS))
 
     data = _fetch_osv(url, {"queries": queries}, timeout, max_bytes)
-    results = data.get("results") or []
+    raw_results = data.get("results")
+    results = raw_results if isinstance(raw_results, list) else []
 
     # Check if minimal ID-only objects were returned, requiring detailed record lookups
     vuln_ids = set()
     needs_detail = False
     for res in results:
         if isinstance(res, dict):
-            for v in res.get("vulns") or []:
+            raw_vulns = res.get("vulns")
+            for v in (raw_vulns if isinstance(raw_vulns, list) else []):
                 if isinstance(v, dict) and v.get("id"):
                     vid = v["id"]
                     vuln_ids.add(vid)

@@ -20,7 +20,13 @@ discrepancy and fix the right doc — don't silently pick one.
   `github-actions` update streams — a Dependabot PR that bumps a requirements file
   must carry the matching `pyproject.toml` bump in the same change, because the two
   pin sets mirror the venv by hand; the parity test in `TestSupplyChainMeta` keeps
-  that true), `workflows/pip-audit.yml` (weekly scheduled + manual-dispatch
+  that true), `workflows/mutation-campaign.yml` (weekly scheduled + manual-dispatch
+  seeded parser mutation campaign over `tests/adversarial/` — deliberately **not**
+  push-gated: the PR gate is the small always-on subset in
+  `test_mutation_harness.py`, the full subprocess-isolated campaign is too slow
+  for every push; blocking on violations, uploads the measured summary
+  artefact on red runs too, least-privilege `contents: read`),
+  `workflows/pip-audit.yml` (weekly scheduled + manual-dispatch
   advisory scan over the venv pin files, the `constraints.txt` transitive
   lock, plus its own scanner pin (self-audit)
   — deliberately **not** push-gated, blocking
@@ -108,7 +114,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2809 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2861 passed,
   9 skipped (~5 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -127,7 +133,11 @@ discrepancy and fix the right doc — don't silently pick one.
   `test_dynamic_driver`, `test_frida_hooks`, `test_inventory_manifest`,
   `test_rules_detections`, `test_rules_repairs`, `test_rule_corpus_samples`,
   `test_report_core`, `test_stage_pipeline`, `test_evidence_findings`,
-  `test_secrets`, `test_fixture_smoke`, `test_suite_meta`), with the suite-count
+  `test_secrets`, `test_fixture_smoke`, `test_suite_meta`), the seeded
+  parser mutation campaign in the `tests/adversarial/` package (always-on
+  PR subset in `test_mutation_harness.py`, committed crash-seed replays in
+  `test_crash_seeds.py`; the harness itself lives in non-test modules, so
+  unittest discovery collects only the two test files), with the suite-count
   helpers in the non-test module `tests/_suite_meta.py`; the class names are
   unchanged, so `-k` selectors keep working across the split.
   Config defaults: `./scripts/check_config_defaults.py` fails the build when

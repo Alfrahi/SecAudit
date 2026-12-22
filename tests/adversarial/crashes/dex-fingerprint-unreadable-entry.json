@@ -1,0 +1,31 @@
+{
+ "detail": "a mutated APK whose classes.dex member carried the encrypted flag could not be decompressed; the fingerprint scan previously escaped the archive-internal exception instead of recording truncated coverage",
+ "environment": {
+  "platform": "linux",
+  "python": "3.13.16"
+ },
+ "expectation": "ok",
+ "family": "dex",
+ "history": [
+  {
+   "behavior": "a mutated APK whose classes.dex member carried the encrypted flag could not be decompressed; the fingerprint scan previously escaped the archive-internal exception instead of recording truncated coverage",
+   "observed": "2026-12-22"
+  },
+  {
+   "behavior": "input now replays within the target's contract",
+   "resolved": "2026-12-22"
+  }
+ ],
+ "id": "dex-fingerprint-unreadable-entry",
+ "input": {
+  "data": "UEsDBBQAAAAIACIell3gRsHnswAAADsBAAALAAAAY2xhc3Nlcy5kZXiNjs0KgkAYRVvPUwyzKojw3xRaKBmEywmiNjLOfOqkmEyTlNG7R7hN6Ozu5Vy4Ah7IsN3ZFN0f/ZTzCxCr7q6pVrIt54R1MqvhSZaY7AYKINI+4E5ugi8s5hVkgXhR4g1+YcIbCa3ObsAVaBJODPAbRXddXZUcmJbXNsQxMAUKj/YYfGbyAOzcFUZhVc4F3eqskT1ko/Q914EhbHCLNTNzi6Mo3Ue7M02SbXSkphefDglFH1BLAQIUAxQAAQAIACIell3gRsHnswAAADsBAAALAAAAAAAAAAAAAACAAQAAAABjbGFzc2VzLmRleFBLBQYAAAAAAQABADkAAADcAAAAAAA=",
+  "encoding": "base64",
+  "input_name": "input.apk",
+  "size_bytes": 299
+ },
+ "invariant": "no_silent_clean",
+ "minimization": "seed constructed to the exact recorded shape (encrypted-flag dex member) rather than rng-minimised, so the regression input is self-describing",
+ "minimized": false,
+ "schema_version": "1.0",
+ "target": "sbom.fingerprint_dex"
+}
