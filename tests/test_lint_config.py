@@ -1177,3 +1177,87 @@ class TestCiJdkPin(unittest.TestCase):
                     line, r"uses: \S+@[0-9a-f]{40}\s+# v\d",
                     f"unpinned action in ci.yml: {line.strip()!r}",
                 )
+
+
+def _readme_prose() -> str:
+    """The README with whitespace normalized, so prose pins assert content
+    and stay insensitive to paragraph rewrapping."""
+    return " ".join(README_MD.read_text(encoding="utf-8").split())
+
+
+class TestDocsMatchImplementation(unittest.TestCase):
+    """Documentation hygiene: the prose describing behaviour and tracked files
+    stays aligned with both — the tracked fixture sidecar population, the
+    runtime budget semantics (warn and mark, never refuse a finished stage),
+    the package metadata (both platforms, static version identity), the inert
+    config keys the validator warns about, and the absence of host-specific
+    timing promises in the opt-in smoke tests."""
+
+    def test_tracked_fixture_sidecars_match_the_documented_count(self):
+        r = subprocess.run(
+            ["git", "ls-files", "apks/"], cwd=ROOT, capture_output=True, text=True, timeout=120
+        )
+        tracked = r.stdout.splitlines()
+        sidecars = sorted(p for p in tracked if p.endswith(".idsig"))
+        apks = sorted(p for p in tracked if p.endswith(".apk"))
+        self.assertEqual(
+            sidecars,
+            [
+                "apks/sec-fixture-clean.apk.idsig",
+                "apks/sec-fixture-obfuscated.apk.idsig",
+                "apks/sec-fixture-vuln.apk.idsig",
+            ],
+        )
+        self.assertIn("apks/sec-fixture-v1only.apk", apks)
+        self.assertNotIn("apks/sec-fixture-v1only.apk.idsig", tracked)
+        # The documented statement names the same population: three sidecars,
+        # and the v1-only fixture carries none.
+        readme = _readme_prose()
+        self.assertIn("`.idsig` sidecars of three of them", readme)
+        self.assertNotIn("and their `.idsig`", readme)
+
+    def test_budget_documentation_describes_warn_and_mark_not_refusal(self):
+        readme = _readme_prose()
+        # A stage that merely finished slower than its budget is never
+        # refused: the deadline cuts work short (timeout), a slow-but-complete
+        # stage records ok with the over-budget warning and budget_exceeded.
+        self.assertNotIn("pipeline refuses stages that exceed", readme)
+        self.assertIn("work the deadline actually cuts short records `timeout`", readme)
+        self.assertIn("never a refusal", readme)
+
+    def test_package_metadata_describes_both_platforms_and_static_version(self):
+        project = _load()["project"]
+        description = project["description"].lower()
+        self.assertIn("android", description)
+        self.assertIn("ios", description)
+        # The release policy: the pyproject version is static package
+        # metadata, not the release identity (releases are CalVer tags), and
+        # bumping it is never a release prerequisite. A non-empty literal must
+        # stay so provenance always has a version to record.
+        self.assertTrue(str(project["version"]).strip())
+        readme = _readme_prose()
+        self.assertIn("static package metadata", readme)
+        self.assertIn("never a release prerequisite", readme)
+        self.assertIn("CalVer-style tags", readme)
+
+    def test_inert_config_keys_are_documented(self):
+        from lib.common.config import INERT_CONFIG_KEYS
+
+        readme = README_MD.read_text(encoding="utf-8")
+        start = readme.index("Five additional keys are accepted")
+        end = readme.index("Two mirror-relationships", start)
+        paragraph = readme[start:end]
+        for section, key in sorted(INERT_CONFIG_KEYS):
+            self.assertIn(f"`{section}.{key}`", paragraph, (section, key))
+        # The quoted warning text matches what the validator actually emits,
+        # and a key with real effect is never listed as inert.
+        self.assertIn("is documented but inert (has no effect)", paragraph)
+        self.assertNotIn("`mobsf.container`", paragraph)
+
+    def test_smoke_docstrings_carry_no_timing_promises(self):
+        smoke = (ROOT / "tests" / "test_fixture_smoke.py").read_text(encoding="utf-8")
+        self.assertRegex(smoke, r"Opt-in via SECAUDIT_SMOKE=1")
+        self.assertNotRegex(
+            smoke, r"~\d+(\.\d+)?\s*(min(ute)?s?|seconds?|ms|milliseconds?)\b",
+            "host-specific timing promises rot; describe the cost structurally instead",
+        )

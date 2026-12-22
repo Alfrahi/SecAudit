@@ -21,7 +21,8 @@ class TestFixtureSmoke(unittest.TestCase):
     reproducibly detects the core vulnerability rule set, keeps negative controls
     silent, and computes a critical non-zero risk score.
 
-    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~1 second.
+    Opt-in via SECAUDIT_SMOKE=1: the run drives the full static pipeline
+    (apktool and jadx), so it is excluded from the fast unit suite by default.
     """
 
     FIXTURE_PATH = ROOT / "apks" / "sec-fixture-vuln.apk"
@@ -144,7 +145,8 @@ class TestCleanFixtureSmoke(unittest.TestCase):
     fixture APK produces minimal findings, zero high or critical severity alerts,
     and a healthy risk rating.
 
-    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~1 second.
+    Opt-in via SECAUDIT_SMOKE=1: the run drives the full static pipeline
+    (apktool and jadx), so it is excluded from the fast unit suite by default.
     """
 
     FIXTURE_PATH = ROOT / "apks" / "sec-fixture-clean.apk"
@@ -332,7 +334,8 @@ class TestCleanDeviceSmoke(unittest.TestCase):
 class TestV1OnlyFixtureSmoke(unittest.TestCase):
     """Integration smoke test against apks/sec-fixture-v1only.apk.
 
-    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~2.2 seconds.
+    Opt-in via SECAUDIT_SMOKE=1: the run drives the full static pipeline
+    (apktool and jadx), so it is excluded from the fast unit suite by default.
     """
 
     FIXTURE_PATH = ROOT / "apks" / "sec-fixture-v1only.apk"
@@ -380,7 +383,8 @@ class TestV1OnlyFixtureSmoke(unittest.TestCase):
 class TestObfuscatedFixtureSmoke(unittest.TestCase):
     """Integration smoke test against apks/sec-fixture-obfuscated.apk.
 
-    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~2.2 seconds.
+    Opt-in via SECAUDIT_SMOKE=1: the run drives the full static pipeline
+    (apktool and jadx), so it is excluded from the fast unit suite by default.
     """
 
     FIXTURE_PATH = ROOT / "apks" / "sec-fixture-obfuscated.apk"

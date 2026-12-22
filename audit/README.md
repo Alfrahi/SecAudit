@@ -851,6 +851,17 @@ machine-specific absolute paths.
 }
 ```
 
+Five additional keys are accepted by the config validator but are
+deliberately inert: `tools.jadx_gui`, `tools.sdkmanager`,
+`device.emulator_noroot`, `frida.spawn_timeout_sec` and `zap.use_system_ca`.
+They are kept for backward compatibility with pre-existing configuration
+files — an operator who sets one gets a warning
+(`'<section>.<key>' is documented but inert (has no effect)`) and no effect
+on any stage. Neither `audit/config.json` nor `default_config()` carries
+them, so they are not part of the drift-checked mirror. Removing one is a
+deliberate, separately documented migration (the key would start warning as
+unknown), never a silent drop.
+
 Two mirror-relationships must be kept in sync when editing:
 
 * `frida.hooks` above and `DEFAULT_HOOKS` inside `dynamic/hooks.py`, re-exported by
@@ -3768,8 +3779,12 @@ versions by id rather than by line numbers that shift with every build.
   above, and the **median** per-stage wall-clock per fixture is written
   together with a UTC `captured_at` and a `host` note (cores/CPU/RAM) so
   numbers stay comparable across hosts and phases.  `config.json` `budgets`
-  are the *enforcement ceiling* — the pipeline refuses stages that exceed
-  them — while the perf baseline is what this host actually took; it is
+  are the *enforcement ceiling* — stages that consume a deadline derive it
+  from their budget and stop starting new work once it is spent, work the
+  deadline actually cuts short records `timeout`, and every stage that
+  merely finishes slower records `ok` with the over-budget warning and
+  `budget_exceeded: true`, never a refusal — while the perf baseline is
+  what this host actually took; it is
   never a gate (`--check` validates only its shape and preserves it across
   both capture directions, like the snapshot preserves `perf`).  After the
   capture the script prints a `flag:` line for every ran stage whose median
@@ -3993,8 +4008,10 @@ synthetic APKs (no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`.
 Tools and JDK are resolved dynamically from the environment (`ANDROID_HOME`,
 `JAVA_HOME`, `PATH`), with a shared debug keystore
 (`audit/fixtures/debug.keystore`) ensuring reproducible builds. All four APKs
-(and their `.idsig`) are tracked, so the suite and the golden-report checks run
-without rebuilding anything.
+are tracked, together with the `.idsig` sidecars of three of them —
+`sec-fixture-v1only.apk` was signed with the v1 (JAR) scheme only and carries
+no `.idsig` — so the suite and the golden-report checks run without rebuilding
+anything.
 
 1. **Vulnerable fixture (`sec-fixture-vuln.apk`):**
    * debuggable, allowBackup, cleartext traffic, user-CA trust anchors
@@ -4156,7 +4173,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2933 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2938 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4435,3 +4452,10 @@ and `audit/toolchain.json` pins; refreshing the toolchain means building the
 archive from a verified tree, attaching the new asset to a release, and
 bumping the manifest digest in the same change.
 
+The `version` in `pyproject.toml` is static package metadata, not the release
+identity: the toolkit is not published to a package index, so no version is
+invented for a release. The tag is the release identity, and the report
+envelope and `run_manifest.json` provenance record the package version
+together with the VCS revision and dirty flag, so the exact source a run
+executed is always identifiable. Bumping the package version is a deliberate
+metadata change in its own right, never a release prerequisite.
