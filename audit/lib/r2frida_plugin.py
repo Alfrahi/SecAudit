@@ -38,6 +38,8 @@ DEFAULT_MAX_FINDINGS = 500
 DEFAULT_TIMEOUT_SEC = 180
 _READ_CHUNK = 65536
 _MAX_STDERR_BYTES = 65536
+# A version banner is a short line; anything longer is not a banner.
+_ENGINE_VERSION_BANNER_MAX_CHARS = 200
 
 PLUGIN_LICENSE_NOTE = (
     "r2frida (MIT) invoked strictly via external radare2 (LGPL-3.0-or-later) "
@@ -338,6 +340,39 @@ def build_frida_uri(
         return f"frida://{norm_mode}/usb//{package}"
     dev = _validate_serial(dev)
     return f"frida://{norm_mode}/usb/{dev}/{package}"
+
+
+def _engine_version(binary: str, cfg: C.Config | dict[str, Any] | None = None) -> str:
+    """Best-effort version banner of the resolved radare2 binary ("" when unavailable).
+
+    One short, offline ``r2 -v`` probe in the same sanitized child
+    environment the scan uses — it never touches a device or a target and
+    never fails the scan: an engine that refuses the flag (or is missing)
+    simply leaves its record empty, which the artefact treats as "not
+    measured" rather than an empty version.  Some r2 builds print the banner
+    on stderr, so both captured streams are consulted, stdout first.  The
+    first line is only recorded when it is plausibly a banner: a version
+    banner is a short human-readable line, so a stream whose first line
+    exceeds the banner bound (e.g. padding emitted before any version text)
+    records "" instead of an arbitrary prefix of unrelated output.
+    """
+    try:
+        res = C.run_bounded(
+            [binary, "-v"],
+            timeout=10,
+            env=_subprocess_env(cfg),
+            max_output_bytes=8192,
+        )
+    except Exception:
+        return ""
+    text = str(getattr(res, "stdout", "") or "").strip()
+    if not text:
+        text = str(getattr(res, "stderr", "") or "").strip()
+    lines = text.splitlines()
+    first = lines[0].strip() if lines else ""
+    if not first or len(first) > _ENGINE_VERSION_BANNER_MAX_CHARS:
+        return ""
+    return first[:80]
 
 
 def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, str]:
@@ -860,6 +895,7 @@ def scan_apk(
         ) from exc
 
     binary = r2frida_bin(c, _repo_root=_repo_root)
+    engine_version = _engine_version(binary, c)
     package = resolve_package(apk_path, base, c)
     sec = _section(c)
     mode = str(sec.get("mode") or "spawn").strip().lower()
@@ -952,6 +988,12 @@ def scan_apk(
         "package": package,
         "offline": True,
         "license_note": PLUGIN_LICENSE_NOTE,
+        "radare2_version": engine_version,
+        # Engine provenance in the shape the plugin host forwards into the
+        # run manifest (shallow str->str; empty versions are omitted).
+        "tool_versions": C.provenance_tool_versions(
+            (("radare2", engine_version),),
+        ),
         "target_uri": target_uri,
         "metadata": meta,
         "counts": counts,

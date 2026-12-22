@@ -379,6 +379,72 @@ class TestR2FridaPlugin(unittest.TestCase):
         self.assertEqual(zero_findings, [])
         self.assertTrue(zero_meta["truncated"])
 
+    def test_engine_version_probe_parses_banner_and_degrades(self):
+        # Banner on stdout — the normal r2 -v placement.
+        script = self.root / "r2-stdout.sh"
+        script.write_text("#!/bin/sh\necho 'radare2 5.9.8 0 @ linux-x86-64 git.5.9.8'\n", encoding="utf-8")
+        script.chmod(0o755)
+        self.assertEqual(R2F._engine_version(str(script), self._cfg()),
+                         "radare2 5.9.8 0 @ linux-x86-64 git.5.9.8")
+
+        # Some r2 builds print the banner on stderr; both streams are consulted.
+        script_err = self.root / "r2-stderr.sh"
+        script_err.write_text("#!/bin/sh\necho 'radare2 5.9.7' >&2\n", encoding="utf-8")
+        script_err.chmod(0o755)
+        self.assertEqual(R2F._engine_version(str(script_err), self._cfg()), "radare2 5.9.7")
+
+        # A silent or failing engine records nothing ("" = not measured).
+        script_silent = self.root / "r2-silent.sh"
+        script_silent.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+        script_silent.chmod(0o755)
+        self.assertEqual(R2F._engine_version(str(script_silent), self._cfg()), "")
+        self.assertEqual(R2F._engine_version(str(self.root / "no-such-binary"), self._cfg()), "")
+
+        # Output whose first line is not a banner-sized line (padding beyond
+        # the probe's retention head cap) is never recorded as a version: an
+        # arbitrary prefix of unrelated output would be dishonest provenance.
+        script_pad = self.root / "r2-padding.sh"
+        script_pad.write_text(
+            "#!/bin/sh\npython3 -c \"print('x' * 20000); print('radare2 5.9.9')\"\n",
+            encoding="utf-8",
+        )
+        script_pad.chmod(0o755)
+        self.assertEqual(R2F._engine_version(str(script_pad), self._cfg()), "")
+
+    def test_engine_version_provenance_is_recorded_in_the_artefact(self):
+        sample_out = json.dumps({
+            "info": {"arch": "arm64", "os": "android", "pid": 7},
+            "libraries": [],
+            "maps": [],
+        })
+
+        def _scan(pkg: str, sha: str, version: str) -> dict:
+            wd = self.work / pkg
+            wd.mkdir()
+            (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {"package": pkg, "sha256": sha})
+            with mock.patch.object(R2F, "r2frida_bin", return_value="/usr/bin/r2"), \
+                 mock.patch.object(R2F, "_engine_version", return_value=version):
+                return R2F.scan_apk(
+                    self.apk,
+                    cfg=self._cfg(),
+                    workdir=wd,
+                    runner=lambda *_a: sample_out,
+                    device_lister=lambda: [{"serial": "emulator-5554", "raw": "device"}],
+                )
+
+        banner = "radare2 5.9.8 0 @ linux-x86-64 git.5.9.8"
+        doc = _scan("com.example.prov", "e" * 64, banner)
+        self.assertEqual(doc["radare2_version"], banner)
+        # The exact shape the plugin host forwards into the run manifest.
+        self.assertEqual(doc["tool_versions"], {"radare2": banner})
+
+        # An engine that refuses the probe records an honestly empty field and
+        # no run-manifest version entry, never an empty version claim.
+        doc2 = _scan("com.example.noprov", "f" * 64, "")
+        self.assertEqual(doc2["radare2_version"], "")
+        self.assertEqual(doc2["tool_versions"], {})
+
     def test_report_coverage_integration(self):
         wd = self.work / "com.example.cov"
         wd.mkdir()

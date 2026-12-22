@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -289,8 +290,73 @@ class TestRunManifestProvenance(unittest.TestCase):
         run = doc["assessment"]["run"]
         self.assertIn("source_dirty", run)
         self.assertIsInstance(run["source_dirty"], bool)
-        # Unknown provenance (no repository) never reads as a clean claim.
-        self.assertEqual(run["source_dirty"], bool(run["source_revision"]))
+        self.assertIn("source_revision", run)
+        self.assertIsInstance(run["source_revision"], str)
+        # The dirty flag is meaningful only together with a known revision:
+        # unknown provenance records the empty revision and the flag stays
+        # off, never reading as a clean claim.
+        if not run["source_revision"]:
+            self.assertFalse(run["source_dirty"])
+
+    def test_vcs_dirty_flag_tracks_the_toolkit_checkout(self):
+        """All three provenance states, driven by a real fixture repository."""
+        from lib import assessment_context as AC
+
+        repo = Path(self.td.name) / "toolkit-repo"
+        repo.mkdir()
+
+        def _git(*argv: str) -> None:
+            subprocess.run(
+                ["git", "-C", str(repo), *argv],
+                check=True,
+                capture_output=True,
+                env={**os.environ,
+                     "GIT_AUTHOR_NAME": "t",
+                     "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                     "GIT_COMMITTER_NAME": "t",
+                     "GIT_COMMITTER_EMAIL": "t@example.invalid",
+                     # A fixture repo must not inherit machine git config.
+                     "GIT_CONFIG_GLOBAL": os.devnull,
+                     "GIT_CONFIG_SYSTEM": os.devnull},
+            )
+
+        def _manifest_with_root(root: Path) -> dict:
+            old_root = C.ROOT
+            old_cache = dict(AC._RUN_CACHE)
+            AC._RUN_CACHE.clear()
+            C.ROOT = root
+            AC._source_revision.cache_clear()
+            AC._source_dirty.cache_clear()
+            try:
+                return self._manifest()
+            finally:
+                C.ROOT = old_root
+                AC._source_revision.cache_clear()
+                AC._source_dirty.cache_clear()
+                AC._RUN_CACHE.clear()
+                AC._RUN_CACHE.update(old_cache)
+
+        _git("init", "-q")
+        (repo / "marker.txt").write_text("committed\n", encoding="utf-8")
+        _git("add", "marker.txt")
+        _git("-c", "commit.gpgsign=false", "commit", "-q", "-m", "fixture")
+
+        # A clean checkout: known revision, honestly not dirty.
+        clean = _manifest_with_root(repo)["assessment"]["run"]
+        self.assertRegex(clean["source_revision"], r"^[0-9a-f]{7,40}$")
+        self.assertFalse(clean["source_dirty"])
+
+        # Uncommitted changes flip the flag without changing the revision.
+        (repo / "marker.txt").write_text("edited\n", encoding="utf-8")
+        dirty = _manifest_with_root(repo)["assessment"]["run"]
+        self.assertEqual(dirty["source_revision"], clean["source_revision"])
+        self.assertTrue(dirty["source_dirty"])
+
+        # A root git cannot resolve: revision "" is the unknown signal and
+        # the flag stays off — unknown provenance never reads as clean.
+        unknown = _manifest_with_root(Path(self.td.name) / "no-such-root")["assessment"]["run"]
+        self.assertEqual(unknown["source_revision"], "")
+        self.assertFalse(unknown["source_dirty"])
 
     def test_snapshot_has_no_secrets_or_host_paths(self):
         doc = self._manifest()
