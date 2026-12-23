@@ -18,6 +18,13 @@ Security posture:
   endpoint must be Ollama-compatible and HTTPS (loopback HTTP excepted for an
   operator's own local server).  With the remote gate on, a failing remote
   provider falls back to a configured local one - deterministically.
+- **Evidence-cited only.** The prompt names the lead's finding identifier and
+  an evidence reference (a content hash of the redacted evidence the model was
+  shown) and instructs the model to end its answer with a ``Citation:`` line
+  repeating exactly those two identifiers.  An answer whose citation is
+  missing, malformed, or points at any other identifier is an unsupported
+  claim: it is discarded into the deterministic "unavailable" fallback, never
+  rendered.  Both providers go through the same validation.
 - Boolean config values accept ``true``/``false`` or the strings
   ``1/0/yes/no/on/off``; integer options floor at 1 (never silently disable
   the feature).
@@ -27,6 +34,8 @@ Security posture:
 """
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
 import os
 import re
@@ -46,6 +55,15 @@ AI_LABEL = "[AI HYPOTHESIS]"
 DEFAULT_TIMEOUT_SEC = 120
 DEFAULT_MAX_PROMPT_CHARS = 4000
 DEFAULT_MAX_LEADS = 10
+# Version stamp for the prompt shape (instructions + field lines + citation
+# contract).  Recorded verbatim in each hypothesis record's provenance so an
+# analyst can tell which prompt a stored hypothesis answered; bump when the
+# prompt contract changes.
+PROMPT_TEMPLATE_VERSION = "sec-triage-cited-v1"
+# Length of the evidence reference the model is asked to echo back: 16 hex
+# chars (64 bits) keep the echo short enough for small local models while
+# remaining collision-impractical for citation purposes.
+_EVIDENCE_REF_LEN = 16
 # Retention cap for the local provider's captured stdout/stderr.  A usable
 # hypothesis is a few sentences (the record is further capped at 1200 chars),
 # so the cap sits orders of magnitude above legitimate output while bounding
@@ -61,8 +79,16 @@ _PROMPT_INSTRUCTIONS = (
     "finding, answer in at most three sentences: (1) what the defect most "
     "likely is, (2) the first concrete thing an analyst should check, "
     "(3) the most likely false-positive explanation. Do not speculate about "
-    "data you cannot see and do not ask for more input."
+    "data you cannot see and do not ask for more input. End your reply with "
+    "exactly one line of the form 'Citation: finding=<Finding ID> "
+    "evidence=<Evidence ref>' using the two identifiers given below - never "
+    "any other identifier, and never an invented one."
 )
+
+# The citation contract: the model must repeat the lead's own identifiers.
+_CITATION_LINE_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])citation\s*:\s*([^\n]+)")
+_CITATED_FINDING_RE = re.compile(r"(?i)\bfinding\s*[=:]\s*([0-9a-fA-F]{8,64})(?![0-9A-Za-z_-])")
+_CITATED_EVIDENCE_RE = re.compile(r"(?i)\bevidence\s*[=:]\s*([0-9a-fA-F]{8,64})(?![0-9A-Za-z_-])")
 
 
 def _section(cfg: C.Config | dict | None = None) -> dict[str, Any]:
@@ -115,12 +141,73 @@ def _clean(val: Any, limit: int) -> str:
     return text.strip()[:limit]
 
 
+def _lead_evidence_text(lead: dict[str, Any]) -> str:
+    """Return the lead's evidence as plain text for the prompt and hashing.
+
+    Canonical finding dicts carry ``evidence`` as an object (``text`` /
+    ``sha256`` / ``snippet`` / ...); legacy and test fixtures carry a plain
+    string.  Both shapes resolve to the redacted evidence text the model is
+    actually shown, so the evidence reference below always anchors to the
+    exact bytes the model saw.
+    """
+    ev = lead.get("evidence") if isinstance(lead, dict) else None
+    if isinstance(ev, dict):
+        text = str(ev.get("text") or "")
+        if not text.strip():
+            text = str(ev.get("snippet") or "")
+        return text
+    return str(ev or "")
+
+
+def evidence_ref(lead: dict[str, Any]) -> str:
+    """Return the evidence reference the model is asked to cite back.
+
+    A canonical finding's ``evidence.sha256`` (a content hash of the redacted
+    evidence) is used as-is, truncated to the reference length; a plain-string
+    evidence value hashes the redacted text itself.  Either way the reference
+    is a digest over already-redacted content - never a secret value - and the
+    same function builds the prompt line and validates the citation, so the
+    two can never drift apart.
+    """
+    ev = lead.get("evidence") if isinstance(lead, dict) else None
+    sha = ""
+    if isinstance(ev, dict):
+        sha = str(ev.get("sha256") or "").strip().lower()
+        if not re.fullmatch(r"[0-9a-f]{16,64}", sha):
+            sha = ""
+    text = _lead_evidence_text(lead)
+    if not sha:
+        redacted = re.sub(r"[\x00-\x1f\x7f]+", " ", C.redact(text)).strip()
+        if not redacted:
+            return ""
+        sha = hashlib.sha256(redacted.encode("utf-8")).hexdigest()
+    return sha[:_EVIDENCE_REF_LEN]
+
+
+def _lead_anchors(lead: dict[str, Any]) -> tuple[str, str]:
+    """Return the (finding_id, evidence_ref) citation anchors for a lead.
+
+    Both must exist for a citable hypothesis: without a finding identifier or
+    without an evidence reference there is nothing real to cite, so the caller
+    discards the lead deterministically instead of accepting an uncitable
+    answer.
+    """
+    if not isinstance(lead, dict):
+        return "", ""
+    fid = str(lead.get("finding_id") or "").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{8,64}", fid):
+        fid = ""
+    return fid, evidence_ref(lead)
+
+
 def build_prompt(lead: dict[str, Any], *, cfg: C.Config | dict | None = None,
                  max_chars: int | None = None) -> str:
     """Build the triage prompt for one lead with redaction applied first.
 
     The unit-test contract: a synthetic multi-word secret embedded anywhere in
-    the lead's fields is masked in the returned prompt string.
+    the lead's fields is masked in the returned prompt string.  The prompt
+    also names the lead's citation anchors (finding id and evidence reference)
+    so the model can end with the required ``Citation:`` line.
     """
     # An explicit caller-supplied cap is honoured as given (0 => empty prompt,
     # a deliberate suppression); the config value is floored at 1 so a bad
@@ -129,16 +216,43 @@ def build_prompt(lead: dict[str, Any], *, cfg: C.Config | dict | None = None,
         _int_opt(cfg, "max_prompt_chars", DEFAULT_MAX_PROMPT_CHARS)
         if max_chars is None else max(0, int(max_chars))
     )
-    parts = [
-        _PROMPT_INSTRUCTIONS,
-        "",
-        "Rule: " + _clean(lead.get("rule_id"), 80),
-        "Title: " + _clean(lead.get("title"), 240),
-        "Severity: " + _clean(lead.get("severity"), 24),
-        "Confidence: " + _clean(lead.get("confidence"), 24),
-        "Evidence: " + _clean(lead.get("evidence"), 600),
+    if not isinstance(lead, dict):
+        lead = {}
+    fid, evref = _lead_anchors(lead)
+    rule_line = "Rule: " + _clean(lead.get("rule_id"), 80)
+    title_text = _clean(lead.get("title"), 240)
+    sev_line = "Severity: " + _clean(lead.get("severity"), 24)
+    conf_line = "Confidence: " + _clean(lead.get("confidence"), 24)
+    ev_text = _clean(_lead_evidence_text(lead), 600)
+    footer_lines = [
+        "Finding ID: " + fid,
+        "Evidence ref: " + evref,
     ]
-    prompt = "\n".join(parts)
+
+    def _assemble(t_text: str, e_text: str) -> str:
+        return "\n".join([
+            _PROMPT_INSTRUCTIONS,
+            "",
+            rule_line,
+            "Title: " + t_text,
+            sev_line,
+            conf_line,
+            "Evidence: " + e_text,
+            *footer_lines,
+        ])
+
+    prompt = _assemble(title_text, ev_text)
+    if len(prompt) > cap:
+        # Shrink variable-length fields first so the citation anchor footer
+        # survives tighter caps instead of being sliced off at the end.
+        overflow = len(prompt) - cap
+        trim_ev = min(len(ev_text), overflow)
+        ev_text = ev_text[:len(ev_text) - trim_ev]
+        overflow -= trim_ev
+        if overflow > 0:
+            trim_title = min(len(title_text), overflow)
+            title_text = title_text[:len(title_text) - trim_title]
+        prompt = _assemble(title_text, ev_text)
     # Belt and braces: redact the assembled prompt again so a secret shaped
     # across field boundaries can never reach a model, then enforce the cap.
     prompt = C.redact(prompt)
@@ -212,7 +326,7 @@ def _ask_local(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
         # head plus a short tail so a wrapped multi-line message still shows.
         err = (res.stderr or res.stdout or "").strip()
         detail = err[:240] + (" … " + err[-120:] if len(err) > 360 else "")
-        return "", f"local AI provider exited {res.returncode}: {C.redact(detail)}"
+        return "", f"local AI provider exited {res.returncode}: {_clean(detail, 400)}"
     if res.stdout_truncated:
         return "", "local AI provider output exceeded the capture limit"
     answer = (res.stdout or "").strip()
@@ -233,10 +347,31 @@ def _remote_endpoint_allowed(endpoint: str) -> bool:
     except ValueError:
         return False
     host = (parsed.hostname or "").lower()
+    if not host:
+        return False
     loopback = host in ("127.0.0.1", "localhost", "::1")
     if parsed.scheme == "https":
         return True
     return parsed.scheme == "http" and loopback
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects so endpoint scheme/host checks cannot be bypassed."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url, code, f"redirect refused ({code})", headers, fp,
+        )
+
+
+def _open_remote(request: urllib.request.Request, *, timeout: int,
+                 context: ssl.SSLContext | None):
+    """Open a remote request with TLS verification and redirects disabled."""
+    handlers: list[urllib.request.BaseHandler] = [_NoRedirectHandler()]
+    if context is not None:
+        handlers.append(urllib.request.HTTPSHandler(context=context))
+    opener = urllib.request.build_opener(*handlers)
+    return opener.open(request, timeout=timeout)
 
 
 def _remote_answer_text(doc: dict[str, Any]) -> str:
@@ -245,7 +380,9 @@ def _remote_answer_text(doc: dict[str, Any]) -> str:
     Every access is validated before use: a hostile or misbehaving endpoint
     that answers with a list, a string, a numeric field, or a malformed
     ``choices`` entry yields "" (an honest unavailability) instead of an
-    ``AttributeError`` reaching the report.
+    ``AttributeError`` reaching the report.  Both completion shapes
+    (``choices[0].text``) and chat shapes (``choices[0].message.content``)
+    are accepted; anything else is not text.
     """
     for key in ("response", "text"):
         val = doc.get(key)
@@ -258,6 +395,11 @@ def _remote_answer_text(doc: dict[str, Any]) -> str:
             text = first.get("text")
             if isinstance(text, str) and text.strip():
                 return text.strip()
+            message = first.get("message")
+            if isinstance(message, dict):
+                content = message.get("content")
+                if isinstance(content, str) and content.strip():
+                    return content.strip()
     return ""
 
 
@@ -294,13 +436,13 @@ def _ask_remote(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
     # Explicit verifying TLS context: never an unverified/disabled one.
     context = ssl.create_default_context() if endpoint.lower().startswith("https") else None
     try:
-        with urllib.request.urlopen(request, timeout=timeout, context=context) as resp:
+        with _open_remote(request, timeout=timeout, context=context) as resp:
             # One byte past the cap: a full-cap read is legitimate, a larger
             # body means the endpoint ignored the bounded-answer contract.
             raw = resp.read(_REMOTE_MAX_RESPONSE_BYTES + 1)
     except urllib.error.URLError as exc:
         return "", f"remote AI provider unreachable: {C.redact(str(exc))}"
-    except OSError as exc:
+    except (http.client.HTTPException, OSError, ValueError) as exc:
         return "", f"remote AI provider error: {C.redact(str(exc))}"
     if len(raw) > _REMOTE_MAX_RESPONSE_BYTES:
         return "", (f"remote AI provider response exceeded "
@@ -321,6 +463,41 @@ def _ask_remote(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
     return answer, ""
 
 
+def _cited_answer(answer: str, fid: str, evref: str) -> tuple[str | None, str]:
+    """Enforce the citation contract on a provider answer.
+
+    The answer is already redacted when it reaches here.  It must carry a
+    ``Citation:`` line (the last one wins) whose finding identifier equals the
+    lead's own ``finding_id`` and whose evidence reference equals the lead's
+    evidence reference - the only two identifiers the model was shown.  On
+    success the citation line is removed and the remaining prose is returned;
+    on any mismatch (missing line, unknown finding id, non-matching evidence
+    reference, prose empty) the answer is rejected with a deterministic
+    reason, so an unsupported claim can never reach the report.
+    """
+    matches = list(_CITATION_LINE_RE.finditer(answer))
+    if not matches:
+        return None, "model answer carried no citation line; unsupported claims are discarded"
+    cited_line = matches[-1].group(1)
+    finding_matches = _CITATED_FINDING_RE.findall(cited_line)
+    if len(finding_matches) != 1 or finding_matches[0].lower() != fid:
+        return None, ("model answer cited an unknown finding identifier; "
+                      "unsupported claims are discarded")
+    evidence_matches = _CITATED_EVIDENCE_RE.findall(cited_line)
+    if len(evidence_matches) != 1 or evidence_matches[0].lower() != evref:
+        return None, ("model answer did not cite the lead's evidence reference; "
+                      "unsupported claims are discarded")
+    # Every citation line is contract scaffolding, not prose: strip them all
+    # so a restated or superseded citation can never reach the report text.
+    prose = answer
+    for m in reversed(matches):
+        prose = prose[:m.start()] + prose[m.end():]
+    prose = prose.strip()
+    if not prose:
+        return None, "model answer contained only a citation line"
+    return prose, ""
+
+
 def triage_lead(lead: dict[str, Any], *, cfg: C.Config | dict | None = None) -> dict[str, Any]:
     """Return one hypothesis record for a lead (or a deterministic unavailability).
 
@@ -328,6 +505,14 @@ def triage_lead(lead: dict[str, Any], *, cfg: C.Config | dict | None = None) -> 
     configured but fails (unreachable, timeout, bad response) and a local
     provider is configured, the local provider is tried as a deterministic
     second hop.  Without the remote gate only the local provider is used.
+
+    A provider answer is accepted only when it cites the lead's own finding
+    identifier and evidence reference (see :func:`_cited_answer`); anything
+    else degrades to the deterministic unavailability record.  Accepted
+    hypotheses additionally carry the validated ``citations`` anchors and an
+    additive ``provenance`` block (provider, model name, prompt-template
+    version, SHA-256 of the fully redacted prompt); provenance never holds a
+    secret value.
     """
     record: dict[str, Any] = {
         "finding_id": "",
@@ -339,23 +524,53 @@ def triage_lead(lead: dict[str, Any], *, cfg: C.Config | dict | None = None) -> 
     if not isinstance(lead, dict):
         record["unavailable_reason"] = "invalid lead: not an object"
         return record
+    record["finding_id"] = str(lead.get("finding_id") or "")
+    record["rule_id"] = str(lead.get("rule_id") or "")
+    fid, evref = _lead_anchors(lead)
+    if not fid or not evref:
+        record["unavailable_reason"] = ("lead lacks a finding identifier or an evidence "
+                                        "reference; a hypothesis cannot cite real evidence")
+        return record
     prompt = build_prompt(lead, cfg=cfg)
-    answer, reason = "", ""
+    answer, reason, provider = "", "", ""
     if allow_remote(cfg):
         answer, reason = _ask_remote(prompt, cfg)
-        if not answer and _local_provider_command(cfg) is not None:
+        if answer:
+            provider = "remote"
+        elif _local_provider_command(cfg) is not None:
             local_answer, local_reason = _ask_local(prompt, cfg)
             if local_answer:
-                answer, reason = local_answer, ""
+                answer, provider = local_answer, "local"
             elif local_reason:
                 # Both hops failed: keep both reasons for the analyst.
                 reason = f"remote: {reason}; local: {local_reason}"
     if not answer and not reason:
         answer, reason = _ask_local(prompt, cfg)
-    record["finding_id"] = str(lead.get("finding_id") or "")
-    record["rule_id"] = str(lead.get("rule_id") or "")
+        if answer:
+            provider = "local"
     if answer:
-        record["hypothesis"] = _clean(answer, 1200)
+        # Post-response redaction first, then the citation contract on the
+        # redacted text: a secret can never leak through either path, and the
+        # identifiers survive redaction (they are 16-hex content hashes, a
+        # shape no redaction pattern matches).
+        prose, cite_reason = _cited_answer(C.redact(answer), fid, evref)
+        if prose is None:
+            record["unavailable_reason"] = cite_reason
+            return record
+        hypothesis = _clean(prose, 1200)
+        if not hypothesis:
+            record["unavailable_reason"] = "model answer contained no prose beyond the citation"
+            return record
+        record["hypothesis"] = hypothesis
+        record["citations"] = {"finding_id": fid, "evidence": evref}
+        record["provenance"] = {
+            "provider": provider,
+            "model": C.redact(str(_section(cfg).get("model") or "")),
+            "prompt_template": PROMPT_TEMPLATE_VERSION,
+            # The prompt is redacted twice inside build_prompt, so this digest
+            # is a hash over sanitized content only.
+            "prompt_sha256": hashlib.sha256(prompt.encode("utf-8")).hexdigest(),
+        }
         return record
     record["unavailable_reason"] = reason
     return record
@@ -391,21 +606,32 @@ def render_appendix(leads: list[dict[str, Any]], *, cfg: C.Config | dict | None 
         "\n### AI triage hypotheses (experimental, non-authoritative)\n",
         f"_{AI_LABEL} outputs are unverified model guesses generated for "
         "triage prioritisation only. They are not evidence, are not counted in "
-        "the score, and cannot suppress or promote a finding._\n",
+        "the score, and cannot suppress or promote a finding. Each hypothesis "
+        "names the finding id and evidence hash it was generated from; an "
+        "answer that fails to cite both is discarded and shown as 'triage "
+        "unavailable'._\n",
     ]
     for rec in records:
-        rule = C.redact(str(rec.get("rule_id") or ""))
+        rule = _clean(rec.get("rule_id"), 120)
         # Every reported string passes through the redaction sink, including
         # the finding id.  A finding_id is a 16-hex content hash (verified: no
         # redaction pattern matches one), so redact() is a no-op here and the
         # analyst keeps a cross-referenceable id - but the boundary is applied
         # uniformly rather than by assumption.
-        fid = C.redact(str(rec.get("finding_id") or ""))[:16]
-        hypothesis = C.redact(str(rec.get("hypothesis") or ""))
-        reason = C.redact(str(rec.get("unavailable_reason") or ""))
+        fid = _clean(rec.get("finding_id"), 16)
+        hypothesis = _clean(rec.get("hypothesis"), 1200)
+        reason = _clean(rec.get("unavailable_reason"), 600)
         header = f"- **{rec['label']} {rule}**"
         if fid:
             header += f" (`{fid}`)"
+        # The validated evidence reference from the hypothesis's own citation
+        # (same digest family as the finding id - redaction is a no-op), so
+        # the analyst can see the hypothesis is anchored to real evidence.
+        citations = rec.get("citations")
+        if hypothesis and isinstance(citations, dict):
+            evref = _clean(citations.get("evidence"), 16)
+            if evref:
+                header += f" (evidence `{evref}`)"
         if hypothesis:
             lines.append(f"{header}: {hypothesis}")
         else:

@@ -4038,22 +4038,38 @@ an analyzer:
   **Ollama-compatible** (the request body follows the Ollama
   `/api/generate` schema) and **HTTPS**, except on loopback
   (`http://127.0.0.1:11434` / `localhost`) for an operator's own server;
-  TLS is always verified. With the remote gate on, a failing remote provider
-  deterministically falls back to a configured local one.
+  empty-host URLs and HTTP redirects are refused, and TLS is always verified.
+  With the remote gate on, a failing remote provider deterministically falls
+  back to a configured local one.
+* **Evidence-cited only:** the prompt names the lead's finding identifier and
+  an evidence reference (a content hash of the redacted evidence the model was
+  shown) and instructs the model to end its reply with exactly one
+  `Citation: finding=<id> evidence=<ref>` line repeating them. An answer whose
+  citation is missing, malformed, or points at any other identifier is an
+  unsupported claim: it is discarded into the deterministic "triage
+  unavailable" fallback and never rendered. Both providers go through the same
+  validation, and the citation is validated on the full answer before the
+  prose cap, so truncation can never silently eat a citation.
 * **Bounded provider handling:** the local provider child runs through the
   shared bounded executor (prompt on stdin, process group killed on timeout,
   captured output capped per stream — an over-cap output is an honest
   "unavailable", never a truncated guess), and a remote response is read with
   a hard byte cap and shape-checked before any field access, so a malformed,
   oversized or hostile response degrades to the same deterministic fallback
-  instead of crashing the report.
+  instead of crashing the report. Ollama generate shapes (`response`) and
+  OpenAI completion/chat shapes (`choices[0].text`,
+  `choices[0].message.content`) are supported; anything else is not text.
 * Boolean config values accept `true`/`false` or the strings
   `1/0/yes/no/on/off`; integer options floor at 1 (a bad value can never
   silently disable the feature).
 * **Hypotheses only:** every model answer is rendered as `[AI HYPOTHESIS]`
-  inside Appendix B with an explicit non-authoritative note. AI text is never
-  merged into findings, never counted in the score, never matched by the
-  baseline, and can never gate a build.
+  inside Appendix B with an explicit non-authoritative note, and the rendered
+  line shows the validated finding id and evidence reference. Accepted
+  hypotheses additionally carry additive provenance (provider, model name,
+  prompt-template version, SHA-256 of the fully redacted prompt); provenance
+  never holds a secret value. AI text is never merged into findings, never
+  counted in the score, never matched by the baseline, and can never gate a
+  build.
 * **Deterministic fallback:** no provider configured/unreachable/timed out
   renders one deterministic "triage unavailable" note; repeated runs produce
   identical output.
@@ -4256,7 +4272,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3090 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3124 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4464,7 +4480,7 @@ time, never hand-maintained).
 | `plugins` prints `not_run` for flowdroid/capa/ghidra | An experimental gate is unmet, and the recorded reason names it: flowdroid needs `analyzers.flowdroid.enabled` **and** `SECAUDIT_EXPERIMENTAL=1`; capa/ghidra additionally need `analyzers.<name>.analyst_mode: true` |
 | `--compare` exits with a package mismatch error | The previous JSON report is for a different app — compare only two reports of the same package |
 | `report --compare ... --fail-on-regression` exits 3 | A finding is new or worsened versus the previous run (a newly-suppressed finding is an improvement and never trips it); the diff is in `reports/<slug>-compare.json` |
-| Appendix B shows no AI hypotheses | AI triage is gated off, or no provider is reachable/stub model is missing — the deterministic "triage unavailable" note is the expected output |
+| Appendix B shows no AI hypotheses | AI triage is gated off, or no provider is reachable/stub model is missing — the deterministic "triage unavailable" note is the expected output. A provider that answers without the required `Citation: finding=… evidence=…` line (or with a mismatched one) also yields that note by design: uncited answers are discarded, never rendered |
 | An analyzer stage disappears from §1.1 stage coverage | Its result JSON was never written (stage skipped, errored, or `clean`-ed before it ran) — rerun the stage; `report` never assumes a stage ran |
 
 ## Adding a rule
