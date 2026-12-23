@@ -129,14 +129,14 @@ def _effective_stage_state(
     e_status = str(entry.get("status") or "").lower().strip()
     ran = bool(entry.get("ran"))
 
-    if m_status in ("error", "timeout", "unavailable"):
+    if m_status in ("error", "timeout", "unavailable", "denied_network"):
         return m_status
     if m_status == "not_run" and not ran:
         return m_status
-    if e_status in ("error", "timeout", "unavailable", "not_run"):
+    if e_status in ("error", "timeout", "unavailable", "denied_network", "not_run"):
         return e_status
     if not ran:
-        if m_status in ("error", "timeout", "unavailable", "not_run"):
+        if m_status in ("error", "timeout", "unavailable", "denied_network", "not_run"):
             return m_status
         return "not_run"
     if e_status == "partial" or m_status == "partial":
@@ -604,6 +604,8 @@ def evaluate_coverage(
         }
         if isinstance(s_info.get("osv_db_health"), dict):
             s_entry["osv_db_health"] = dict(s_info["osv_db_health"])
+        if s_info.get("interrupted"):
+            s_entry["interrupted"] = True
         stages_out[s] = s_entry
 
     out_doc: dict[str, Any] = {
@@ -737,6 +739,10 @@ def _osv_db_unhealthy(info: Any) -> bool:
     )
 
 
+def _stage_interrupted(info: Any) -> bool:
+    return isinstance(info, dict) and bool(info.get("interrupted"))
+
+
 def check_coverage_gate(
     cov_doc: dict[str, Any],
     gate: str = "stage",
@@ -771,7 +777,12 @@ def check_coverage_gate(
         stages = cov_doc.get("stages") or {}
         failures.extend(
             s for s, info in stages.items()
-            if not info.get("ran") or info.get("stale") or _osv_db_unhealthy(info)
+            if (
+                not info.get("ran")
+                or info.get("stale")
+                or _osv_db_unhealthy(info)
+                or _stage_interrupted(info)
+            )
         )
         if required_stages is not None:
             outcomes = (
@@ -795,8 +806,9 @@ def check_coverage_gate(
                     not extra.get("ran")
                     or extra.get("stale")
                     or str(extra.get("status") or "").strip().lower()
-                    in ("error", "timeout", "unavailable", "not_run")
+                    in ("error", "timeout", "unavailable", "denied_network", "not_run")
                     or _osv_db_unhealthy(extra)
+                    or _stage_interrupted(extra)
                 ):
                     failures.append(s)
         return COV.filter_gate_failures(failures, required_stages)

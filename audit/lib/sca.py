@@ -133,6 +133,10 @@ def collect_dependencies(jars: list[Path], dc_report: Path | None = None) -> lis
 
     for j in jars:
         ident = osv.extract_identity(j)
+        # Never carry patch/distribution claims from parsed APK/JAR metadata;
+        # patch status must come strictly from curated operator/vendor sources.
+        ident.pop("patch_evidence", None)
+        ident.pop("distribution", None)
         by_name[ident["fileName"]] = ident
         deps.append(ident)
 

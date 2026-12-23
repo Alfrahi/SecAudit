@@ -310,15 +310,64 @@ def _parse_dyld_export_trie(trie: bytes) -> set[str]:
     return exports
 
 
-def _parse_dyld_bind_symbols(bind_blob: bytes) -> set[str]:
-    """Extract imported symbol names from dyld bind/weak/lazy bind opcode streams."""
+def _read_uleb128_checked(buf: bytes, pos: int, end: int) -> tuple[int, int, bool]:
+    """Decode a bounded unsigned LEB128 integer plus a completeness flag."""
+    if pos >= end:
+        return 0, pos, False
+    val = 0
+    shift = 0
+    for _ in range(10):
+        if pos >= end:
+            return val, pos, False
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return val, pos, True
+        shift += 7
+    return val, pos, False
+
+
+def _read_sleb128_checked(buf: bytes, pos: int, end: int) -> tuple[int, int, bool]:
+    """Decode a bounded signed LEB128 integer plus a completeness flag."""
+    if pos >= end:
+        return 0, pos, False
+    val = 0
+    shift = 0
+    b = 0
+    terminated = False
+    for _ in range(10):
+        if pos >= end:
+            break
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        shift += 7
+        if (b & 0x80) == 0:
+            terminated = True
+            break
+    if shift < 64 and (b & 0x40):
+        val |= -(1 << shift)
+    return val, pos, terminated
+
+
+def _parse_dyld_bind_symbols_checked(bind_blob: bytes) -> tuple[set[str], bool]:
+    """Extract dyld bind/weak/lazy bind symbols plus a completeness flag.
+
+    Returns ``(symbols, ok)`` where ``ok`` is ``False`` when the stream is
+    empty/oversized, truncated mid-operand or mid-symbol, encounters an
+    unhandled opcode, hits the step or symbol cap, or never terminates with
+    ``BIND_OPCODE_DONE``.
+    """
     if not bind_blob or len(bind_blob) > _MAX_DYLD_BLOB_BYTES:
-        return set()
+        return set(), False
     syms: set[str] = set()
     pos = 0
     end = len(bind_blob)
     steps = 0
     max_steps = end + 16
+    seen_done = False
+    ok = True
     while pos < end and steps < max_steps and len(syms) < _MAX_STRINGS:
         steps += 1
         op = bind_blob[pos]
@@ -326,31 +375,63 @@ def _parse_dyld_bind_symbols(bind_blob: bytes) -> set[str]:
         opcode = op & 0xF0
         imm = op & 0x0F
         if opcode == 0x00:  # BIND_OPCODE_DONE
+            seen_done = True
             continue
         if opcode in (0x10, 0x30, 0x50, 0x90, 0xB0):
             continue
         if opcode in (0x20, 0x70, 0x80, 0xA0):
-            _, pos = _read_uleb128(bind_blob, pos, end)
+            _, pos, u_ok = _read_uleb128_checked(bind_blob, pos, end)
+            if not u_ok:
+                ok = False
+                break
             continue
         if opcode == 0x60:
-            _, pos = _read_sleb128(bind_blob, pos, end)
+            _, pos, s_ok = _read_sleb128_checked(bind_blob, pos, end)
+            if not s_ok:
+                ok = False
+                break
             continue
         if opcode == 0xC0:
-            _, pos = _read_uleb128(bind_blob, pos, end)
-            _, pos = _read_uleb128(bind_blob, pos, end)
+            _, pos, u1_ok = _read_uleb128_checked(bind_blob, pos, end)
+            if not u1_ok:
+                ok = False
+                break
+            _, pos, u2_ok = _read_uleb128_checked(bind_blob, pos, end)
+            if not u2_ok:
+                ok = False
+                break
             continue
-        if opcode == 0xD0:
+        if opcode == 0xD0:  # BIND_OPCODE_THREADED
             if imm == 0:
-                _, pos = _read_uleb128(bind_blob, pos, end)
+                _, pos, u_ok = _read_uleb128_checked(bind_blob, pos, end)
+                if not u_ok:
+                    ok = False
+                    break
+            elif imm != 1:
+                ok = False
+                break
             continue
         if opcode == 0x40:  # BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
             nul = bind_blob.find(b"\x00", pos)
             if nul < 0:
+                ok = False
                 break
             sym = bind_blob[pos:nul].decode("ascii", errors="ignore")
             pos = nul + 1
             if sym:
                 syms.add(sym)
+            continue
+        # Undefined/reserved opcode (e.g. 0xE0 / 0xF0): treat stream as unreadable.
+        ok = False
+        break
+    if not seen_done or pos < end or steps >= max_steps:
+        ok = False
+    return syms, ok
+
+
+def _parse_dyld_bind_symbols(bind_blob: bytes) -> set[str]:
+    """Extract imported symbol names from dyld bind/weak/lazy bind opcode streams."""
+    syms, _ok = _parse_dyld_bind_symbols_checked(bind_blob)
     return syms
 
 
@@ -947,10 +1028,15 @@ def parse_macho(
                 if b_sz == 0:
                     continue
                 if 0 < b_off and b_sz <= _MAX_DYLD_BLOB_BYTES and b_off + b_sz <= len(slice_blob):
-                    parsed_b = _parse_dyld_bind_symbols(slice_blob[b_off : b_off + b_sz])
+                    parsed_b, bind_ok = _parse_dyld_bind_symbols_checked(
+                        slice_blob[b_off : b_off + b_sz]
+                    )
                     if parsed_b:
                         bind_symbols.update(parsed_b)
+                    if bind_ok and parsed_b:
                         dyld_imports_resolved = True
+                    elif not bind_ok:
+                        dyld_failed = True
                 else:
                     dyld_failed = True
             exp_off, exp_sz = vals[8], vals[9]

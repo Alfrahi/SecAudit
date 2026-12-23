@@ -933,19 +933,23 @@ def _verdict_counts(findings: list[dict]) -> dict[str, int]:
 def classify_patch_evidence(
     dep: dict[str, Any],
     finding: dict[str, Any] | None = None,
+    *,
+    curated: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Separate vendor distribution/patch evidence from an upstream advisory version.
 
-    Explicit vendor metadata on ``dep["patch_evidence"]`` (or
-    ``dep["distribution"]``) can record ``patched`` or ``backported`` only when
-    non-empty supporting ``evidence`` text is supplied; unsupported claims
-    degrade to ``unknown``.  Native banner/SONAME identities are never assumed
-    unpatched or patched from their self-reported upstream version alone.
+    Trust boundary: ``patched`` and ``backported`` claims may come **only**
+    from the explicit ``curated`` parameter supplied by an operator- or
+    vendor-curated source (never from parsed APK, JAR, POM, or engine-emitted
+    fields on ``dep``).  If ``dep`` itself carries ``patch_evidence`` or
+    ``distribution`` keys without a matching ``curated`` record, they are
+    ignored and reported as ``unknown`` so an untrusted artifact can never
+    suppress its own advisories by forging patch claims.  Native
+    banner/SONAME identities are never assumed unpatched or patched from their
+    self-reported upstream version alone.
     """
     del finding
-    raw = dep.get("patch_evidence")
-    if not isinstance(raw, dict):
-        raw = dep.get("distribution")
+    raw = curated if isinstance(curated, dict) else None
     if isinstance(raw, dict):
         status = str(raw.get("status") or "").strip().lower()
         vendor = C.redact(str(raw.get("vendor") or "").strip())[:80]
@@ -959,7 +963,7 @@ def classify_patch_evidence(
                     "basis": "distribution_metadata",
                     "vendor": vendor,
                     "reason": (
-                        f"distribution metadata claimed {status!r} without "
+                        f"curated distribution metadata claimed {status!r} without "
                         "supporting evidence; treating patch state as unknown"
                     ),
                 }
@@ -986,7 +990,22 @@ def classify_patch_evidence(
                 out["evidence"] = evidence
             if distro_pkg:
                 out["distro_package"] = distro_pkg
+            if fixed_in:
+                out["fixed_in"] = fixed_in
             return out
+    untrusted_present = isinstance(dep.get("patch_evidence"), dict) or isinstance(
+        dep.get("distribution"), dict
+    )
+    if untrusted_present:
+        return {
+            "status": "unknown",
+            "basis": "untrusted_metadata_ignored",
+            "reason": (
+                "patch_evidence/distribution fields on the dependency record "
+                "were ignored; only curated vendor/operator metadata can "
+                "establish patch status"
+            ),
+        }
     identity = dep.get("identity") if isinstance(dep.get("identity"), dict) else {}
     if _component_is_native(dep) or bool(identity.get("heuristic")):
         return {
@@ -1007,6 +1026,34 @@ def classify_patch_evidence(
     }
 
 
+def _lookup_curated_patch_evidence(
+    dep: dict[str, Any],
+    curated_map: dict[str, dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """Resolve curated patch evidence for ``dep`` by coordinate/version key."""
+    if not isinstance(curated_map, dict) or not curated_map:
+        return None
+    group, artifact = _dep_component_key(dep)
+    version = str(dep.get("version") or "").strip()
+    candidates: list[str] = []
+    if group and artifact:
+        coord = f"{group}:{artifact}".lower()
+        if version:
+            candidates.append(f"{coord}:{version.lower()}")
+        candidates.append(coord)
+    if artifact:
+        art_l = artifact.lower()
+        if version:
+            candidates.append(f"{art_l}:{version.lower()}")
+        candidates.append(art_l)
+    normalized = {str(k).strip().lower(): v for k, v in curated_map.items() if isinstance(v, dict)}
+    for key in candidates:
+        rec = normalized.get(key)
+        if rec is not None:
+            return rec
+    return None
+
+
 def annotate_findings(
     findings: list[dict],
     dependencies: list[dict],
@@ -1015,6 +1062,7 @@ def annotate_findings(
     cfg: C.Config | dict | None = None,
     app_package: str = "",
     deadline: C.StageDeadline | None = None,
+    patch_evidence_by_component: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[list[dict], dict]:
     """Annotate SCA advisory findings with conservative reachability verdicts.
 
@@ -1134,8 +1182,13 @@ def annotate_findings(
 
     patch_counts: dict[str, int] = {}
     for finding, rec in resolved:
-        patch_ev = classify_patch_evidence(rec, finding)
-        if patch_ev.get("basis") in ("distribution_metadata", "native_banner_or_soname"):
+        curated_patch = _lookup_curated_patch_evidence(rec, patch_evidence_by_component)
+        patch_ev = classify_patch_evidence(rec, finding, curated=curated_patch)
+        if patch_ev.get("basis") in (
+            "distribution_metadata",
+            "native_banner_or_soname",
+            "untrusted_metadata_ignored",
+        ):
             finding["patch_evidence"] = patch_ev
             st = str(patch_ev.get("status") or "unknown")
             patch_counts[st] = patch_counts.get(st, 0) + 1

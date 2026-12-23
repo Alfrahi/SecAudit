@@ -160,6 +160,40 @@ def _stage_identity_verdict(
     return AC.compare_target(target, cur)
 
 
+def _artefact_interrupted_reason(stage: str, data: Any) -> str:
+    """Self-declared deadline-interruption reason inside a parsed stage artefact.
+
+    Deadline-partial artefacts carry a valid target identity so downstream
+    inventory/diff consumers can attribute them to the current build.  Inspect
+    the artefact itself — not only ``<stage>.status.json`` — so a missing or
+    older status marker can never turn a timed-out target into a clean
+    zero-finding stage.
+    """
+    if not isinstance(data, dict):
+        return ""
+    raw_int = data.get("interrupted")
+    if isinstance(raw_int, str) and raw_int.strip():
+        detail = str(data.get("reason") or "").strip()
+        if detail and detail not in raw_int:
+            return f"{raw_int.strip()}: {detail}"
+        return raw_int.strip()
+    if raw_int is True:
+        detail = str(data.get("reason") or "").strip()
+        return f"stage interrupted: {detail}" if detail else "stage interrupted"
+    cov = data.get("coverage")
+    if isinstance(cov, dict):
+        cov_int = cov.get("interrupted")
+        if isinstance(cov_int, str) and cov_int.strip():
+            return cov_int.strip()
+        if cov_int is True:
+            return "stage interrupted"
+    if stage == "sca":
+        db_state = str(data.get("db_state") or "").strip()
+        if db_state.lower().startswith("stage deadline exceeded"):
+            return db_state
+    return ""
+
+
 def stage_status(
     base: Path,
     stale_after_days: int = 30,
@@ -270,6 +304,17 @@ def stage_status(
                     entry["findings"] = _findings_count(stage, path)
                 else:
                     entry["findings"] = declared
+                if isinstance(data, dict):
+                    int_reason = _artefact_interrupted_reason(stage, data)
+                    if int_reason:
+                        entry["interrupted"] = True
+                        if entry["status"] == "ok":
+                            entry["status"] = "partial"
+                        existing = str(entry.get("reason") or "").strip()
+                        if int_reason not in existing:
+                            entry["reason"] = _clean_reason(
+                                f"{existing}; {int_reason}" if existing else int_reason
+                            )
                 if stage == "dynamic":
                     dyn_cov = dynamic_coverage_details(path)
                     if dyn_cov is not None:
@@ -677,7 +722,7 @@ def missing_stages(status: dict, with_reasons: bool = False) -> list[str]:
     artefact reader)."""
     out = []
     for s in status.values():
-        if not s.get("ran"):
+        if not s.get("ran") or s.get("interrupted"):
             if with_reasons and s.get("reason"):
                 out.append(f"{s['stage']} ({_clean_reason(s['reason'])})")
             else:
@@ -1017,6 +1062,7 @@ def required_stage_outcomes(
                 "status": str(entry.get("status") or "not_run"),
                 "reason": entry.get("reason"),
                 "artefact": STAGE_ARTEFACTS[s],
+                **({"interrupted": True} if entry.get("interrupted") else {}),
             }
 
     def _marker_state(stage: str, artefact: str) -> dict[str, Any]:
@@ -1044,17 +1090,28 @@ def required_stage_outcomes(
             list_key: str | None = None if artefact in (
                 EXTRA_CORE_STAGE_ARTEFACTS.values()
             ) else "findings"
-            health, _data = AH.read_artefact(base, artefact, list_key=list_key)
+            health, data = AH.read_artefact(base, artefact, list_key=list_key)
             if health["status"] in AH.UNUSABLE_STATUSES:
                 ran = False
                 status_val = "error"
                 reason = health.get("reason") or health["status"]
             else:
+                int_reason = _artefact_interrupted_reason(stage, data)
+                if int_reason:
+                    if status_val == "ok":
+                        status_val = "partial"
+                    existing = str(reason or "").strip()
+                    if int_reason not in existing:
+                        reason = _clean_reason(
+                            f"{existing}; {int_reason}" if existing else int_reason
+                        )
                 try:
                     age = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
                 except OSError:
                     age = None
                 stale = age is not None and age > stale_after_days
+        else:
+            int_reason = ""
         return {
             "stage": stage,
             "ran": ran,
@@ -1062,6 +1119,7 @@ def required_stage_outcomes(
             "status": status_val,
             "reason": reason,
             "artefact": artefact,
+            **({"interrupted": True} if int_reason else {}),
         }
 
     for s in stages:

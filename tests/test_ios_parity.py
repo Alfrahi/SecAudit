@@ -4383,3 +4383,39 @@ class TestIosCustomHooks(unittest.TestCase):
         ])
         self.assertEqual(state["hook_unavailable"], 3)
         self.assertIsNone(state["hooks_fired"])
+
+    def test_macho_malformed_dyld_bind_stream_leaves_imports_unresolved(self) -> None:
+        import struct
+
+        from lib.ios import macho as MC
+
+        # Direct opcode-stream completeness checks.
+        self.assertEqual(MC._parse_dyld_bind_symbols_checked(b"\x90")[1], False)  # no DONE
+        self.assertEqual(MC._parse_dyld_bind_symbols_checked(b"\x40_system")[1], False)  # no NUL
+        self.assertEqual(MC._parse_dyld_bind_symbols_checked(b"\xE0\x00")[1], False)  # unknown opcode
+        self.assertEqual(MC._parse_dyld_bind_symbols_checked(b"\x20\x80")[1], False)  # truncated ULEB128
+        syms_ok, ok = MC._parse_dyld_bind_symbols_checked(b"\x40_system\x00\x90\x00")
+        self.assertTrue(ok)
+        self.assertEqual(syms_ok, {"_system"})
+
+        # End-to-end: empty LC_SYMTAB + truncated LC_DYLD_INFO bind stream
+        # yielding zero symbols must stay imports_resolved=False.
+        base_blob = _build_macho64_extended(
+            pie=True, cryptid=0, symtab_syms=("_system",), bind_syms=("_CCCrypt",),
+        )
+        empty = bytearray(_patch_symtab_fields(base_blob, nsyms=0))
+        ncmds = struct.unpack_from("<I", empty, 16)[0]
+        cur = 32
+        for _ in range(ncmds):
+            cmd, cmdsize = struct.unpack_from("<II", empty, cur)
+            if cmd in (0x22, 0x80000022):  # LC_DYLD_INFO / LC_DYLD_INFO_ONLY
+                b_off, b_sz = struct.unpack_from("<II", empty, cur + 16)
+                # Overwrite bind stream with a truncated unknown/unterminated byte.
+                empty[b_off : b_off + b_sz] = b"\x20\x80" + b"\x80" * max(0, b_sz - 2)
+                break
+            cur += cmdsize
+        info = IOS.parse_macho(bytes(empty))
+        assert info is not None
+        self.assertFalse(info.imports_resolved)
+        self.assertIsNone(info.has_canary)
+        self.assertIsNone(info.has_arc)

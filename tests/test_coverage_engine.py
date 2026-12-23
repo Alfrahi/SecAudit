@@ -989,6 +989,62 @@ class TestCoverageProfiles(unittest.TestCase):
             self.assertEqual(doc["stages"]["sca"]["osv_db_health"]["status"], "truncated")
             self.assertIn("sca", CE.check_coverage_gate(doc, gate="stage"))
 
+    def test_interrupted_partial_artefact_without_marker_downgrades_and_fails_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            _apk, app_dir, cfg = self._workdir(Path(td))
+            # No *.status.json markers at all: only the self-declared partial
+            # artefacts remain (e.g. direct invocation or lost/older marker).
+            C.write_json(app_dir / "mobsf.json", {
+                "package": "com.example.app",
+                "findings": [],
+                "interrupted": "stage deadline exceeded",
+                "reason": "the MobSF scan never started",
+            })
+            C.write_json(app_dir / "sca.json", {
+                "package": "com.example.app",
+                "findings": [],
+                "db_state": "stage deadline exceeded: dependency-check hit budget",
+                "interrupted": "stage deadline exceeded",
+            })
+            st = COV.stage_status(app_dir, cfg=cfg)
+            for stage in ("mobsf", "sca"):
+                self.assertEqual(st[stage]["status"], "partial", stage)
+                self.assertTrue(st[stage].get("interrupted"), stage)
+                self.assertIn(stage, COV.missing_stages(st))
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app", cfg=cfg)
+            stage_failures = CE.check_coverage_gate(doc, gate="stage")
+            self.assertIn("mobsf", stage_failures)
+            self.assertIn("sca", stage_failures)
+
+    def test_denied_network_status_fails_effective_state_and_stage_gate(self):
+        self.assertEqual(
+            CE._effective_stage_state(
+                "mitmproxy",
+                {"mitmproxy": {"ran": True, "status": "ok"}},
+                {"mitmproxy": {"status": "denied_network"}},
+            ),
+            "denied_network",
+        )
+        self.assertEqual(
+            CE._effective_stage_state(
+                "mitmproxy",
+                {"mitmproxy": {"ran": True, "status": "denied_network"}},
+                {},
+            ),
+            "denied_network",
+        )
+        doc = {
+            "stages": {"inventory": {"ran": True, "stale": False}},
+            "stage_outcomes": {
+                "mitmproxy": {"ran": True, "stale": False, "status": "denied_network"},
+            },
+            "artefact_health": {"integrity_ok": True, "integrity_failures": []},
+        }
+        failures = CE.check_coverage_gate(
+            doc, gate="stage", required_stages=["inventory", "mitmproxy"],
+        )
+        self.assertEqual(failures, ["mitmproxy"])
+
     def test_integrity_failure_scoped_to_required_stages_in_gate_and_report(self):
         with tempfile.TemporaryDirectory() as td:
             apk, app_dir, cfg = self._workdir(Path(td))

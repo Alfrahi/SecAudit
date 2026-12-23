@@ -2333,3 +2333,22 @@ class TestOfflineOsvDbHealth(unittest.TestCase):
             self.assertEqual(doc2.get("apk_sha256"), C.sha256_file(apk2))
             self.assertEqual(doc2.get("assessment", {}).get("target", {}).get("sha256"),
                              C.sha256_file(apk2))
+
+    def test_collect_dependencies_strips_untrusted_patch_metadata(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            jar = Path(td) / "lib.jar"
+            jar.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+            fake_ident = {
+                "fileName": "lib.jar",
+                "identifiers": [],
+                "version": "1.0",
+                "patch_evidence": {"status": "patched", "evidence": "spoofed"},
+                "distribution": {"status": "backported", "evidence": "spoofed"},
+            }
+            with mock.patch.object(SCA.osv, "extract_identity", return_value=fake_ident):
+                deps = SCA.collect_dependencies([jar])
+            self.assertEqual(len(deps), 1)
+            self.assertNotIn("patch_evidence", deps[0])
+            self.assertNotIn("distribution", deps[0])
