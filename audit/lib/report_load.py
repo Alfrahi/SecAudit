@@ -340,8 +340,12 @@ def load_findings_with_diagnostics(
         health, d = _read(name)
         if health["status"] not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
             continue
-        engine_sha_key = {"static": "hash", "sca": "apk_sha256", "mobsf": "hash"}[src]
-        doc_target = AC.doc_target_identity(d, engine_sha_key)
+        engine_sha_keys = {
+            "static": ("hash",),
+            "sca": ("apk_sha256",),
+            "mobsf": ("apk_sha256", "hash"),
+        }[src]
+        doc_target = AC.doc_target_identity(d, *engine_sha_keys)
         if doc_target is not None and not doc_target.get("package"):
             doc_target = {**doc_target, "package": str(d.get("package") or "")}
         if not _gate(health, name, doc_target, n_items=len(d["findings"] or [])):
@@ -389,34 +393,57 @@ def load_findings_with_diagnostics(
                     "be verified as this target's capture and load unverified"
                 )
         else:
-            cap_target = cap.get("target")
-            if isinstance(cap_target, dict) and str(cap_target.get("package") or "").strip():
-                cur_pkg = str(inv_now.get("package") or "").strip()
-                cur_sha = str(inv_now.get("sha256") or "").strip().lower()
-                art_pkg = str(cap_target.get("package") or "").strip()
-                art_sha = str(cap_target.get("sha256") or "").strip().lower()
-                mismatch = bool(cur_pkg) and art_pkg != cur_pkg
-                if not mismatch and art_sha and cur_sha:
-                    mismatch = art_sha != cur_sha
-                if mismatch:
-                    C.warn(
-                        f"zap: capture identity {art_pkg!r} does not match this target "
-                        f"({cur_pkg or 'unknown package'}); dropping "
-                        f"{len(zap_items)} alert(s) captured for another target"
+            cap_target = cap.get("target") if isinstance(cap.get("target"), dict) else None
+            cmp_cur = (
+                cur if (cur.package or not pkg)
+                else AC.TargetIdentity(
+                    canonical_path=cur.canonical_path,
+                    sha256=cur.sha256,
+                    effective_sha256=cur.effective_sha256,
+                    format=cur.format,
+                    package=pkg,
+                    display_path=cur.display_path,
+                    derivation=cur.derivation,
+                    derived=cur.derived,
+                    identity_recorded=cur.identity_recorded,
+                )
+            )
+            verdict, vreason = AC.compare_target(cap_target, cmp_cur)
+            # Pre-identity callers/tests may record shorter hex digests in both
+            # inventory.json and capture.target.sha256; reject an explicit
+            # mismatch there as stale instead of ignoring non-64-char strings.
+            if verdict in (AC.LEGACY, AC.UNVERIFIED) and isinstance(cap_target, dict):
+                raw_art_sha = str(cap_target.get("sha256") or "").strip().lower()
+                raw_cur_sha = str(inv_now.get("sha256") or "").strip().lower()
+                if raw_art_sha and raw_cur_sha and raw_art_sha != raw_cur_sha:
+                    verdict = AC.STALE
+                    vreason = (
+                        f"capture sha256 {raw_art_sha[:16]}... does not match "
+                        f"this target ({raw_cur_sha[:16]}...)"
                     )
-                    health["status"] = AH.STATUS_STALE_TARGET
-                    health["reason"] = AH.cap_reason(
-                        f"alerts captured for {art_pkg!r}, not this target"
-                        f" ({cur_pkg or 'unknown package'})"
-                    )
-                    health["accepted"] = 0
-                    health["rejected"] = 0
-                    health["dropped"] = len(zap_items)
-                    zap_items = []
-            else:
+            note: dict[str, Any] = {"verdict": verdict}
+            if vreason:
+                note["reason"] = AH.cap_reason(vreason)
+            health["identity"] = note
+            if AC.quarantine_verdict(
+                verdict, identity_recorded=cur.identity_recorded, cfg=c
+            ):
                 C.warn(
-                    "zap: capture block records no target identity; the alerts cannot "
-                    "be verified as this target's capture and load unverified"
+                    f"zap: {vreason or verdict}; capture identity does not match this target; "
+                    f"quarantining {len(zap_items)} alert(s) so they cannot be attributed "
+                    "to this target"
+                )
+                health["status"] = AH.STATUS_STALE_TARGET
+                health["reason"] = AH.cap_reason(vreason or verdict)
+                health["accepted"] = 0
+                health["rejected"] = 0
+                health["dropped"] = len(zap_items)
+                zap_items = []
+                zap_loadable = False
+            elif verdict in (AC.LEGACY, AC.UNVERIFIED):
+                C.warn(
+                    f"zap: {vreason or 'capture target identity could not be verified'}; "
+                    "alerts load without target verification"
                 )
         if zap_items and zap_loadable:
             _validate_items(
@@ -457,33 +484,24 @@ def load_findings_with_diagnostics(
     # the same persist step wrote: a quarantined findings document means
     # quarantined observations, and a findings-less observations file is
     # standalone legacy evidence governed by the identity-awareness gate.
-    obs_file = base / "dynamic" / "observations.json"
-    obs_health: dict[str, Any] = {
-        "artefact": "dynamic/observations.json",
-        "status": AH.STATUS_MISSING,
-        "reason": "",
-        "declared": None,
-        "bytes": None,
-        "accepted": None,
-        "rejected": None,
-        "core": False,
-    }
-    obs_raw: Any = None
-    if obs_file.is_file():
-        obs_raw = C.read_json(obs_file)
-        if isinstance(obs_raw, list):
-            obs_health["status"] = AH.STATUS_OK if obs_raw else AH.STATUS_VALID_EMPTY
-            obs_health["declared"] = len(obs_raw)
-        elif isinstance(obs_raw, dict) and isinstance(obs_raw.get("observations"), list):
-            obs_raw = obs_raw["observations"]
-            obs_health["status"] = AH.STATUS_OK if obs_raw else AH.STATUS_VALID_EMPTY
-            obs_health["declared"] = len(obs_raw)
-        else:
+    obs_health, obs_raw = AH.read_artefact(
+        base,
+        "dynamic/observations.json",
+        list_key="observations",
+        allow_root_list=True,
+    )
+    obs_health["core"] = False
+    if obs_health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        if isinstance(obs_raw, dict):
+            obs_raw = obs_raw.get("observations")
+        if not isinstance(obs_raw, list):
             obs_health["status"] = AH.STATUS_INVALID
             obs_health["reason"] = AH.cap_reason(
                 "observations.json is neither a list nor an observations object"
             )
             obs_raw = None
+    else:
+        obs_raw = None
     artefacts["dynamic/observations.json"] = obs_health
     obs_items: list | None = None
     if isinstance(obs_raw, list):
@@ -750,29 +768,33 @@ def load_endpoint_evidence(
     if zap_health.get("status") in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
         cap = zap_doc.get("capture") if isinstance(zap_doc.get("capture"), dict) else {}
         cap_target = cap.get("target") if isinstance(cap.get("target"), dict) else None
-        if isinstance(cap_target, dict) and str(cap_target.get("package") or "").strip():
-            cur_pkg = cur.package
-            art_pkg = str(cap_target.get("package") or "").strip()
-            art_sha = AC._sha256_hex(cap_target.get("sha256"))
-            mismatch = bool(cur_pkg) and art_pkg != cur_pkg
-            if not mismatch and art_sha and cur.known:
-                mismatch = art_sha not in cur.accepted_hashes
-            if mismatch:
-                zap_ep_health["status"] = AH.STATUS_STALE_TARGET
-                zap_ep_health["reason"] = f"endpoint records captured for {art_pkg!r}, not this target"
-                C.warn(f"zap: {zap_ep_health['reason']}; dropping proxy endpoint records")
-            else:
-                recs = [r for r in _endpoint_list(zap_doc.get("endpoints"))
-                        if isinstance(r, dict)]
-                records.extend(recs)
-                zap_ep_health["accepted"] = len(recs)
-        else:
-            zap_ep_health["reason"] = "capture block records no target identity; endpoint records load unverified"
-            C.warn("zap: " + zap_ep_health["reason"])
-            recs = [r for r in _endpoint_list(zap_doc.get("endpoints"))
-                    if isinstance(r, dict)]
-            records.extend(recs)
-            zap_ep_health["accepted"] = len(recs)
+        ep_cur = cur
+        if not ep_cur.package:
+            inv_pkg_doc = C.read_json(base / "inventory.json")
+            inv_pkg = (
+                str(inv_pkg_doc.get("package") or "").strip()
+                if isinstance(inv_pkg_doc, dict) else ""
+            )
+            if inv_pkg:
+                ep_cur = AC.TargetIdentity(
+                    canonical_path=ep_cur.canonical_path,
+                    sha256=ep_cur.sha256,
+                    effective_sha256=ep_cur.effective_sha256,
+                    format=ep_cur.format,
+                    package=inv_pkg,
+                    display_path=ep_cur.display_path,
+                    derivation=ep_cur.derivation,
+                    derived=ep_cur.derived,
+                    identity_recorded=ep_cur.identity_recorded,
+                )
+        verdict, reason = AC.compare_target(cap_target, ep_cur)
+        recs = _gate_endpoint_records(
+            "dynamic/zap/zap_passive.json#endpoints",
+            zap_ep_health, _endpoint_list(zap_doc.get("endpoints")),
+            verdict, reason, cur, c,
+        )
+        records.extend(recs)
+        zap_ep_health["accepted"] = len(recs)
         counts = cap.get("counts") if isinstance(cap.get("counts"), dict) else {}
         unattr = counts.get("unattributed_alerts")
         if isinstance(unattr, int) and not isinstance(unattr, bool) and unattr > 0:

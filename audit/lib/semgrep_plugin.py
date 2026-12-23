@@ -644,26 +644,43 @@ def parse_semgrep_output(
     return findings, meta_out
 
 
-def _tree_target_verdict(base: Path, cfg: C.Config | dict | None) -> tuple[str, str]:
+def _tree_target_verdict(
+    base: Path,
+    cfg: C.Config | dict | None,
+    *,
+    apk: Path | str | None = None,
+) -> tuple[str, str]:
     """Verdict for the decoded/decompiled trees against the current target.
 
-    The trees are derived from the build the static stage decoded, so the
-    freshest provenance is that stage's own result; the work directory's
-    recorded inventory digest is the fallback.  When the current target hash
-    is unknown there is nothing to compare against and the verdict degrades to
+    The trees are derived from the build the static stage decoded, so their
+    provenance must come from ``static.json`` — falling back to
+    ``inventory.json`` would compare the inventory against itself and accept
+    stale decoded trees.  When an ``apk`` path is supplied and an inventory
+    identity exists, a rebuilt input file whose digest disagrees with the
+    recorded identity overrides the comparison basis so stale inventory
+    records cannot vouch for cached trees.  When the recorded target hash is
+    unknown there is nothing to compare against and the verdict degrades to
     ``unverified`` (the pre-identity behavior) instead of inventing a match.
     """
     ident = AC.current_target(base, cfg=cfg)
     if not ident.known:
         return AC.UNVERIFIED, ""
+    if apk is not None and Path(apk).is_file():
+        apk_sha = AC.hash_input_file(apk)
+        if apk_sha and apk_sha not in ident.accepted_hashes:
+            ident = AC.TargetIdentity(
+                canonical_path=str(Path(apk).resolve()),
+                sha256=apk_sha,
+                effective_sha256=apk_sha,
+                format=ident.format,
+                package=ident.package,
+                display_path=Path(apk).name,
+                identity_recorded=ident.identity_recorded,
+            )
     static_doc = C.read_json(base / "static.json") or {}
-    inv: dict = {}
+    if not isinstance(static_doc, dict):
+        static_doc = {}
     doc_target = AC.doc_target_identity(static_doc, "hash")
-    if doc_target is None:
-        inv = C.read_json(base / "inventory.json") or {}
-        if not isinstance(inv, dict):
-            inv = {}
-        doc_target = AC.doc_target_identity(inv, "sha256")
     if doc_target is None:
         return (
             AC.LEGACY,
@@ -672,7 +689,7 @@ def _tree_target_verdict(base: Path, cfg: C.Config | dict | None) -> tuple[str, 
     if not doc_target.get("package"):
         doc_target = {
             **doc_target,
-            "package": str(static_doc.get("package") or inv.get("package") or ""),
+            "package": str(static_doc.get("package") or ""),
         }
     return AC.compare_target(doc_target, ident)
 
@@ -715,7 +732,7 @@ def scan_apk(
             outcome="unavailable",
         )
 
-    verdict, verdict_reason = _tree_target_verdict(base, c)
+    verdict, verdict_reason = _tree_target_verdict(base, c, apk=apk_path)
     if verdict in (AC.STALE, AC.FOREIGN, AC.LEGACY):
         raise SemgrepStageError(
             f"decoded sources are not verifiably from this build: {verdict_reason}",

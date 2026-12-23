@@ -2960,16 +2960,21 @@ def scan_crossplatform(
         "tls_callbacks_unproven": 0,
     }
     semantic_truncated = False
-    semantic_ok = False
+    semantic_ok_kinds: set[str] = set()
 
-    def _record_semantic(rel_path: str, cov_entry: dict[str, Any]) -> None:
-        nonlocal semantic_records_truncated, semantic_truncated, semantic_ok
+    def _record_semantic(
+        rel_path: str,
+        cov_entry: dict[str, Any],
+        *,
+        kind: str = "",
+    ) -> None:
+        nonlocal semantic_records_truncated, semantic_truncated
         state = str(cov_entry.get("state") or "unknown")
         semantic_states[state] = semantic_states.get(state, 0) + 1
         if cov_entry.get("truncated"):
             semantic_truncated = True
-        if state == "ok":
-            semantic_ok = True
+        if state == "ok" and kind:
+            semantic_ok_kinds.add(kind)
         for key in semantic_totals:
             semantic_totals[key] += int(cov_entry.get(key) or 0)
         if len(semantic_records) < 8:
@@ -2977,13 +2982,19 @@ def scan_crossplatform(
         else:
             semantic_records_truncated += 1
 
-    def _run_dotnet_semantic(pe_blob: bytes, rel_path: str, dl: C.StageDeadline | None) -> list[RM.Finding]:
+    def _run_dotnet_semantic(
+        pe_blob: bytes,
+        rel_path: str,
+        dl: C.StageDeadline | None,
+        *,
+        kind: str = "xamarin_dll",
+    ) -> list[RM.Finding]:
         """Optional bounded managed-IL recovery for one user assembly blob."""
         if not dotnet_semantic_enabled:
             return []
         result = XDI.extract_dotnet_semantics(pe_blob, url_validator=_valid_cleartext_url, deadline=dl)
         cov_entry = result.to_coverage()
-        _record_semantic(rel_path, cov_entry)
+        _record_semantic(rel_path, cov_entry, kind=kind)
         if result.state == "unsupported":
             C.warn(f"managed IL recovery unavailable for {rel_path}: {result.reason}")
         if result.state == "interrupted" and cov_sink is not None:
@@ -3236,7 +3247,10 @@ def scan_crossplatform(
                     cap_locs=cap_locs,
                     stats_out=bstats,
                     decomp_budget=decomp_budget,
-                    semantic_runner=_run_dotnet_semantic if dotnet_semantic_enabled else None,
+                    semantic_runner=(
+                        (lambda blob, r, dl: _run_dotnet_semantic(blob, r, dl, kind="xamarin_blob"))
+                        if dotnet_semantic_enabled else None
+                    ),
                     deadline=deadline,
                 )
                 _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0), skip_b=blob_skipped)
@@ -3335,7 +3349,7 @@ def scan_crossplatform(
                         min_len=min_len,
                         cap_locs=cap_locs,
                     )
-                    findings += _run_dotnet_semantic(pe_blob, rel, deadline)
+                    findings += _run_dotnet_semantic(pe_blob, rel, deadline, kind=kind)
                 _record_binary(kind, f_size, scanned, extracted_xalz)
                 if xalz_err:
                     for f in findings:
@@ -3360,9 +3374,26 @@ def scan_crossplatform(
                     stats_out=bstats,
                 )
                 if dotnet_semantic_enabled:
-                    asm_blob, _, _ = _read_bounded(path, cap_for_file)
-                    if asm_blob:
-                        bin_findings += _run_dotnet_semantic(asm_blob, rel, deadline)
+                    asm_blob, _, asm_truncated = _read_bounded(path, cap_for_file)
+                    if asm_truncated:
+                        C.warn(
+                            f"managed IL recovery skipped for {rel}: assembly "
+                            f"exceeded the {cap_for_file}-byte cap"
+                        )
+                        _record_semantic(
+                            rel,
+                            {
+                                "state": "truncated",
+                                "reason": (
+                                    f"assembly exceeded the {cap_for_file}-byte scan cap; "
+                                    "managed IL recovery skipped"
+                                ),
+                                "truncated": True,
+                            },
+                            kind=kind,
+                        )
+                    elif asm_blob:
+                        bin_findings += _run_dotnet_semantic(asm_blob, rel, deadline, kind=kind)
                 _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
                 if not xamarin_reported:
                     xamarin_reported = True
@@ -3488,7 +3519,7 @@ def scan_crossplatform(
         # actually succeeded there; otherwise the kind stays at its string-level.
         scanned_kinds = sorted(k for k, bucket in by_kind.items() if bucket.get("artifacts_scanned"))
         kind_depths = {
-            k: ("il-methods" if (semantic_ok and k in _XPLAT_SEMANTIC_DEPTH_KINDS) else _XPLAT_DEPTH_BY_KIND[k])
+            k: ("il-methods" if k in semantic_ok_kinds else _XPLAT_DEPTH_BY_KIND[k])
             for k in scanned_kinds
         }
         depths_scanned = sorted(
@@ -3503,7 +3534,7 @@ def scan_crossplatform(
             "control_data_flow": "not_performed",
             "vocabulary": list(_XPLAT_DEPTH_ORDER),
         }
-        if dotnet_semantic_enabled and (semantic_states or semantic_ok):
+        if dotnet_semantic_enabled and (semantic_states or semantic_ok_kinds):
             cov["crossplatform_scan"]["semantic_recovery"] = {
                 "enabled": True,
                 "extractors": ["dotnet-il"],

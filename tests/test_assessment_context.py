@@ -1156,6 +1156,135 @@ class TestAabDerivativeIdentity(IdentityContextBase):
             AC.compare_target({"effective_sha256": derived_v1}, cur)[0], AC.STALE)
 
 
+class TestIdentityEdgeCases(IdentityContextBase):
+    """Focused regressions for MobSF identity, strict observations, ZAP, and input gates."""
+
+    def test_mobsf_md5_hash_with_assessment_loads_fresh_and_md5_only_quarantines(self):
+        self._anchor()
+        md5_token = "b" * 32
+        _write(self.base, "mobsf.json", {
+            "hash": md5_token,
+            "apk_sha256": C.sha256_file(self.apk),
+            "assessment": AC.assessment_block(base=self.base),
+            "findings": [_finding("MOBSF-REAL")],
+        })
+        loaded = RL.load_findings(self.slug, cfg=self._cfg())
+        self.assertEqual({f["rule_id"] for f in loaded}, {"MOBSF-REAL"})
+        _, hdoc = RL.load_findings_with_diagnostics(self.slug, cfg=self._cfg())
+        self.assertEqual(hdoc["artefacts"]["mobsf.json"]["identity"]["verdict"], AC.FRESH)
+
+        # Without canonical SHA-256 or assessment, MobSF's 32-char MD5 cannot
+        # establish identity on an identity-aware work directory.
+        _write(self.base, "mobsf.json", {
+            "hash": md5_token,
+            "findings": [_finding("MOBSF-LEGACY")],
+        })
+        loaded_legacy, hdoc_legacy = RL.load_findings_with_diagnostics(self.slug, cfg=self._cfg())
+        self.assertEqual(loaded_legacy, [])
+        self.assertEqual(hdoc_legacy["artefacts"]["mobsf.json"]["status"], AH.STATUS_STALE_TARGET)
+
+    def test_symlinked_observations_json_is_refused_by_strict_reader(self):
+        self._anchor()
+        outside = self.root / "outside_obs.json"
+        outside.write_text(json.dumps([{"rule_id": "NET-TRUST-ALL", "observation": "corroborated"}]),
+                           encoding="utf-8")
+        obs_link = self.base / "dynamic" / "observations.json"
+        obs_link.parent.mkdir(parents=True, exist_ok=True)
+        obs_link.symlink_to(outside)
+        _, hdoc = RL.load_findings_with_diagnostics(self.slug, cfg=self._cfg())
+        self.assertEqual(hdoc["artefacts"]["dynamic/observations.json"]["status"], AH.STATUS_INVALID)
+        self.assertIn("symlinked", hdoc["artefacts"]["dynamic/observations.json"]["reason"])
+
+    def test_zap_capture_missing_target_or_sha_quarantines_alerts_endpoints_and_coverage(self):
+        from lib import coverage as COV
+
+        self._anchor()
+        for cap_body in ({}, {"target": {"package": self.slug}}):
+            zap_doc = {
+                "alerts": [{
+                    "alert": "X-Frame-Options Header Not Set",
+                    "risk": "low", "confidence": "medium",
+                    "uri": "https://target.example/", "description": "d",
+                }],
+                "endpoints": [{
+                    "source": "zap", "scheme": "https", "host": "target.example",
+                    "port": 443, "path_template": "/", "method": "GET",
+                }],
+                "capture": cap_body,
+            }
+            _write(self.base, "dynamic/zap/zap_passive.json", zap_doc)
+            loaded, hdoc = RL.load_findings_with_diagnostics(self.slug, cfg=self._cfg())
+            self.assertEqual(loaded, [])
+            self.assertEqual(
+                hdoc["artefacts"]["dynamic/zap/zap_passive.json"]["status"],
+                AH.STATUS_STALE_TARGET,
+            )
+            ep = RL.load_endpoint_evidence(self.slug, cfg=self._cfg())
+            self.assertEqual(ep["endpoints"], [])
+            self.assertEqual(
+                ep["health"]["dynamic/zap/zap_passive.json#endpoints"]["status"],
+                AH.STATUS_STALE_TARGET,
+            )
+            verdict, _ = COV._stage_identity_verdict("zap", zap_doc, AC.current_target(self.base, cfg=self._cfg()))
+            self.assertEqual(verdict, AC.LEGACY)
+
+    def test_static_tree_verdicts_require_static_json_and_detect_rebuilt_apk(self):
+        from lib import deep_native as DN
+        from lib import semgrep_plugin as SG
+
+        self._anchor()
+        # No static.json: must NOT fall back to comparing inventory.json with itself.
+        sg_verdict, _ = SG._tree_target_verdict(self.base, {"analyzers": {"semgrep": {}}}, apk=self.apk)
+        dn_verdict, _ = DN._static_input_verdict(self.base, {"analyzers": {"capa": {}}}, apk=self.apk)
+        self.assertEqual(sg_verdict, AC.LEGACY)
+        self.assertEqual(dn_verdict, AC.LEGACY)
+
+        # Write matching static.json, then mutate the APK file so inventory.json is stale.
+        _write(self.base, "static.json", {"package": self.slug, "hash": C.sha256_file(self.apk)})
+        self.apk.write_bytes(self.apk.read_bytes() + b"-rebuilt")
+        sg_stale, _ = SG._tree_target_verdict(self.base, {"analyzers": {"semgrep": {}}}, apk=self.apk)
+        dn_stale, _ = DN._static_input_verdict(self.base, {"analyzers": {"capa": {}}}, apk=self.apk)
+        self.assertEqual(sg_stale, AC.STALE)
+        self.assertEqual(dn_stale, AC.STALE)
+
+    def test_osv_scanner_regenerates_sbom_when_apk_bytes_diverge_from_inventory(self):
+        self._anchor()
+        old_sha = C.sha256_file(self.apk)
+        _write(self.base, "sbom.cdx.json", {
+            "bomFormat": "CycloneDX", "specVersion": "1.5",
+            "metadata": {"component": {"properties": [
+                {"name": "secaudit:input_sha256", "value": old_sha},
+            ]}},
+            "components": [],
+        })
+        # Rebuild the APK without updating inventory.json.
+        self.apk.write_bytes(self.apk.read_bytes() + b"-v2")
+        new_sha = C.sha256_file(self.apk)
+        cfg = self._cfg()
+        cfg["analyzers"] = {"osv_scanner": {
+            "enabled": True, "binary": "/usr/bin/osv-scanner", "offline_db_dir": str(self.root),
+        }}
+        called = []
+
+        def _fake_export(apk_p, cfg=None, workdir=None):
+            called.append(apk_p)
+            _write(Path(workdir), "sbom.cdx.json", {
+                "bomFormat": "CycloneDX", "specVersion": "1.5",
+                "metadata": {"component": {"properties": [
+                    {"name": "secaudit:input_sha256", "value": new_sha},
+                ]}},
+                "components": [],
+            })
+
+        fake_res = mock.Mock(returncode=0, stdout=json.dumps({"results": []}), stderr="")
+        with mock.patch.object(OS, "osv_scanner_bin", return_value="/usr/bin/osv-scanner"), \
+             mock.patch.object(OS, "engine_version", return_value="2.0.0"), \
+             mock.patch.object(OS.SB, "export_sbom", side_effect=_fake_export), \
+             mock.patch.object(OS.C, "run", return_value=fake_res):
+            OS.scan_apk(self.apk, cfg=cfg, workdir=self.base)
+        self.assertEqual(len(called), 1)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
 

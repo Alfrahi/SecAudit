@@ -1826,7 +1826,7 @@ are authorized to test.
 `IOS_RULE_META` in `audit/lib/ios/rules_ios.py`. 44 are static (Info.plist,
 entitlements, privacy manifest, Mach-O, cross-platform) and 13 are runtime
 (`DYN-IOS-*`, emitted by the hooks above). Severity split: 10 `high`,
-18 `medium`, 7 `low`, 22 `info`; 3 are positive controls
+18 `medium`, 7 `low`, 22 `info`; 2 are positive controls
 (`IOS_POSITIVE_IDS`) and 1 is redaction-registered (`IOS_REDACT_RULES`).
 `DYN-IOS-*` rows are contract rows — their confidence is set per event in
 `lib/ios/events.py`, not by a rule default.
@@ -4256,7 +4256,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3068 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3086 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

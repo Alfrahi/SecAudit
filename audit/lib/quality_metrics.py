@@ -237,15 +237,84 @@ def rule_matches(finding: dict[str, Any], occ: dict[str, Any]) -> bool:
     return bool(_finding_rule_ids(finding) & declared)
 
 
+def _norm_attr_text(val: Any) -> str:
+    return " ".join(str(val or "").strip().lower().split())
+
+
+def _finding_attr_values(finding: dict[str, Any], field: str) -> list[str]:
+    """Structured values a finding exposes for ``source``, ``sink``, or ``runtime_trigger``.
+
+    Never reads top-level ``finding["source"]``, which stores the engine name
+    (e.g. ``"static"``/``"mobsf"``) rather than a data-flow source.
+    """
+    out: list[str] = []
+    raw_extra = finding.get("extra")
+    extra: dict[str, Any] = raw_extra if isinstance(raw_extra, dict) else {}
+    if field == "source":
+        keys = ("data_source", "taint_source", "input_source")
+        for key in keys:
+            val = extra.get(key)
+            if isinstance(val, str) and val.strip():
+                out.append(val.strip())
+    elif field == "sink":
+        for container in (finding, extra):
+            val = container.get("sink")
+            if isinstance(val, str) and val.strip():
+                out.append(val.strip())
+        for key in ("taint_sink", "sink_api"):
+            val = extra.get(key)
+            if isinstance(val, str) and val.strip():
+                out.append(val.strip())
+    elif field == "runtime_trigger":
+        for container in (finding, extra):
+            val = container.get("runtime_trigger")
+            if isinstance(val, str) and val.strip():
+                out.append(val.strip())
+    if field in ("source", "sink"):
+        flows = finding.get("code_flows")
+        if isinstance(flows, list):
+            for flow in flows:
+                if not isinstance(flow, dict):
+                    continue
+                steps = flow.get("steps")
+                if not isinstance(steps, list) or not steps:
+                    continue
+                if field == "source":
+                    step = steps[0]
+                    if isinstance(step, dict):
+                        for key in ("kind", "role", "label", "snippet"):
+                            val = step.get(key)
+                            if isinstance(val, str) and val.strip():
+                                out.append(val.strip())
+                else:
+                    step = steps[-1]
+                    if isinstance(step, dict):
+                        for key in ("kind", "role", "label", "snippet"):
+                            val = step.get(key)
+                            if isinstance(val, str) and val.strip():
+                                out.append(val.strip())
+    # Preserve order while deduplicating.
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for item in out:
+        norm = _norm_attr_text(item)
+        if norm and norm not in seen:
+            seen.add(norm)
+            uniq.append(item)
+    return uniq
+
+
 def entity_matches(finding: dict[str, Any], occ: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
     """Semantic entity attribution between an observed finding and a label.
 
     Comparison is over normalized class/method names (smali and Java spellings
     fold together) plus declared obfuscation aliases - never over line numbers
-    or exact decompiler output.  A label that declares reachability fails
-    attribution when the finding carries a conflicting value; a finding with no
-    reachability information still matches but the outcome records that the
-    reachability claim went unverified.
+    or exact decompiler output.  A label that declares ``reachability``,
+    ``source``, ``sink``, or ``runtime_trigger`` fails attribution when the
+    finding exposes a conflicting structured value; when the finding carries no
+    structured value for that field, attribution still matches and records
+    ``<field>_unverified`` so prose-only findings are neither silently dropped
+    nor claimed verified.
     """
     detail: dict[str, Any] = {}
     ent = occ.get("entity") or {}
@@ -280,6 +349,21 @@ def entity_matches(finding: dict[str, Any], occ: dict[str, Any]) -> tuple[bool, 
             detail["reachability_conflict"] = {
                 "labelled": label_reach,
                 "observed": obs_reach,
+            }
+            return False, detail
+    for field in ("source", "sink", "runtime_trigger"):
+        label_val = str(occ.get(field) or "").strip()
+        if not label_val:
+            continue
+        obs_vals = _finding_attr_values(finding, field)
+        if not obs_vals:
+            detail[f"{field}_unverified"] = True
+            continue
+        label_norm = _norm_attr_text(label_val)
+        if not any(_norm_attr_text(v) == label_norm for v in obs_vals):
+            detail[f"{field}_conflict"] = {
+                "labelled": label_val,
+                "observed": obs_vals[0],
             }
             return False, detail
     return True, detail

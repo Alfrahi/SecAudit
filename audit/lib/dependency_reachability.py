@@ -55,6 +55,7 @@ MAX_CLASSES_JAR_BYTES = 25 * 1024 * 1024
 # ``referenced`` (an entry path is a reference path); absence of the field on
 # a finding reads as ``unknown`` everywhere downstream.
 REACHABILITY_VALUES = ("referenced", "reachable_from_app_entry", "not_referenced", "unknown")
+PATCH_STATUS_VALUES = ("patched", "backported", "unpatched", "unknown")
 
 # Bounded scan: the index is a safety net over decompiler output, not a whole
 # program analysis, so every dimension is capped and a cap hit degrades
@@ -929,6 +930,83 @@ def _verdict_counts(findings: list[dict]) -> dict[str, int]:
     return counts
 
 
+def classify_patch_evidence(
+    dep: dict[str, Any],
+    finding: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Separate vendor distribution/patch evidence from an upstream advisory version.
+
+    Explicit vendor metadata on ``dep["patch_evidence"]`` (or
+    ``dep["distribution"]``) can record ``patched`` or ``backported`` only when
+    non-empty supporting ``evidence`` text is supplied; unsupported claims
+    degrade to ``unknown``.  Native banner/SONAME identities are never assumed
+    unpatched or patched from their self-reported upstream version alone.
+    """
+    del finding
+    raw = dep.get("patch_evidence")
+    if not isinstance(raw, dict):
+        raw = dep.get("distribution")
+    if isinstance(raw, dict):
+        status = str(raw.get("status") or "").strip().lower()
+        vendor = C.redact(str(raw.get("vendor") or "").strip())[:80]
+        evidence = C.redact(str(raw.get("evidence") or "").strip())[:240]
+        distro_pkg = C.redact(str(raw.get("distro_package") or "").strip())[:120]
+        fixed_in = C.redact(str(raw.get("fixed_in") or "").strip())[:80]
+        if status in ("patched", "backported"):
+            if not evidence:
+                return {
+                    "status": "unknown",
+                    "basis": "distribution_metadata",
+                    "vendor": vendor,
+                    "reason": (
+                        f"distribution metadata claimed {status!r} without "
+                        "supporting evidence; treating patch state as unknown"
+                    ),
+                }
+            out: dict[str, Any] = {
+                "status": status,
+                "basis": "distribution_metadata",
+                "evidence": evidence,
+            }
+            if vendor:
+                out["vendor"] = vendor
+            if distro_pkg:
+                out["distro_package"] = distro_pkg
+            if fixed_in:
+                out["fixed_in"] = fixed_in
+            return out
+        if status == "unpatched":
+            out = {
+                "status": "unpatched",
+                "basis": "distribution_metadata",
+            }
+            if vendor:
+                out["vendor"] = vendor
+            if evidence:
+                out["evidence"] = evidence
+            if distro_pkg:
+                out["distro_package"] = distro_pkg
+            return out
+    identity = dep.get("identity") if isinstance(dep.get("identity"), dict) else {}
+    if _component_is_native(dep) or bool(identity.get("heuristic")):
+        return {
+            "status": "unknown",
+            "basis": "native_banner_or_soname",
+            "reason": (
+                "upstream version banner/SONAME does not distinguish vendor "
+                "forks or backported patches"
+            ),
+        }
+    return {
+        "status": "unknown",
+        "basis": "upstream_version_only",
+        "reason": (
+            "matched upstream version only; no vendor distribution patch "
+            "evidence recorded"
+        ),
+    }
+
+
 def annotate_findings(
     findings: list[dict],
     dependencies: list[dict],
@@ -1011,6 +1089,7 @@ def annotate_findings(
         finding.pop("reachability", None)
         finding.pop("reachability_evidence", None)
         finding.pop("reachability_annotation", None)
+        finding.pop("patch_evidence", None)
         rec = _dep_record_for_finding(finding, records)
         if rec is not None:
             resolved.append((finding, rec))
@@ -1053,7 +1132,26 @@ def annotate_findings(
             prefixes=prefixes_by_key.get(key),
         )
 
+    patch_counts: dict[str, int] = {}
     for finding, rec in resolved:
+        patch_ev = classify_patch_evidence(rec, finding)
+        if patch_ev.get("basis") in ("distribution_metadata", "native_banner_or_soname"):
+            finding["patch_evidence"] = patch_ev
+            st = str(patch_ev.get("status") or "unknown")
+            patch_counts[st] = patch_counts.get(st, 0) + 1
+            if st in ("patched", "backported"):
+                # Keep the advisory visible for analyst review, but do not
+                # leave a matched upstream version auto-confirmed vulnerable
+                # when vendor patch/backport evidence is recorded.
+                finding["confidence"] = "potential"
+                note_msg = (
+                    f"vendor distribution reports {st} ({patch_ev.get('evidence', '')}); "
+                    "upstream advisory version matched, review patch evidence instead "
+                    "of assuming vulnerable"
+                )
+                existing_note = str(finding.get("note") or "").strip()
+                if note_msg not in existing_note:
+                    finding["note"] = f"{existing_note}; {note_msg}" if existing_note else note_msg
         verdict_doc = verdict_cache.get(_record_key(rec))
         if verdict_doc is None:
             continue
@@ -1079,6 +1177,8 @@ def annotate_findings(
         "edges": index.edges,
         "truncated": index.truncated,
     }
+    if patch_counts:
+        coverage["patch_evidence"] = patch_counts
     if index.truncated:
         coverage["notes"].append(
             "reference index hit a scan cap; negative verdicts degraded to 'unknown'"

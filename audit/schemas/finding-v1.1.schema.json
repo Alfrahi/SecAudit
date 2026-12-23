@@ -413,6 +413,22 @@
         }
       }
     },
+    "patch_evidence": {
+      "type": ["object", "null"],
+      "additionalProperties": true,
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["patched", "backported", "unpatched", "unknown"]
+        },
+        "basis": { "type": "string" },
+        "vendor": { "type": "string" },
+        "evidence": { "type": "string" },
+        "distro_package": { "type": "string" },
+        "fixed_in": { "type": "string" },
+        "reason": { "type": "string" }
+      }
+    },
     "component_reachability": { "type": ["object", "string", "null"] },
     "trust_boundary": { "type": "string" },
     "trust_boundary_annotation": { "type": "string" }

@@ -354,10 +354,17 @@ def _parse_dyld_bind_symbols(bind_blob: bytes) -> set[str]:
     return syms
 
 
-def _parse_chained_fixups_symbols(fixup_blob: bytes, endian: str) -> set[str]:
-    """Extract imported symbol names from ``LC_DYLD_CHAINED_FIXUPS`` payload."""
+def _parse_chained_fixups_checked(
+    fixup_blob: bytes, endian: str,
+) -> tuple[set[str], bool]:
+    """Extract ``LC_DYLD_CHAINED_FIXUPS`` imports plus a completeness flag.
+
+    Returns ``(symbols, ok)`` where ``ok`` is ``False`` when the payload is
+    truncated, exceeds the size/count cap, or uses an unsupported format so
+    callers never treat an unreadable table as proof that imports are absent.
+    """
     if len(fixup_blob) < 28 or len(fixup_blob) > _MAX_DYLD_BLOB_BYTES:
-        return set()
+        return set(), False
     (
         _version,
         _starts_off,
@@ -367,10 +374,12 @@ def _parse_chained_fixups_symbols(fixup_blob: bytes, endian: str) -> set[str]:
         imports_fmt,
         symbols_fmt,
     ) = struct.unpack_from(f"{endian}7I", fixup_blob, 0)
-    if symbols_fmt != 0 or imports_count == 0 or imports_count > _MAX_IMPORTS_COUNT:
-        return set()
+    if symbols_fmt != 0 or imports_count > _MAX_IMPORTS_COUNT:
+        return set(), False
+    if imports_count == 0:
+        return set(), True
     if symbols_off >= len(fixup_blob) or imports_off >= len(fixup_blob):
-        return set()
+        return set(), False
     syms: set[str] = set()
     if imports_fmt == _DYLD_CHAINED_IMPORT:
         stride = 4
@@ -379,10 +388,12 @@ def _parse_chained_fixups_symbols(fixup_blob: bytes, endian: str) -> set[str]:
     elif imports_fmt == _DYLD_CHAINED_IMPORT_ADDEND64:
         stride = 16
     else:
-        return set()
+        return set(), False
+    ok = True
     for idx in range(imports_count):
         pos = imports_off + idx * stride
         if pos + stride > len(fixup_blob):
+            ok = False
             break
         if imports_fmt == _DYLD_CHAINED_IMPORT_ADDEND64:
             raw_val = struct.unpack_from(f"{endian}Q", fixup_blob, pos)[0]
@@ -392,12 +403,19 @@ def _parse_chained_fixups_symbols(fixup_blob: bytes, endian: str) -> set[str]:
             name_off = (raw_val >> 9) & 0x7FFFFF
         s_pos = symbols_off + name_off
         if s_pos >= len(fixup_blob):
+            ok = False
             continue
         nul = fixup_blob.find(b"\x00", s_pos)
         end_s = nul if nul >= 0 else min(len(fixup_blob), s_pos + 512)
         sym = fixup_blob[s_pos:end_s].decode("ascii", errors="ignore")
         if sym:
             syms.add(sym)
+    return syms, ok
+
+
+def _parse_chained_fixups_symbols(fixup_blob: bytes, endian: str) -> set[str]:
+    """Extract imported symbol names from ``LC_DYLD_CHAINED_FIXUPS`` payload."""
+    syms, _ok = _parse_chained_fixups_checked(fixup_blob, endian)
     return syms
 
 
@@ -778,10 +796,13 @@ def _parse_symtab(
         and stroff + strsize <= len(slice_blob)
     )
     strtab = slice_blob[stroff : stroff + strsize] if strtab_ok else b""
+    val_fmt = "Q" if is_64 else "I"
     for idx in range(n_recs):
         rec_off = symoff + idx * entry_sz
         try:
-            n_strx, n_type = struct.unpack_from(f"{endian}IB", slice_blob, rec_off)
+            n_strx, n_type, _n_sect, _n_desc, n_value = struct.unpack_from(
+                f"{endian}IBBH{val_fmt}", slice_blob, rec_off,
+            )
         except struct.error:
             break
         if n_type & _N_STAB_MASK:
@@ -794,7 +815,10 @@ def _parse_symtab(
         name = strtab[n_strx:end].decode("ascii", errors="ignore").strip()
         if not name:
             continue
-        if (n_type & _N_TYPE_MASK) in (_N_TYPE_UNDF, _N_TYPE_PBUD):
+        ntype = n_type & _N_TYPE_MASK
+        # In Mach-O nlist records, N_UNDF with non-zero n_value denotes a
+        # common symbol (tentative definition), not an undefined import.
+        if ntype == _N_TYPE_PBUD or (ntype == _N_TYPE_UNDF and n_value == 0):
             if len(undefined) < _MAX_STRINGS:
                 undefined.add(name)
         else:
@@ -861,7 +885,9 @@ def parse_macho(
     symtab_defined: set[str] = set()
     bind_symbols: set[str] = set()
     export_symbols: set[str] = set()
-    imports_resolved = False
+    symtab_resolved = False
+    dyld_imports_resolved = False
+    dyld_failed = False
     exports_resolved = False
     entitlements: dict[str, Any] = {}
 
@@ -891,36 +917,42 @@ def parse_macho(
         elif cmd == _LC_SYMTAB and cmdsize >= 24:
             symoff, nsyms, stroff, strsize = struct.unpack_from(f"{endian}IIII", slice_blob, cmd_cursor + 8)
             entry_sz = 16 if is_64 else 12
-            # Import semantics are resolved whenever the nlist table (and, with
-            # symbols present, its string table) is readable in bounds - even
-            # when the resolved set turns out empty, so absence claims such as
-            # stack-canary detection stay honest.  Symbols without a readable
-            # string table cannot be named, so they resolve nothing.
-            table_readable = (
-                0 < symoff
-                and symoff + min(nsyms, _MAX_SYMTAB_BYTES // entry_sz) * entry_sz <= len(slice_blob)
-            ) if nsyms > 0 else True
-            strtab_readable = (
-                0 < strsize <= _MAX_SYMTAB_BYTES
-                and 0 < stroff
-                and stroff + strsize <= len(slice_blob)
-            ) if nsyms > 0 else True
-            if table_readable and strtab_readable:
-                symtab_imports, symtab_defined = _parse_symtab(
-                    slice_blob, symoff, nsyms, stroff, strsize, is_64=is_64, endian=endian,
+            max_recs = _MAX_SYMTAB_BYTES // entry_sz
+            # An empty symtab (nsyms == 0) is a readable empty table unless a
+            # dyld bind/chained-fixups command failed; non-empty tables count
+            # only when they fit within the bounded entry cap and both the
+            # nlist array and its string table are readable in bounds.
+            if nsyms == 0:
+                symtab_resolved = True
+            elif nsyms <= max_recs:
+                table_readable = (
+                    0 < symoff and symoff + nsyms * entry_sz <= len(slice_blob)
                 )
-                imports_resolved = True
+                strtab_readable = (
+                    0 < strsize <= _MAX_SYMTAB_BYTES
+                    and 0 < stroff
+                    and stroff + strsize <= len(slice_blob)
+                )
+                if table_readable and strtab_readable:
+                    symtab_imports, symtab_defined = _parse_symtab(
+                        slice_blob, symoff, nsyms, stroff, strsize, is_64=is_64, endian=endian,
+                    )
+                    symtab_resolved = True
         elif cmd in (_LC_DYLD_INFO, _LC_DYLD_INFO_ONLY) and cmdsize >= 48:
             # dyld_info_command: rebase_off/size, bind_off/size, weak_bind_off/size,
             # lazy_bind_off/size, export_off/size (10 uint32 fields after cmd/cmdsize)
             vals = struct.unpack_from(f"{endian}10I", slice_blob, cmd_cursor + 8)
             for off_idx in (2, 4, 6):  # bind, weak_bind, lazy_bind
                 b_off, b_sz = vals[off_idx], vals[off_idx + 1]
-                if 0 < b_off and 0 < b_sz <= _MAX_DYLD_BLOB_BYTES and b_off + b_sz <= len(slice_blob):
+                if b_sz == 0:
+                    continue
+                if 0 < b_off and b_sz <= _MAX_DYLD_BLOB_BYTES and b_off + b_sz <= len(slice_blob):
                     parsed_b = _parse_dyld_bind_symbols(slice_blob[b_off : b_off + b_sz])
                     if parsed_b:
                         bind_symbols.update(parsed_b)
-                        imports_resolved = True
+                        dyld_imports_resolved = True
+                else:
+                    dyld_failed = True
             exp_off, exp_sz = vals[8], vals[9]
             if 0 < exp_off and 0 < exp_sz <= _MAX_DYLD_BLOB_BYTES and exp_off + exp_sz <= len(slice_blob):
                 parsed_e = _parse_dyld_export_trie(slice_blob[exp_off : exp_off + exp_sz])
@@ -934,10 +966,16 @@ def parse_macho(
         elif cmd == _LC_DYLD_CHAINED_FIXUPS and cmdsize >= 16:
             dataoff, datasize = struct.unpack_from(f"{endian}II", slice_blob, cmd_cursor + 8)
             if 0 < dataoff and 0 < datasize <= _MAX_DYLD_BLOB_BYTES and dataoff + datasize <= len(slice_blob):
-                cf_syms = _parse_chained_fixups_symbols(slice_blob[dataoff : dataoff + datasize], endian)
-                if cf_syms:
+                cf_syms, cf_ok = _parse_chained_fixups_checked(
+                    slice_blob[dataoff : dataoff + datasize], endian,
+                )
+                if cf_ok and cf_syms:
                     bind_symbols.update(cf_syms)
-                    imports_resolved = True
+                    dyld_imports_resolved = True
+                elif not cf_ok:
+                    dyld_failed = True
+            elif datasize > 0:
+                dyld_failed = True
         elif cmd in (_LC_SEGMENT, _LC_SEGMENT_64) and seg_cmds < _MAX_SEGMENT_COMMANDS:
             seg_cmds += 1
             # Value None marks presence-only sections so we do not allocate or burn section_budget
@@ -952,6 +990,7 @@ def parse_macho(
                 seen_objc_classlist = True
         cmd_cursor += cmdsize
 
+    imports_resolved = (not dyld_failed) and (symtab_resolved or dyld_imports_resolved)
     import_symbols = symtab_imports | bind_symbols
     # Reference scans (CommonCrypto/UIWebView/anti-debug indicators) look at
     # every visible symbol, but only undefined imports may satisfy the

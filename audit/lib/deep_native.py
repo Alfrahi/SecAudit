@@ -95,25 +95,42 @@ def _int_opt(cfg: C.Config | dict | None, name: str, key: str, default: int) -> 
         return default
 
 
-def _static_input_verdict(base: Path, cfg: C.Config | dict | None) -> tuple[str, str]:
+def _static_input_verdict(
+    base: Path,
+    cfg: C.Config | dict | None,
+    *,
+    apk: Path | str | None = None,
+) -> tuple[str, str]:
     """Verdict for the static result/native inputs against the current target.
 
     The flagged-library surface and every ``.so`` under it come from the build
-    the static stage analyzed, so its recorded hash is the provenance; the
-    work directory's inventory digest is the fallback.  An unknown current
-    target hash degrades to ``unverified`` instead of inventing a verdict.
+    the static stage analyzed, so provenance must come from ``static.json`` —
+    falling back to ``inventory.json`` would compare the inventory against
+    itself and accept stale native trees.  When ``apk`` is supplied and an
+    inventory identity exists, a rebuilt input file overrides the comparison
+    basis so a stale inventory cannot vouch for cached inputs.  An unknown
+    recorded target hash degrades to ``unverified`` instead of inventing a
+    verdict.
     """
     ident = AC.current_target(base, cfg=cfg)
     if not ident.known:
         return AC.UNVERIFIED, ""
+    if apk is not None and Path(apk).is_file():
+        apk_sha = AC.hash_input_file(apk)
+        if apk_sha and apk_sha not in ident.accepted_hashes:
+            ident = AC.TargetIdentity(
+                canonical_path=str(Path(apk).resolve()),
+                sha256=apk_sha,
+                effective_sha256=apk_sha,
+                format=ident.format,
+                package=ident.package,
+                display_path=Path(apk).name,
+                identity_recorded=ident.identity_recorded,
+            )
     static_doc = C.read_json(base / "static.json") or {}
-    inv: dict = {}
+    if not isinstance(static_doc, dict):
+        static_doc = {}
     doc_target = AC.doc_target_identity(static_doc, "hash")
-    if doc_target is None:
-        inv = C.read_json(base / "inventory.json") or {}
-        if not isinstance(inv, dict):
-            inv = {}
-        doc_target = AC.doc_target_identity(inv, "sha256")
     if doc_target is None:
         return (
             AC.LEGACY,
@@ -122,14 +139,16 @@ def _static_input_verdict(base: Path, cfg: C.Config | dict | None) -> tuple[str,
     if not doc_target.get("package"):
         doc_target = {
             **doc_target,
-            "package": str(static_doc.get("package") or inv.get("package") or ""),
+            "package": str(static_doc.get("package") or ""),
         }
     return AC.compare_target(doc_target, ident)
 
 
-def _ensure_current_static_input(base: Path, *, cfg: C.Config) -> None:
+def _ensure_current_static_input(
+    base: Path, *, cfg: C.Config, apk: Path | str | None = None,
+) -> None:
     """Refuse native analysis when its inputs may belong to another build."""
-    verdict, reason = _static_input_verdict(base, cfg)
+    verdict, reason = _static_input_verdict(base, cfg, apk=apk)
     if verdict in (AC.STALE, AC.FOREIGN, AC.LEGACY):
         raise DeepNativeStageError(
             f"static/native inputs are not verifiably from this build: {reason}",
@@ -671,7 +690,7 @@ def scan_capa(
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     base.mkdir(parents=True, exist_ok=True)
-    _ensure_current_static_input(base, cfg=c)
+    _ensure_current_static_input(base, cfg=c, apk=apk_path)
 
     libs = flagged_libraries(
         base,
@@ -937,7 +956,7 @@ def scan_ghidra(
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     base.mkdir(parents=True, exist_ok=True)
-    _ensure_current_static_input(base, cfg=c)
+    _ensure_current_static_input(base, cfg=c, apk=apk_path)
 
     libs = flagged_libraries(
         base,

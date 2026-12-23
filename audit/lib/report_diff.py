@@ -72,10 +72,12 @@ _NON_GATING_BUCKETS = frozenset({"refuted", "positive"})
 # a non-gating state is a regression.
 _GATING_BUCKETS = frozenset({"primary", "leads", "sdk"})
 
-# Stage statuses that mean the surface produced no trustworthy evidence this
-# run.  ``partial`` is deliberately absent: a partial stage did execute, and
-# its findings gate like any other run's.
-_UNMEASURED_STATUSES = frozenset({"error", "timeout", "unavailable", "not_run"})
+# Stage statuses that mean the surface produced incomplete or no trustworthy
+# evidence this run: a previously reported finding absent from an error,
+# timed-out, unavailable, skipped, or partial scan (e.g. truncated offline CVE
+# DB or engine errors/skipped files) must classify as ``unmeasured``, never
+# ``fixed``.
+_UNMEASURED_STATUSES = frozenset({"error", "timeout", "unavailable", "not_run", "partial"})
 
 # Identity verdicts that leave a stage's evidence unverifiable for the
 # current target: the stage may have run, but its silence proves nothing

@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import assessment_context as AC
 from . import common as C
 from . import schema as SC
 
@@ -787,20 +788,34 @@ def engine_facts(cfg: C.Config | dict | None = None) -> dict[str, str]:
     return facts
 
 
-def _write_deadline_partial(base: Path, *, why: str) -> None:
+def _write_deadline_partial(
+    base: Path,
+    *,
+    why: str,
+    apk: Path | None = None,
+    cfg: C.Config | dict | None = None,
+) -> None:
     """Persist the interrupted target's partial MobSF artefact.
 
     The file self-declares the interruption so nothing downstream can read the
-    half-scanned target as a completed MobSF analysis.
+    half-scanned target as a completed MobSF analysis.  Recording the target's
+    identity keeps identity-aware loaders from quarantining the interrupted
+    artefact as belonging to another build.
     """
     base.mkdir(parents=True, exist_ok=True)
-    C.write_json(base / "mobsf.json", C.redact_data({
+    assessment = AC.assessment_block(base, apk=apk, cfg=cfg)
+    apk_sha = str((assessment.get("target") or {}).get("sha256") or "")
+    doc: dict[str, Any] = {
         "schema_version": SC.SCHEMA_VERSION,
         "findings": [],
+        "assessment": assessment,
         "interrupted": "stage deadline exceeded",
         "reason": why,
         "generated_at": C.now_iso(),
-    }))
+    }
+    if apk_sha:
+        doc["apk_sha256"] = apk_sha
+    C.write_json(base / "mobsf.json", C.redact_data(doc))
 
 
 def run(apks: list[Path], cfg: C.Config | dict | None = None,
@@ -829,10 +844,12 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         C.warn("no APKs for MobSF")
         return 1
     failed = False
-    # Per-target failures, keyed by the target path the stage was handed: the
-    # explicit StageFailure signal the batch orchestrator prefers over guessing
-    # from artefact state.
+    # Per-target failures and timeouts, keyed by the target path the stage was
+    # handed: the explicit signals the batch orchestrator prefers over guessing
+    # from artefact state.  Each target owns its own deadline, so one target
+    # timing out must not abort the remaining targets in the batch.
     failures: dict[str, str] = {}
+    timeouts: dict[str, str] = {}
     for apk in apks:
         # Per-target deadline: each target owns the full configured budget,
         # checked between the upload/scan/report phases (each request is also
@@ -847,11 +864,10 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         try:
             C.log(f"MobSF upload {apk.name}")
             if dl is not None and dl.expired():
-                _write_deadline_partial(base, why="the MobSF upload never started")
-                raise C.StageTimeout(
-                    f"stage deadline exceeded before the MobSF upload ({apk.name})",
-                    failures={str(apk): "stage deadline exceeded before the MobSF upload"},
-                )
+                _write_deadline_partial(
+                    base, why="the MobSF upload never started", apk=apk, cfg=c)
+                timeouts[str(apk)] = "stage deadline exceeded before the MobSF upload"
+                continue
             h = _upload(apk, url, headers, deadline=dl)
             if not h:
                 failures[str(apk)] = f"{apk.name}: MobSF upload failed"
@@ -859,11 +875,10 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
                 continue
             C.log(f"MobSF scan ({h[:16]}...)")
             if dl is not None and dl.expired():
-                _write_deadline_partial(base, why="the MobSF scan never started")
-                raise C.StageTimeout(
-                    f"stage deadline exceeded before the MobSF scan ({apk.name})",
-                    failures={str(apk): "stage deadline exceeded before the MobSF scan"},
-                )
+                _write_deadline_partial(
+                    base, why="the MobSF scan never started", apk=apk, cfg=c)
+                timeouts[str(apk)] = "stage deadline exceeded before the MobSF scan"
+                continue
             scan_ok = (_scan(h, url, headers, scan_type="ipa", deadline=dl)
                        if is_ios else _scan(h, url, headers, deadline=dl))
             if not scan_ok:
@@ -871,11 +886,10 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
                 failed = True
                 continue
             if dl is not None and dl.expired():
-                _write_deadline_partial(base, why="the MobSF report fetch never started")
-                raise C.StageTimeout(
-                    f"stage deadline exceeded before the MobSF report fetch ({apk.name})",
-                    failures={str(apk): "stage deadline exceeded before the MobSF report fetch"},
-                )
+                _write_deadline_partial(
+                    base, why="the MobSF report fetch never started", apk=apk, cfg=c)
+                timeouts[str(apk)] = "stage deadline exceeded before the MobSF report fetch"
+                continue
             rep = _report(h, url, headers, deadline=dl)
             if not rep:
                 C.warn(f"{apk.name}: MobSF report returned no data")
@@ -886,34 +900,47 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             # The raw report is evidence, so it must sit inside the same
             # redaction boundary as `mobsf.json` and every rendered report.
             C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
+            assessment = AC.assessment_block(base, apk=apk, cfg=c)
+            apk_sha = str((assessment.get("target") or {}).get("sha256") or "")
             findings = SC.adapt_findings(
                 C.redact_data(_normalise(rep, cfg=c, platform=("ios" if is_ios else "android"))),
                 engine="mobsf",
-                apk_sha256=str(h or ""),
+                apk_sha256=apk_sha or str(h or ""),
             )
             # `mobsf.json` is a persisted work artefact (clean keeps it), so it
             # must sit in the same redaction boundary as mobsf_raw.json - not
-            # only be redacted later at report-render time.
-            C.write_json(base / "mobsf.json",
-                         {"schema_version": SC.SCHEMA_VERSION,
-                          "hash": h, "findings": _redact_payload(findings),
-                          "generated_at": C.now_iso()})
-        except C.StageTimeout:
-            # A deadline-interrupted target records ``timeout``, not an
-            # ordinary per-target error; the partial artefact was persisted
-            # before raising.
-            raise
+            # only be redacted later at report-render time.  Keep MobSF's MD5
+            # upload token under ``hash`` for API correlation while recording
+            # canonical SHA-256 identity in ``assessment`` and ``apk_sha256``.
+            mobsf_doc: dict[str, Any] = {
+                "schema_version": SC.SCHEMA_VERSION,
+                "hash": h,
+                "assessment": assessment,
+                "findings": _redact_payload(findings),
+                "generated_at": C.now_iso(),
+            }
+            if apk_sha:
+                mobsf_doc["apk_sha256"] = apk_sha
+            C.write_json(base / "mobsf.json", mobsf_doc)
+        except C.StageTimeout as exc:
+            # A deadline-interrupted target records ``timeout`` while the
+            # remaining targets in the batch still get their own budget.
+            named = dict(getattr(exc, "failures", {}) or {})
+            timeouts[str(apk)] = named.get(str(apk)) or str(exc)
+            continue
         except Exception as exc:
             if dl is not None and dl.expired():
                 # A request the deadline cut short (its per-request timeout
                 # was capped at the remaining budget) is a timeout outcome,
                 # not an ordinary scan failure.
                 _write_deadline_partial(
-                    base, why="the MobSF request was cut by the stage deadline")
-                raise C.StageTimeout(
-                    f"stage deadline exceeded during the MobSF scan ({apk.name})",
-                    failures={str(apk): "stage deadline exceeded during the MobSF scan"},
-                ) from exc
+                    base,
+                    why="the MobSF request was cut by the stage deadline",
+                    apk=apk,
+                    cfg=c,
+                )
+                timeouts[str(apk)] = "stage deadline exceeded during the MobSF scan"
+                continue
             # A transient API failure (network blip, malformed body surfaced as
             # an exception) fails its own target and the remaining targets
             # still run: one uncooperative request must not discard the batch.
@@ -922,6 +949,13 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             failed = True
             continue
         C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")
+    if timeouts:
+        if len(timeouts) == 1:
+            only_key, only_reason = next(iter(timeouts.items()))
+            msg = f"{only_reason} ({Path(only_key).name})"
+        else:
+            msg = f"MobSF stage deadline exceeded for {len(timeouts)} target(s)"
+        raise C.StageTimeout(msg, failures=timeouts, errors=failures)
     if failed:
         # Declared failure: name the targets the API could not scan so the
         # batch orchestrator can attribute the failure exactly.

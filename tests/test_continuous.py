@@ -636,6 +636,16 @@ class TestSourceAwareTransitions(unittest.TestCase):
         self.assertEqual(diff["summary"]["unmeasured"], 1)
         self.assertIn("dependency-check failed", diff["unmeasured"][0]["reason"])
 
+    def test_partial_source_stage_makes_absence_unmeasured(self):
+        prev = self._doc_with([self._sca_finding()])
+        status = {"sca": {"ran": True, "status": "partial",
+                          "reason": "osv db truncated: cap reached"}}
+        diff = R.compare_reports(self._doc_with([]), prev, current_status=status)
+        self.assertEqual(diff["summary"]["fixed"], 0)
+        self.assertEqual(diff["summary"]["unmeasured"], 1)
+        self.assertEqual(diff["unmeasured"][0]["stage"], "sca")
+        self.assertIn("osv db truncated", diff["unmeasured"][0]["reason"])
+
     def test_stale_source_stage_makes_absence_unmeasured(self):
         prev = self._doc_with([self._sca_finding()])
         status = {"sca": {"ran": True, "status": "ok", "stale": True}}

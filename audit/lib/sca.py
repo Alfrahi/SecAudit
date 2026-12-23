@@ -16,6 +16,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from . import assessment_context as AC
 from . import common as C
 from . import dependency_reachability as DR
 from . import osv
@@ -456,22 +457,31 @@ def _write_deadline_partial(
     *,
     dependencies: list[dict],
     why: str,
+    apk: Path | None = None,
+    cfg: C.Config | dict | None = None,
 ) -> None:
     """Persist the interrupted target's partial SCA inventory.
 
     The artefact self-declares the interruption in ``db_state`` so the report
     stage reads it as an explicitly incomplete scan (never a clean result),
     while the dependency inventory collected before the deadline stays usable
-    by the SBOM export.
+    by the SBOM export.  Recording the target's identity keeps identity-aware
+    loaders from quarantining the interrupted artefact as another build's.
     """
-    C.write_json(base / "sca.json", C.redact_data({
+    assessment = AC.assessment_block(base, apk=apk, cfg=cfg)
+    apk_sha = str((assessment.get("target") or {}).get("sha256") or "")
+    doc: dict = {
         "schema_version": SC.SCHEMA_VERSION,
         "findings": [],
         "dependencies": dependencies or [],
+        "assessment": assessment,
         "db_state": f"stage deadline exceeded: {why}",
         "interrupted": "stage deadline exceeded",
         "generated_at": C.now_iso(),
-    }))
+    }
+    if apk_sha:
+        doc["apk_sha256"] = apk_sha
+    C.write_json(base / "sca.json", C.redact_data(doc))
 
 
 def run(apks: list[Path], cfg: C.Config | dict | None = None,
@@ -483,10 +493,12 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
 
     c = C.as_config(cfg)
     rc = 0
-    # Per-target failures, keyed by the target path the stage was handed: the
-    # explicit StageFailure signal the batch orchestrator prefers over guessing
-    # from artefact state.
+    # Per-target failures and timeouts, keyed by the target path the stage was
+    # handed: the explicit signals the batch orchestrator prefers over guessing
+    # from artefact state.  Each target owns its own deadline, so one target
+    # timing out must not abort the remaining targets in the batch.
     failures: dict[str, str] = {}
+    timeouts: dict[str, str] = {}
     for apk in apks:
         # Per-target deadline: each target owns the full configured budget,
         # shared by both dependency-check invocations below, so a spent budget
@@ -497,12 +509,14 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         report = _run_dc([apk], base / "dc-apk", apk.stem, cfg=c, deadline=dl)
         if dl is not None and dl.expired():
             _write_deadline_partial(
-                base, dependencies=[],
-                why="the dependency-check scan consumed the stage budget")
-            raise C.StageTimeout(
-                f"stage deadline exceeded during dependency-check ({apk.name})",
-                failures={str(apk): "stage deadline exceeded during dependency-check"},
+                base,
+                dependencies=[],
+                why="the dependency-check scan consumed the stage budget",
+                apk=apk,
+                cfg=c,
             )
+            timeouts[str(apk)] = "stage deadline exceeded during dependency-check"
+            continue
         n_deps = _count_deps(report)
         jars = _extract_jars(apk, base / "jars")
         # An APK scanned whole yields exactly 1 opaque "dependency"; real CVE
@@ -511,21 +525,29 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             C.info(f"extracted {len(jars)} bundled library artifact(s) from the APK")
             if dl is not None and dl.expired():
                 _write_deadline_partial(
-                    base, dependencies=collect_dependencies(jars, report),
-                    why="the dependency-check library scan never started")
-                raise C.StageTimeout(
-                    f"stage deadline exceeded before the dependency-check library scan ({apk.name})",
-                    failures={str(apk): "stage deadline exceeded before the dependency-check library scan"},
+                    base,
+                    dependencies=collect_dependencies(jars, report),
+                    why="the dependency-check library scan never started",
+                    apk=apk,
+                    cfg=c,
                 )
+                timeouts[str(apk)] = (
+                    "stage deadline exceeded before the dependency-check library scan"
+                )
+                continue
             report = _run_dc(jars, base / "dc-jars", apk.stem, cfg=c, deadline=dl) or report
             if dl is not None and dl.expired():
                 _write_deadline_partial(
-                    base, dependencies=collect_dependencies(jars, report),
-                    why="the dependency-check library scan consumed the stage budget")
-                raise C.StageTimeout(
-                    f"stage deadline exceeded during the dependency-check library scan ({apk.name})",
-                    failures={str(apk): "stage deadline exceeded during the dependency-check library scan"},
+                    base,
+                    dependencies=collect_dependencies(jars, report),
+                    why="the dependency-check library scan consumed the stage budget",
+                    apk=apk,
+                    cfg=c,
                 )
+                timeouts[str(apk)] = (
+                    "stage deadline exceeded during the dependency-check library scan"
+                )
+                continue
         elif not jars:
             C.info("no bundled jar/aar in this APK (DEX-only); dependency-check "
                    "CVE matching has little to work on - rely on MobSF + code rules")
@@ -686,6 +708,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             "findings": findings,
             "dependencies": dependencies,
             "apk_sha256": apk_sha,
+            "assessment": AC.assessment_block(base, apk=apk, cfg=c),
             "db_state": combined_state,
             "generated_at": C.now_iso(),
         }
@@ -700,6 +723,13 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             C.redact_data(sca_doc),
         )
         C.ok(f"{apk.name}: {len(findings)} known-vulnerable dependency finding(s)")
+    if timeouts:
+        if len(timeouts) == 1:
+            only_key, only_reason = next(iter(timeouts.items()))
+            msg = f"{only_reason} ({Path(only_key).name})"
+        else:
+            msg = f"SCA stage deadline exceeded for {len(timeouts)} target(s)"
+        raise C.StageTimeout(msg, failures=timeouts, errors=failures)
     if failures:
         # Declared failure: name the targets dependency-check could not report
         # on so the batch orchestrator can attribute the failure exactly.

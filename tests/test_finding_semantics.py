@@ -316,6 +316,14 @@ class TestV1CompatAndRoundTrip(unittest.TestCase):
         self.assertIn("finding_kind", v1)
         self.assertIn("verification_state", v1)
 
+    def test_ios_runtime_observation_rules_classify_as_observation(self):
+        for rid in ("DYN-IOS-NET-OBS", "DYN-IOS-SSL-OBS"):
+            f = SC.from_dynamic(_static_raw(
+                rule_id=rid, title="iOS runtime observation",
+                severity="info", location="runtime", source="dynamic",
+            ))
+            self.assertEqual(f.finding_kind, "observation", rid)
+
     def test_v1_document_still_validates_against_v1_schema(self):
         # A canonical finding (which now carries the optional metadata) must
         # remain valid under the unchanged v1 schema document, so existing

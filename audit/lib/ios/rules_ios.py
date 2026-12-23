@@ -4,7 +4,6 @@ from __future__ import annotations
 IOS_POSITIVE_IDS: frozenset[str] = frozenset({
     "IOS-MACHO-ENCRYPTED",
     "DYN-IOS-AUTH-BIOMETRIC-BOUND",
-    "DYN-IOS-SSL-PINNING-ACTIVE",
 })
 
 IOS_REDACT_RULES: frozenset[str] = frozenset({

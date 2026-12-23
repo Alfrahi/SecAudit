@@ -941,3 +941,73 @@ class TestScaStageEndToEnd(ReachabilityFixtureBase):
             # The CVE finding itself is untouched apart from the annotation.
             self.assertEqual(finding.get("cve"), "CVE-2020-0000")
             self.assertEqual(finding.get("severity"), "high")
+
+    def test_vendor_patch_evidence_prevents_auto_confirmed_vulnerable_verdict(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            deps = [
+                {
+                    "group": "org.example",
+                    "artifact": "backported-lib",
+                    "fileName": "backported-lib-1.2.3.jar",
+                    "version": "1.2.3",
+                    "patch_evidence": {
+                        "status": "backported",
+                        "vendor": "DistroVendor",
+                        "evidence": "CVE-2024-9999 backported in 1.2.3-vendor2",
+                    },
+                },
+                {
+                    "group": "org.example",
+                    "artifact": "unsupported-claim",
+                    "fileName": "unsupported-claim-1.2.3.jar",
+                    "version": "1.2.3",
+                    "patch_evidence": {
+                        "status": "patched",
+                        "vendor": "DistroVendor",
+                        "evidence": "",
+                    },
+                },
+                {
+                    "artifact": "libssl",
+                    "fileName": "libssl.so",
+                    "version": "1.1.1k",
+                    "identity": {"basis": "soname", "heuristic": True},
+                },
+            ]
+            findings = [
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2024-9999",
+                    "confidence": "confirmed",
+                    "dependency": "org.example:backported-lib",
+                    "version": "1.2.3",
+                },
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2024-8888",
+                    "confidence": "confirmed",
+                    "dependency": "org.example:unsupported-claim",
+                    "version": "1.2.3",
+                },
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2024-7777",
+                    "confidence": "likely",
+                    "dependency": "libssl.so",
+                    "version": "1.1.1k",
+                },
+            ]
+            annotated, cov = DR.annotate_findings(findings, deps, base=base)
+            # CVE stays visible, confidence downgraded from confirmed to potential.
+            self.assertEqual(len(annotated), 3)
+            self.assertEqual(annotated[0]["patch_evidence"]["status"], "backported")
+            self.assertEqual(annotated[0]["confidence"], "potential")
+            self.assertIn("backported", annotated[0]["note"])
+            # Unsupported patched claim without evidence degrades to unknown.
+            self.assertEqual(annotated[1]["patch_evidence"]["status"], "unknown")
+            self.assertEqual(annotated[1]["confidence"], "confirmed")
+            # Native banner/SONAME stays unknown with explicit basis.
+            self.assertEqual(annotated[2]["patch_evidence"]["basis"], "native_banner_or_soname")
+            self.assertEqual(annotated[2]["patch_evidence"]["status"], "unknown")
+            self.assertEqual(cov["patch_evidence"], {"backported": 1, "unknown": 2})

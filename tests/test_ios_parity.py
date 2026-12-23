@@ -4322,3 +4322,64 @@ class TestIosCustomHooks(unittest.TestCase):
             self.assertEqual(stamped[0]["name"], "ok.js")
             self.assertEqual(stamped[0]["sha256"],
                              hashlib.sha256(good.read_bytes()).hexdigest())
+
+    def test_macho_empty_symtab_with_failed_dyld_stays_unresolved_and_common_symbols_excluded(self) -> None:
+        import struct
+
+        from lib.dynamic import common as DC
+        from lib.ios import rules_ios as RI
+
+        # 1. Empty LC_SYMTAB combined with an unsupported LC_DYLD_CHAINED_FIXUPS
+        # payload must leave imports_resolved False so NO-CANARY/NO-ARC do not fire.
+        blob = _build_macho64_extended(
+            pie=True, cryptid=0, symtab_syms=("_system",),
+            chained_fixup_syms=("_CC_MD5",),
+        )
+        empty = _patch_symtab_fields(blob, nsyms=0)
+        # Flip chained fixups imports_format (header field index 5) to an unsupported value.
+        ncmds = struct.unpack_from("<I", empty, 16)[0]
+        cur = 32
+        patched = bytearray(empty)
+        for _ in range(ncmds):
+            cmd, cmdsize = struct.unpack_from("<II", patched, cur)
+            if cmd == 0x80000034:  # LC_DYLD_CHAINED_FIXUPS
+                dataoff, _datasize = struct.unpack_from("<II", patched, cur + 8)
+                struct.pack_into("<I", patched, dataoff + 20, 99)
+                break
+            cur += cmdsize
+        info_bad = IOS.parse_macho(bytes(patched))
+        assert info_bad is not None
+        self.assertFalse(info_bad.imports_resolved)
+        self.assertIsNone(info_bad.has_canary)
+        self.assertIsNone(info_bad.has_arc)
+
+        # 2. N_UNDF with non-zero n_value is a common symbol (tentative definition),
+        # not an undefined import.
+        common_blob = _build_macho64_extended(pie=True, cryptid=0, symtab_syms=("_system",))
+        ncmds = struct.unpack_from("<I", common_blob, 16)[0]
+        cur = 32
+        common_mut = bytearray(common_blob)
+        for _ in range(ncmds):
+            cmd, cmdsize = struct.unpack_from("<II", common_mut, cur)
+            if cmd == 0x2:  # LC_SYMTAB
+                symoff, nsyms = struct.unpack_from("<II", common_mut, cur + 8)
+                assert nsyms >= 1
+                # nlist_64: n_strx(4), n_type(1), n_sect(1), n_desc(2), n_value(8)
+                struct.pack_into("<Q", common_mut, symoff + 8, 16)
+                break
+            cur += cmdsize
+        info_common = IOS.parse_macho(bytes(common_mut))
+        assert info_common is not None
+        self.assertNotIn("IOS-MACHO-COMMAND-EXEC-IMPORT", info_common.unsafe_imports)
+
+        # 3. Challenge cancellation is not credited as a positive pinning control.
+        self.assertNotIn("DYN-IOS-SSL-PINNING-ACTIVE", RI.IOS_POSITIVE_IDS)
+
+        # 4. hook_runtime_states counts native_ssl_hook_unavailable and sec_export_missing.
+        state = DC.hook_runtime_states([
+            {"hook": "_util", "data": {"event": "sec_export_missing"}},
+            {"hook": "_util", "data": {"event": "native_ssl_hook_unavailable"}},
+            {"hook": "ios_ssl", "data": {"event": "native_ssl_hook_unavailable"}},
+        ])
+        self.assertEqual(state["hook_unavailable"], 3)
+        self.assertIsNone(state["hooks_fired"])

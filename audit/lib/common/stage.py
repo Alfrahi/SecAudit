@@ -33,10 +33,12 @@ class StageTimeout(RuntimeError):
         message: str,
         *,
         failures: dict[str, str] | None = None,
+        errors: dict[str, str] | None = None,
         rc: int = 124,
     ) -> None:
         super().__init__(message)
         self.failures: dict[str, str] = dict(failures or {})
+        self.errors: dict[str, str] = dict(errors or {})
         self.rc = int(rc)
 
 

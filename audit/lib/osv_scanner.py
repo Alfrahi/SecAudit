@@ -503,10 +503,18 @@ def scan_apk(
     base.mkdir(parents=True, exist_ok=True)
     sbom_path = base / SB.CDX_FILENAME
     target_ident = AC.current_target(base, cfg=c)
+    apk_sha = AC.hash_input_file(apk_path) if apk_path.is_file() else ""
+    if target_ident.known and apk_sha and apk_sha not in target_ident.accepted_hashes:
+        # The input file at apk_path no longer matches inventory.json; check
+        # the cached SBOM against the actual input bytes instead of trusting a
+        # stale inventory record.
+        accepted_hashes: frozenset[str] = frozenset({apk_sha})
+    else:
+        accepted_hashes = target_ident.accepted_hashes
     sbom_input_sha = ""
     if sbom_path.is_file():
         sbom_input_sha = _sbom_input_sha(sbom_path)
-        if target_ident.known and sbom_input_sha not in target_ident.accepted_hashes:
+        if target_ident.known and sbom_input_sha not in accepted_hashes:
             # The cached SBOM describes another build of this package (or
             # carries no app digest at all): regenerate rather than match
             # another build's dependency inventory.

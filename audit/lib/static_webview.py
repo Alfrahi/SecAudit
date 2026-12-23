@@ -498,9 +498,13 @@ def analyze_webview_surfaces(
         for m in _INTENT_TAINT_RE.finditer(structural):
             _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["intent_taint"] = True
         for m in _JS_ENABLED_RE.finditer(structural):
-            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["js_vals"].append(m.group(1))
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["js_vals"].append(
+                (m.group(1), structural.count("\n", 0, m.start()) + 1)
+            )
         for m in _FILE_ACCESS_RE.finditer(structural):
-            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["file_access_vals"].append(m.group(1))
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["file_access_vals"].append(
+                (m.group(1), structural.count("\n", 0, m.start()) + 1)
+            )
         for m in _CONTENT_ACCESS_RE.finditer(structural):
             _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["content_access_vals"].append(
                 (m.group(1), structural.count("\n", 0, m.start()) + 1)
@@ -749,8 +753,12 @@ def _surface_entry(
     loads = fb["loads"]
     js_injections = fb["js_injections"]
 
-    js_enabled = "true" in js_vals
-    file_access_true = "true" in file_access_vals
+    # Order-aware setting tuples match content_access_vals; JS and file access
+    # stay conservative (any ``true`` call in the class keeps the capability
+    # visible regardless of call order, because WebView mutators apply to
+    # subsequent and previously loaded content).
+    js_enabled = any(v == "true" for v, _ in js_vals)
+    file_access_true = any(v == "true" for v, _ in file_access_vals)
     content_access_explicit = (
         content_access_vals[-1][0] if content_access_vals else "default"
     )

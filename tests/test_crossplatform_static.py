@@ -1407,6 +1407,78 @@ class TestAttributionPriorityAndBudgets(unittest.TestCase):
                 f.rule_id == "XPLAT-RN-ASYNCSTORAGE" and f.severity == "info" for f in findings
             ))
 
+    def test_dotnet_semantic_depth_is_per_kind_and_truncated_dll_skips_parse(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "apktool"
+            asm_dir = ap / "assemblies"
+            asm_dir.mkdir(parents=True)
+            # One loose DLL larger than max_file_bytes (truncated) and one tiny XABA blob.
+            (asm_dir / "App.Core.dll").write_bytes(b"MZ" + b"\x00" * 512 + b"BSJB" + b"\x00" * 512)
+            # Minimal non-matching XABA-like stub blob so both kinds exist.
+            (asm_dir / "assemblies.blob").write_bytes(b"XABA" + b"\x00" * 64)
+            cov: dict = {}
+            cfg = {"scan": {"crossplatform": {
+                "enabled": True,
+                "max_file_bytes": 128,
+                "max_total_bytes": 4096,
+                "semantic_recovery": True,
+            }}}
+            with mock.patch.object(SX, "_read_bounded", return_value=(b"MZ\x00\x00", 128, True)), \
+                 mock.patch.object(SX.XDI, "extract_dotnet_semantics") as mock_il:
+                mock_il.return_value = SimpleNamespace(
+                    state="ok",
+                    reason="",
+                    signals=[],
+                    to_coverage=lambda: {"state": "ok", "truncated": False},
+                )
+                SX.scan_crossplatform(
+                    ap,
+                    framework={"name": "xamarin", "opaque": True},
+                    coverage=cov,
+                    cfg=cfg,
+                )
+            # Truncated loose DLL must never be parsed as complete IL.
+            mock_il.assert_not_called()
+            sr = cov["crossplatform_scan"]["semantic_recovery"]
+            self.assertGreaterEqual(sr["states"].get("truncated", 0), 1)
+            self.assertNotEqual(
+                cov["crossplatform_scan"]["extraction_depth"]["by_kind"].get("xamarin_dll"),
+                "il-methods",
+            )
+            self.assertNotEqual(
+                cov["crossplatform_scan"]["extraction_depth"]["by_kind"].get("xamarin_blob"),
+                "il-methods",
+            )
+
+            # When IL recovery succeeds only on xamarin_dll, xamarin_blob must
+            # not be upgraded to il-methods.
+            cov2: dict = {}
+            cfg2 = {"scan": {"crossplatform": {
+                "enabled": True,
+                "max_file_bytes": 4096,
+                "max_total_bytes": 8192,
+                "semantic_recovery": True,
+            }}}
+            with mock.patch.object(SX.XDI, "extract_dotnet_semantics") as mock_il2, \
+                 mock.patch.object(SX, "_dotnet_semantic_findings", return_value=[]):
+                mock_il2.return_value = SimpleNamespace(
+                    state="ok",
+                    reason="",
+                    to_coverage=lambda: {"state": "ok", "truncated": False},
+                )
+                SX.scan_crossplatform(
+                    ap,
+                    framework={"name": "xamarin", "opaque": True},
+                    coverage=cov2,
+                    cfg=cfg2,
+                )
+            depths = cov2["crossplatform_scan"]["extraction_depth"]["by_kind"]
+            self.assertEqual(depths.get("xamarin_dll"), "il-methods")
+            self.assertNotEqual(depths.get("xamarin_blob"), "il-methods")
+
 
 if __name__ == "__main__":
     unittest.main()

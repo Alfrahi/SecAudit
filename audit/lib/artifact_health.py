@@ -168,6 +168,7 @@ def read_artefact(
     rel: str | Path,
     *,
     list_key: str | None = "findings",
+    allow_root_list: bool = False,
     max_bytes: int = DEFAULT_MAX_BYTES,
     max_items: int = DEFAULT_MAX_ITEMS,
 ) -> tuple[dict[str, Any], Any]:
@@ -182,7 +183,8 @@ def read_artefact(
     out of ``base`` (``..`` components or absolute paths) before any stat, rejects
     files beyond ``max_bytes`` and finding lists beyond ``max_items`` before
     parsing, parses JSON explicitly, and requires a JSON object with a
-    list-valued ``list_key`` when one is given.
+    list-valued ``list_key`` when one is given (or a JSON list root when
+    ``allow_root_list`` is set).
     """
     rel_path = Path(rel)
     if rel_path.is_absolute() or ".." in rel_path.parts:
@@ -266,10 +268,22 @@ def read_artefact(
         return _fail(STATUS_INVALID, f"invalid JSON in {rel_path}: nesting too deep")
     except ValueError:
         return _fail(STATUS_INVALID, f"invalid JSON in {rel_path}")
-    if not isinstance(data, dict):
-        return _fail(STATUS_INVALID, f"{rel_path} root is not a JSON object")
     declared: int | None = None
-    if list_key is not None:
+    if allow_root_list and isinstance(data, list):
+        if len(data) > max_items:
+            return _fail(
+                STATUS_INVALID,
+                f"{rel_path} exceeds the {max_items}-item limit",
+            )
+        declared = len(data)
+    elif not isinstance(data, dict):
+        msg = (
+            f"{rel_path} root is neither a JSON list nor a JSON object"
+            if allow_root_list
+            else f"{rel_path} root is not a JSON object"
+        )
+        return _fail(STATUS_INVALID, msg)
+    elif list_key is not None:
         items = data.get(list_key)
         if not isinstance(items, list):
             return _fail(

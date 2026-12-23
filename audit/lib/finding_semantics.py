@@ -169,6 +169,8 @@ OBSERVATION_RULE_IDS: frozenset[str] = frozenset({
     "DYN-SSL-OBS",
     "DYN-NET-OBS",
     "DYN-WEB-OBS",
+    "DYN-IOS-NET-OBS",
+    "DYN-IOS-SSL-OBS",
     "SYFT-COMPONENT",
     "XPLAT-RN-HERMES",
     "XPLAT-FLUTTER-METADATA",

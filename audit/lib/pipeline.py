@@ -727,8 +727,11 @@ def run_batch_stage(
         rc = getattr(exc, "rc", 1)
     except C.StageTimeout as exc:
         # The deadline interrupted the run: named targets are recorded
-        # ``timeout`` below; an anonymous expiry vouches for no target.
+        # ``timeout`` below (and any ordinary per-target errors that happened
+        # alongside them in the same batch remain ``error``); an anonymous
+        # expiry vouches for no target.
         explicit_timeouts = dict(getattr(exc, "failures", {}) or {})
+        explicit_failures = dict(getattr(exc, "errors", {}) or {})
         timeout_message = str(exc)
         rc = int(getattr(exc, "rc", 124) or 0) or 124
         raised_timeout = True

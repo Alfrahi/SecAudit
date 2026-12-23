@@ -1736,6 +1736,27 @@ class GatingActivity {
             self.assertEqual(by_id["PRIV-LOCATION"].get("severity"), "medium")
             self.assertNotIn("reachability", by_id["PRIV-LOCATION"])
 
+    def test_keytool_structural_sig_block_is_unverified_and_emits_no_modern_positive(self):
+        from lib import inventory as INV
+        from lib import static_manifest as SM
+
+        apk = self.src / "structural.apk"
+        apk.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+
+        fake_proc = mock.Mock(
+            returncode=0,
+            stdout="Owner: CN=Test\nSHA256: AA:BB\n",
+            stderr="",
+        )
+        with mock.patch.object(INV, "apksigner_bin", return_value=None), \
+             mock.patch.object(INV, "keytool_bin", return_value="/usr/bin/keytool"), \
+             mock.patch.object(INV.C, "run", return_value=fake_proc), \
+             mock.patch.object(INV, "_has_structural_apk_signing_block", return_value=True):
+            cert = INV._cert_info(apk)
+        self.assertEqual(cert.get("verification"), "unverified_structural")
+        self.assertFalse(cert.get("v1_only"))
+        self.assertIsNone(SM._signing_scheme_finding({"cert": cert}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1331,6 +1331,31 @@ class TestStageDeadlineContract(_Tmp):
         self.assertEqual(dead["status"], "timeout")
         self.assertIn("stage deadline exceeded", dead["reason"])
 
+    def test_batch_stage_timeout_preserves_co_occurring_per_target_errors(self):
+        apk_ok = self._apk("mix-ok.apk")
+        apk_err = self._apk("mix-err.apk")
+        apk_to = self._apk("mix-to.apk")
+        wd_ok = self._wd_for(apk_ok, "com.example.mixok")
+        wd_err = self._wd_for(apk_err, "com.example.mixerr")
+        wd_to = self._wd_for(apk_to, "com.example.mixto")
+
+        def fn(paths, included, deadline=None):
+            C.write_json(wd_ok / "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            raise C.StageTimeout(
+                "MobSF stage deadline exceeded for 1 target(s)",
+                failures={str(apk_to): "stage deadline exceeded before upload"},
+                errors={str(apk_err): "mix-err.apk: MobSF upload failed"},
+            )
+
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=[apk_ok, apk_err, apk_to], run=fn, rule=PL.MOBSF_RULE, started=0.0,
+        )
+        self.assertEqual(rc, 124)
+        self.assertEqual(C.load_run_manifest(wd_ok)["mobsf"]["status"], "ok")
+        self.assertEqual(C.load_run_manifest(wd_err)["mobsf"]["status"], "error")
+        self.assertEqual(C.load_run_manifest(wd_to)["mobsf"]["status"], "timeout")
+
     def test_batch_stage_anonymous_timeout_vouches_for_no_target(self):
         # An anonymous StageTimeout names nothing: no target may read as a
         # completed scan behind it, so every included target records timeout.

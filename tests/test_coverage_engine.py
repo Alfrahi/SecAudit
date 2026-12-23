@@ -954,6 +954,40 @@ class TestCoverageProfiles(unittest.TestCase):
                 doc, gate="stage", required_stages=["inventory", "static", "sbom"])
             self.assertIn("sbom", failures)
             self.assertNotIn("sca", failures)
+            # When the non-core required stage has a fresh completed outcome,
+            # check_coverage_gate accepts it instead of failing unconditionally.
+            C.write_json(app_dir / "sbom.cdx.json", {"components": []})
+            profile = COV.resolve_profile("android_static", cfg=cfg)
+            doc_prof = CE.evaluate_coverage(
+                app_dir, [], package="com.example.app",
+                coverage_profile=profile, cfg=cfg,
+            )
+            self.assertEqual(
+                CE.check_coverage_gate(
+                    doc_prof,
+                    gate="stage",
+                    required_stages=["inventory", "static", "sbom"],
+                ),
+                [],
+            )
+
+    def test_osv_db_truncation_propagates_to_stage_status_coverage_and_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            _apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "sca.json", {
+                "package": "com.example.app",
+                "findings": [],
+                "db_state": "1/1 dependencies carry package identifiers; "
+                            "osv: queried (offline db; 0 finding(s)); "
+                            "osv db truncated: cap reached",
+                "osv_db_health": {"status": "truncated", "reasons": ["cap reached"]},
+            })
+            st = COV.stage_status(app_dir, cfg=cfg)
+            self.assertEqual(st["sca"]["status"], "partial")
+            self.assertEqual(st["sca"]["osv_db_health"]["status"], "truncated")
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app", cfg=cfg)
+            self.assertEqual(doc["stages"]["sca"]["osv_db_health"]["status"], "truncated")
+            self.assertIn("sca", CE.check_coverage_gate(doc, gate="stage"))
 
     def test_integrity_failure_scoped_to_required_stages_in_gate_and_report(self):
         with tempfile.TemporaryDirectory() as td:

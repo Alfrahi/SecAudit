@@ -238,13 +238,23 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
             schemes = ["v1 (JAR)"]
             if has_sig_block:
                 schemes.append("v2+ (APK Sig Block)")
-            return {
+            out_info = {
                 **identity,
                 "schemes": schemes,
                 "v1_only": not has_sig_block,
                 "raw_tail": txt[-600:],
                 "source": "keytool",
             }
+            if has_sig_block:
+                # keytool verifies v1 JAR signing only; an APK Sig Block v2+
+                # detected structurally without apksigner is unverified and must
+                # never emit a confirmed modern-signing positive control.
+                out_info["verification"] = "unverified_structural"
+                out_info["verification_detail"] = (
+                    "apksigner unavailable; APK Sig Block v2+ was detected "
+                    "structurally without cryptographic verification"
+                )
+            return out_info
         out = (p.stdout or "") + (p.stderr or "")
         if _UNSIGNED_EVIDENCE_RE.search(out):
             state = "unsigned"

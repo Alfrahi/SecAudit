@@ -2281,3 +2281,55 @@ class TestOfflineOsvDbHealth(unittest.TestCase):
                                             "osv db invalid: unreadable archive"})
             self.assertEqual(PL.SCA_RULE.partial_reason(path),
                              "OSV offline database invalid (unreadable archive)")
+
+    def test_batch_timeout_continues_remaining_targets_and_records_partial_identity(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            apk1 = root / "first.apk"
+            apk2 = root / "second.apk"
+            for p in (apk1, apk2):
+                with zipfile.ZipFile(p, "w") as zf:
+                    zf.writestr("AndroidManifest.xml", b"manifest")
+            wd1 = work / "first"
+            wd2 = work / "second"
+            for p, wd in ((apk1, wd1), (apk2, wd2)):
+                wd.mkdir(parents=True)
+                (wd / "apk.path").write_text(str(p), encoding="utf-8")
+            cfg = C.Config({
+                "paths": {"apks": str(root), "work": str(work), "reports": str(root / "reports")},
+                "budgets": {"sca": 10},
+            })
+            seen: list[str] = []
+            dc_report = root / "dc.json"
+            dc_report.write_text(json.dumps({"dependencies": []}), encoding="utf-8")
+            clock = {"now": 1000.0}
+
+            def fake_run_dc(inputs, outdir, project, cfg=None, deadline=None):
+                name = Path(inputs[0]).name
+                seen.append(name)
+                if name == "first.apk":
+                    clock["now"] += 20.0  # spends first target's budget
+                return dc_report
+
+            with mock.patch("time.monotonic", side_effect=lambda: clock["now"]), \
+                 mock.patch.object(SCA, "_run_dc", side_effect=fake_run_dc), \
+                 mock.patch.object(C, "workdir_for", side_effect=lambda p, cfg=None: wd1 if p == apk1 else wd2), \
+                 mock.patch.object(C, "warn"):
+                with self.assertRaises(C.StageTimeout) as ctx:
+                    SCA.run([apk1, apk2], cfg=cfg, deadline=C.StageDeadline(budget=10.0, at=1010.0))
+
+            self.assertEqual(seen, ["first.apk", "second.apk"])
+            self.assertEqual(set(ctx.exception.failures.keys()), {str(apk1)})
+            self.assertEqual(ctx.exception.errors, {})
+            partial = C.read_json(wd1 / "sca.json")
+            self.assertEqual(partial.get("interrupted"), "stage deadline exceeded")
+            self.assertEqual(partial.get("apk_sha256"), C.sha256_file(apk1))
+            self.assertEqual(partial.get("assessment", {}).get("target", {}).get("sha256"),
+                             C.sha256_file(apk1))
+            doc2 = C.read_json(wd2 / "sca.json")
+            self.assertEqual(doc2.get("apk_sha256"), C.sha256_file(apk2))
+            self.assertEqual(doc2.get("assessment", {}).get("target", {}).get("sha256"),
+                             C.sha256_file(apk2))

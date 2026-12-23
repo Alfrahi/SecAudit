@@ -1208,6 +1208,12 @@ class TestZapPagination(unittest.TestCase):
                 data = C.read_json(outdir / "zap_passive.json")
                 self.assertEqual(len(data.get("alerts", [])), 1620)
 
+    def test_hosts_join_rejects_reverse_suffix_apex_match(self):
+        self.assertTrue(Z._hosts_join("api.example.com", {"example.com"}))
+        self.assertTrue(Z._hosts_join("api.example.com", {"api.example.com"}))
+        self.assertFalse(Z._hosts_join("example.com", {"api.example.com"}))
+        self.assertFalse(Z._hosts_join("notexample.com", {"example.com"}))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -593,6 +593,19 @@ def evaluate_coverage(
     weakness_counts = dict(Counter(w["status"] for w in weaknesses_out))
     test_counts = dict(Counter(t["status"] for t in tests_out))
 
+    stages_out: dict[str, dict[str, Any]] = {}
+    for s in COV.STAGES:
+        s_info = status.get(s) or {}
+        s_entry: dict[str, Any] = {
+            "state": stage_states[s],
+            "ran": bool(s_info.get("ran")),
+            "stale": bool(s_info.get("stale")),
+            "reason": s_info.get("reason"),
+        }
+        if isinstance(s_info.get("osv_db_health"), dict):
+            s_entry["osv_db_health"] = dict(s_info["osv_db_health"])
+        stages_out[s] = s_entry
+
     out_doc: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         **({"platform": "ios"} if is_ios else {}),
@@ -600,15 +613,7 @@ def evaluate_coverage(
         "generated_at": C.now_iso(),
         "status_vocabulary": list(STATUS_VOCAB),
         "rollup_order": list(ROLLUP_ORDER),
-        "stages": {
-            s: {
-                "state": stage_states[s],
-                "ran": bool((status.get(s) or {}).get("ran")),
-                "stale": bool((status.get(s) or {}).get("stale")),
-                "reason": (status.get(s) or {}).get("reason"),
-            }
-            for s in COV.STAGES
-        },
+        "stages": stages_out,
         "summary": {
             "controls_total": len(controls_out),
             "controls_by_status": ctrl_counts,
@@ -633,10 +638,16 @@ def evaluate_coverage(
     # partial run.  The stage table above stays complete either way — skipped
     # stages are disclosed, never hidden.
     if isinstance(coverage_profile, dict) and coverage_profile.get("name"):
+        resolved_required = COV.required_stages_for(coverage_profile, resolved_platform)
         out_doc["profile"] = C.redact_data(
-            COV.profile_metadata(coverage_profile, required=COV.required_stages_for(
-                coverage_profile, resolved_platform))
+            COV.profile_metadata(coverage_profile, required=resolved_required)
         )
+        if resolved_required:
+            out_doc["stage_outcomes"] = C.redact_data(
+                COV.required_stage_outcomes(
+                    wd, resolved_required, stale_after_days=stale_after_days, cfg=cfg,
+                )
+            )
     dyn_cov = COV.dynamic_coverage_details(wd / "dynamic" / "findings.json")
     if isinstance(dyn_cov, dict):
         out_doc["dynamic"] = dyn_cov
@@ -716,18 +727,33 @@ def render_control_coverage_section(cov_doc: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _osv_db_unhealthy(info: Any) -> bool:
+    if not isinstance(info, dict):
+        return False
+    db_health = info.get("osv_db_health")
+    return (
+        isinstance(db_health, dict)
+        and str(db_health.get("status") or "").strip().lower() in ("truncated", "invalid")
+    )
+
+
 def check_coverage_gate(
     cov_doc: dict[str, Any],
     gate: str = "stage",
     required_stages: list[str] | None = None,
+    stage_outcomes: dict[str, dict[str, Any]] | None = None,
 ) -> list[str]:
     """Return failing item IDs for ``gate`` in ``{stage, control, test}``.
 
     With ``required_stages`` set (a coverage profile's required set, already
     resolved for the target's platform), the ``stage`` mode judges exactly
     those stages: a missing, stale or unusable result of an intentionally
-    skipped stage is disclosed by the report but never fails the gate.  The
-    default ``None`` keeps the fixed six-stage behaviour.
+    skipped stage is disclosed by the report but never fails the gate.  Non-core
+    required stages (SBOM export, optional analyzers) are checked against
+    ``stage_outcomes`` (or ``cov_doc["stage_outcomes"]`` when recorded) so
+    fresh, completed non-core stages pass instead of failing solely because
+    they sit outside the six-stage table.  The default ``None`` keeps the
+    fixed six-stage behaviour.
     """
     mode = str(gate or "stage").lower().strip()
     if mode not in GATE_MODES:
@@ -745,15 +771,34 @@ def check_coverage_gate(
         stages = cov_doc.get("stages") or {}
         failures.extend(
             s for s, info in stages.items()
-            if not info.get("ran") or info.get("stale")
+            if not info.get("ran") or info.get("stale") or _osv_db_unhealthy(info)
         )
         if required_stages is not None:
-            # A required stage the six-stage coverage table does not track
-            # (SBOM export, an optional analyzer) reads not_run here: the
-            # profile judged it required, so its absence in the document is
-            # a gate failure, never a silent pass.
+            outcomes = (
+                stage_outcomes
+                if stage_outcomes is not None
+                else (
+                    cov_doc.get("stage_outcomes")
+                    if isinstance(cov_doc.get("stage_outcomes"), dict)
+                    else {}
+                )
+            )
             doc_stages = set(stages)
-            failures.extend(s for s in required_stages if s not in doc_stages)
+            for s in required_stages:
+                if s in doc_stages:
+                    continue
+                extra = outcomes.get(s) if isinstance(outcomes, dict) else None
+                if not isinstance(extra, dict):
+                    failures.append(s)
+                    continue
+                if (
+                    not extra.get("ran")
+                    or extra.get("stale")
+                    or str(extra.get("status") or "").strip().lower()
+                    in ("error", "timeout", "unavailable", "not_run")
+                    or _osv_db_unhealthy(extra)
+                ):
+                    failures.append(s)
         return COV.filter_gate_failures(failures, required_stages)
     if mode == "control":
         failures.extend(

@@ -156,13 +156,21 @@ def hook_runtime_states(events: list[dict]) -> dict[str, Any]:
             elif ev_name in ("java_never_available", "objc_unavailable"):
                 if installed is not True:
                     installed = False
-            elif ev_name == "hook_unavailable":
+            elif ev_name in ("hook_unavailable", "native_ssl_hook_unavailable",
+                             "sec_export_missing"):
                 unavailable += 1
             elif ev_name in ("installer_error", "perform_error", "boot_error",
                              "java_bridge_missing", "frida_error", "send_error"):
                 errors += 1
         elif isinstance(hook, str) and hook:
-            fired = True
+            if str(data.get("event") or "") in (
+                "hook_unavailable",
+                "native_ssl_hook_unavailable",
+                "sec_export_missing",
+            ):
+                unavailable += 1
+            else:
+                fired = True
     return {"hooks_installed": installed, "hooks_fired": fired,
             "hook_unavailable": unavailable, "hook_errors": errors}
 

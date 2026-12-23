@@ -646,19 +646,16 @@ def _alert_host(alert: dict) -> str:
 def _hosts_join(alert_host: str, evidence: set[str]) -> bool:
     """True when the alert's host is (or is a subdomain of) an evidence host.
 
-    Dot-boundary suffix matching keeps ``api.example.com`` joined to
-    ``example.com`` while ``notexample.com`` stays separate.
+    One-way dot-boundary suffix matching keeps ``api.example.com`` joined to
+    ``example.com`` while ``notexample.com`` stays separate and an apex domain
+    observed only as background traffic never joins a target that only
+    references a subdomain.
     """
     if not alert_host or not evidence:
         return False
     if alert_host in evidence:
         return True
-    return any(
-        h == alert_host
-        or alert_host.endswith("." + h)
-        or h.endswith("." + alert_host)
-        for h in evidence
-    )
+    return any(alert_host.endswith("." + h) for h in evidence if h)
 
 
 def _target_evidence_hosts(base: Path | None) -> tuple[set[str], list[str]]:

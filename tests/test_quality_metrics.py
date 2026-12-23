@@ -1194,3 +1194,54 @@ class TestOccurrenceCli(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
         self.assertTrue(payload["occurrence"]["gate"]["passed"])
+
+    def test_entity_matches_enforces_structured_source_sink_and_runtime_trigger(self):
+        occ = {
+            "entity": {"class": "com.example.Main", "method": "run"},
+            "source": "Intent.getStringExtra",
+            "sink": "WebView.loadUrl",
+            "runtime_trigger": "exported activity launch",
+        }
+        # Prose-only finding without structured fields matches with *_unverified flags.
+        bare = {
+            "rule_id": "CHAIN-EXPORTED-INPUT-SINK",
+            "source": "static",
+            "location": "com/example/Main.java",
+            "entity": {"type": "method", "id": "com.example.Main#run"},
+        }
+        ok, detail = QM.entity_matches(bare, occ)
+        self.assertTrue(ok)
+        self.assertTrue(detail["source_unverified"])
+        self.assertTrue(detail["sink_unverified"])
+        self.assertTrue(detail["runtime_trigger_unverified"])
+
+        # Conflicting structured sink rejects attribution.
+        wrong_sink = {**bare, "extra": {"data_source": "Intent.getStringExtra", "sink": "Log.d"}}
+        ok_s, detail_s = QM.entity_matches(wrong_sink, occ)
+        self.assertFalse(ok_s)
+        self.assertIn("sink_conflict", detail_s)
+
+        # Conflicting structured source rejects attribution (never uses engine name finding["source"]).
+        wrong_src = {**bare, "extra": {"data_source": "SharedPreferences.getString"}}
+        ok_src, detail_src = QM.entity_matches(wrong_src, occ)
+        self.assertFalse(ok_src)
+        self.assertIn("source_conflict", detail_src)
+
+        # Conflicting runtime trigger rejects attribution.
+        wrong_trig = {**bare, "extra": {"runtime_trigger": "background worker"}}
+        ok_t, detail_t = QM.entity_matches(wrong_trig, occ)
+        self.assertFalse(ok_t)
+        self.assertIn("runtime_trigger_conflict", detail_t)
+
+        # Matching structured attributes succeed cleanly with no unverified flags.
+        matched = {
+            **bare,
+            "extra": {
+                "data_source": "intent.getstringextra",
+                "sink": "WebView.loadUrl",
+                "runtime_trigger": "exported activity launch",
+            },
+        }
+        ok_m, detail_m = QM.entity_matches(matched, occ)
+        self.assertTrue(ok_m)
+        self.assertEqual(detail_m, {})

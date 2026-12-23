@@ -1145,7 +1145,11 @@ def scan_apk(
         sev = str(item.get("severity") or "info").lower()
         counts[sev] = counts.get(sev, 0) + 1
 
-    doc = {
+    incomplete_finding = next(
+        (f for f in findings if str(f.get("rule_id") or "") == "RIZIN-SCAN-INCOMPLETE"),
+        None,
+    )
+    doc: dict[str, Any] = {
         "schema_version": SC.SCHEMA_VERSION,
         "engine": PLUGIN_NAME,
         "apk": apk_path.name,
@@ -1165,6 +1169,16 @@ def scan_apk(
         "findings": findings,
         "generated_at": C.now_iso(),
     }
+    if incomplete_finding is not None:
+        # Surface incomplete/unverified native inspection through the shared
+        # scan_health contract so the plugin host records ``partial`` rather
+        # than ``ok`` in run_manifest.json.
+        doc["scan_health"] = {
+            "status": "partial",
+            "reason": C.redact(
+                str(incomplete_finding.get("snippet") or "rizin scan incomplete")
+            )[:240],
+        }
     redacted_doc = C.redact_data(doc)
     C.write_json(base / ARTEFACT_NAME, redacted_doc)
     return redacted_doc

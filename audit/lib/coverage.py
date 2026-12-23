@@ -129,7 +129,7 @@ def _stage_list_key(stage: str) -> str | None:
 _ENGINE_SHA_FIELDS: dict[str, tuple[str, ...]] = {
     "static": ("hash",),
     "sca": ("apk_sha256",),
-    "mobsf": ("hash",),
+    "mobsf": ("apk_sha256", "hash"),
 }
 
 
@@ -139,10 +139,11 @@ def _stage_identity_verdict(
     """Identity verdict for one stage artefact ("" when not verifiable here).
 
     Mirrors the report loader's per-source rules: the inventory stage is the
-    identity anchor itself and is never self-compared, a ZAP artefact with a
-    capture window but no comparable target hash loads unverified (like the
-    loader), and every other stage compares its recorded hash — the additive
-    ``assessment`` block, or the engine's own target-hash field.
+    identity anchor itself and is never self-compared, a ZAP artefact compares
+    its ``capture.target`` block (missing block or missing target hash degrades
+    to ``legacy`` so identity-aware work directories quarantine it), and every
+    other stage compares its recorded hash — the additive ``assessment`` block,
+    or the engine's own canonical target-hash field.
     """
     if stage == "inventory":
         return "", ""
@@ -152,10 +153,7 @@ def _stage_identity_verdict(
         cap = data.get("capture")
         if not isinstance(cap, dict):
             return AC.LEGACY, "artefact records no capture identity"
-        target = cap.get("target")
-        if isinstance(target, dict) and AC._sha256_hex(target.get("sha256")):
-            return AC.compare_target(target, cur)
-        return "", ""
+        return AC.compare_target(cap.get("target"), cur)
     target = AC.doc_target_identity(data, *_ENGINE_SHA_FIELDS.get(stage, ()))
     if target is not None and stage == "static" and not target.get("package"):
         target = {**target, "package": str(data.get("package") or "")}
@@ -276,6 +274,31 @@ def stage_status(
                     dyn_cov = dynamic_coverage_details(path)
                     if dyn_cov is not None:
                         entry["dynamic_coverage"] = dyn_cov
+                elif stage == "sca" and isinstance(data, dict):
+                    from .sca import osv_db_partial_state  # lazy: keep stage modules out of import graph
+
+                    osv_health = data.get("osv_db_health")
+                    osv_partial = osv_db_partial_state(str(data.get("db_state") or ""))
+                    if isinstance(osv_health, dict):
+                        entry["osv_db_health"] = osv_health
+                    osv_bad = (
+                        isinstance(osv_health, dict)
+                        and str(osv_health.get("status") or "").strip().lower()
+                        in ("truncated", "invalid")
+                    )
+                    if osv_bad or osv_partial:
+                        if entry["status"] == "ok":
+                            entry["status"] = "partial"
+                        note_txt = osv_partial or (
+                            f"osv db {osv_health.get('status')}"
+                            if isinstance(osv_health, dict)
+                            else "osv db partial"
+                        )
+                        existing = str(entry.get("reason") or "").strip()
+                        if note_txt not in existing:
+                            entry["reason"] = _clean_reason(
+                                f"{existing}; {note_txt}" if existing else note_txt
+                            )
         out[stage] = entry
     return out
 

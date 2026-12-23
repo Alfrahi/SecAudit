@@ -942,13 +942,19 @@ class TestSemgrepEngineErrorsAndSdkGate(unittest.TestCase):
         return fake
 
     def _anchor_identity(self):
-        """Record the identity an inventory stage would have written, so the
+        """Record the identity the inventory and static stages write, so the
         subprocess run's decoded-tree provenance check passes."""
+        sha = AC.hash_input_file(self.apk)
         self.work.joinpath("apk.path").write_text(str(self.apk.resolve()), encoding="utf-8")
         C.write_json(self.work / "inventory.json", {
             "package": "com.example.app",
-            "sha256": AC.hash_input_file(self.apk),
+            "sha256": sha,
             "assessment": AC.assessment_block(base=None, target=AC.target_for(self.work, apk=self.apk)),
+        })
+        C.write_json(self.work / "static.json", {
+            "package": "com.example.app",
+            "hash": sha,
+            "findings": [],
         })
 
     def test_engine_errors_and_skipped_paths_are_persisted_and_declare_partial(self):

@@ -768,6 +768,26 @@ class TestRizinPlugin(unittest.TestCase):
         )
         self.assertEqual(C.load_run_manifest(wd_cli)["rizin"]["status"], "unavailable")
 
+    def test_incomplete_scan_emits_partial_scan_health(self):
+        from lib import artifact_health as AH
+
+        apk = self.root / "inc.apk"
+        _make_apk(apk, {"lib/arm64-v8a/libfoo.so": b"\x7fELF" + b"\x00" * 64})
+        wd = self.root / "wd_inc"
+        wd.mkdir(parents=True, exist_ok=True)
+        cfg = self._cfg({"analyzers": {"rizin": {"enabled": True, "binary": "/usr/bin/rizin"}}})
+
+        def _fake_runner(_so, _member, _bin, _timeout, _cap):
+            return {"version": "", "info": {}, "imports": None, "error": "bad json output"}
+
+        with mock.patch.object(RZ, "rizin_bin", return_value="/usr/bin/rizin"):
+            doc = RZ.scan_apk(apk, cfg=cfg, workdir=wd, runner=_fake_runner)
+        self.assertEqual(doc["scan_health"]["status"], "partial")
+        self.assertTrue(AH.scan_health_reason(doc))
+        self.assertTrue(
+            any(f.get("rule_id") == "RIZIN-SCAN-INCOMPLETE" for f in doc["findings"])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -940,3 +940,48 @@ class TestMobsfLogRedactionAndDeadline(unittest.TestCase):
         self.assertIsInstance(partial, dict)
         self.assertEqual(partial.get("interrupted"), "stage deadline exceeded")
         self.assertIn("scan never started", str(partial.get("reason")))
+        self.assertEqual(partial.get("apk_sha256"), C.sha256_file(apk))
+        self.assertEqual(partial.get("assessment", {}).get("target", {}).get("sha256"),
+                         C.sha256_file(apk))
+
+    def test_batch_timeout_continues_remaining_targets_with_fresh_budget(self):
+        import time as _time
+
+        apk1 = self._apk("first.apk")
+        apk2 = self._apk("second.apk")
+        wd1 = self.work / "com.example.first"
+        wd2 = self.work / "com.example.second"
+        for apk_p, wd in ((apk1, wd1), (apk2, wd2)):
+            wd.mkdir(parents=True)
+            (wd / "apk.path").write_text(str(apk_p), encoding="utf-8")
+            C.update_work_index(apk_p, wd, cfg=C.Config({"paths": {"work": str(self.work)}}))
+        cfg = C.Config({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "mobsf": {"enabled": True},
+            "budgets": {"mobsf": 1},
+        })
+        seen: list[str] = []
+
+        def fake_upload(apk_p, url, headers, deadline=None):
+            seen.append(apk_p.name)
+            if apk_p == apk1:
+                _time.sleep(1.2)
+            return "a" * 32 if apk_p == apk1 else "b" * 32
+
+        with mock.patch.object(M, "_api", return_value=("http://127.0.0.1:8000", {"Authorization": "k"})), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.object(M, "_upload", side_effect=fake_upload), \
+             mock.patch.object(M, "_scan", return_value=True), \
+             mock.patch.object(M, "_report", return_value={"code_analysis": {}}), \
+             mock.patch.object(C, "warn"), mock.patch.object(C, "err"):
+            with self.assertRaises(C.StageTimeout) as ctx:
+                M.run([apk1, apk2], cfg=cfg, deadline=C.StageDeadline.at_now(1.0))
+
+        self.assertEqual(seen, ["first.apk", "second.apk"])
+        self.assertEqual(set(ctx.exception.failures.keys()), {str(apk1)})
+        self.assertEqual(ctx.exception.errors, {})
+        doc2 = C.read_json(wd2 / "mobsf.json")
+        self.assertEqual(doc2.get("hash"), "b" * 32)
+        self.assertEqual(doc2.get("apk_sha256"), C.sha256_file(apk2))
+        self.assertEqual(doc2.get("assessment", {}).get("target", {}).get("sha256"),
+                         C.sha256_file(apk2))
