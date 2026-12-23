@@ -15,7 +15,6 @@ from __future__ import annotations
 import os
 import re
 import secrets
-import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -92,12 +91,12 @@ def _write_key(key: str) -> None:
     kf.parent.mkdir(parents=True, exist_ok=True)
     try:
         rel = kf.resolve().relative_to(C.ROOT.resolve())
-        p = subprocess.run(
+        p = C.run_bounded(
             ["git", "check-ignore", "-q", str(rel)],
             cwd=str(C.ROOT),
-            capture_output=True,
+            timeout=5,
         )
-        if p.returncode != 0:
+        if not p.timed_out and p.returncode != 0:
             C.warn(f"mobsf data_dir ({rel.parent}) is under repository root but not git-ignored")
     except Exception:
         pass

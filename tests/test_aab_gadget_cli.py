@@ -1020,6 +1020,7 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
                 mock.patch("shutil.which", return_value=None),
                 mock.patch("os.access", return_value=True),
                 mock.patch("subprocess.run", return_value=subprocess.CompletedProcess(["androguard-py"], 0, "", "")),
+                mock.patch.object(C, "run_bounded", return_value=C.BoundedResult(0, "", "", False, 0.01)),
                 mock.patch.object(AG.sys, "executable", str(fake_py)),
             ):
                 self.assertEqual(Path(AG.resolve_python_bin(cfg)).name, "androguard-py")
@@ -1035,7 +1036,7 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
             with (
                 mock.patch.object(C, "ROOT", tmp),
                 mock.patch("shutil.which", side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None),
-                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+                mock.patch.object(C, "run_bounded", return_value=C.BoundedResult(0, "sha256:abc\n", "", False, 0.01)),
                 mock.patch("os.access", return_value=True),
             ):
                 c_rows = {r["name"]: r for r in PF.plugin_readiness_summary(cfg)}

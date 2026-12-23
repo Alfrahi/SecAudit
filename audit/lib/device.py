@@ -83,11 +83,6 @@ def is_emulator(serial: str) -> bool:
 
 _BOOT_VALUE_FLAGS = ("-gpu", "-memory")
 
-# Key suffixes that mark an environment variable as a credential: the
-# emulator's environment is stripped of these on both boot paths (its output
-# is persisted to the boot log).
-_SECRET_KEY_RE = re.compile(r"(?:API_KEY|TOKEN|SECRET|PASSWORD|_KEY)$", re.IGNORECASE)
-
 
 def _kill_pgid(pgid: int | None, proc: subprocess.Popen | None = None) -> None:
     """Kill a recorded process group (best-effort; POSIX kills the group).
@@ -275,10 +270,10 @@ def boot_emulator(avd: str, opts: list[str] | None = None, timeout: int = 300,
                 "XDG_SESSION_TYPE")
         env = {k: v for k, v in full_env.items() if k in keep}
     else:
-        # Secret-shaped denylist rather than a fixed three-key list: .env is
-        # injected into os.environ, so any *API_KEY/*TOKEN/*SECRET/*PASSWORD
-        # an operator later adds must not reach the emulator process either.
-        env = {k: v for k, v in full_env.items() if not _SECRET_KEY_RE.search(k)}
+        # Strip credential-shaped variables via the shared exec denylist: .env
+        # is injected into os.environ, so any credential an operator adds must
+        # not reach the emulator process either.
+        env = {k: v for k, v in full_env.items() if not C.is_credential_env_key(k)}
     # Sanitise the AVD into a single safe path component (caller-supplied):
     # dots are folded too, so no ".." sequence can survive in the filename;
     # the time suffix keeps a same-process re-boot from truncating the log
@@ -312,11 +307,13 @@ def boot_emulator(avd: str, opts: list[str] | None = None, timeout: int = 300,
                 os.close(fd)
             err_fh = None
             log_path = None
-        proc = subprocess.Popen(
+        proc = C.spawn_detached(
             cmd,
             stdout=err_fh if err_fh is not None else subprocess.DEVNULL,
             stderr=subprocess.STDOUT if err_fh is not None else subprocess.DEVNULL,
-            start_new_session=True, cwd=str(C.ROOT), env=env,
+            cwd=str(C.ROOT),
+            env=env,
+            inherit_env=False,
         )
         # start_new_session makes the launcher its own group leader: record
         # the pgid now, while the pid is alive, so failure cleanup can kill
@@ -664,10 +661,10 @@ def screen(serial: str, out: Path) -> bool:
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         with open(out, "wb") as fh:
-            r = subprocess.run(
+            r = C.run(
                 ["adb", "-s", serial, "exec-out", "screencap", "-p"],
-                stdout=fh,
-                stderr=subprocess.DEVNULL,
+                stdout_file=fh,
+                capture=False,
                 timeout=60,
             )
         if r.returncode != 0:

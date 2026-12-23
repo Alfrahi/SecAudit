@@ -436,13 +436,11 @@ def _resolve_analyzer_container(
         return None, None
 
     try:
-        res = C.subprocess.run(
+        res = C.run_bounded(
             [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
-            capture_output=True,
-            text=True,
             timeout=5,
         )
-        if res.returncode != 0 or not (res.stdout or "").strip():
+        if res.timed_out or res.returncode != 0 or not (res.stdout or "").strip():
             if is_custom:
                 detail = (res.stderr or res.stdout or "").strip()[:160]
                 C.warn(f"plugins.container_image={image!r} unavailable ({detail or 'image not found'})")
@@ -584,9 +582,8 @@ def docker_rm_force(container_name: str) -> None:
     if not docker_bin:
         return
     try:
-        C.subprocess.run(
+        C.run_bounded(
             [docker_bin, "rm", "-f", container_name],
-            capture_output=True,
             timeout=5,
         )
     except Exception:

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import re
-import subprocess
 from pathlib import Path
 
 from . import common as C
@@ -309,12 +308,11 @@ def plugin_readiness_summary(cfg: C.Config | dict | None = None) -> list[dict[st
                     # .venv-analyzers) can symlink to the same underlying python3 binary.
                     if os.path.normpath(os.path.abspath(py_exec)) == os.path.normpath(os.path.abspath(sys.executable)):
                         return importlib.util.find_spec("androguard") is not None
-                    pr = subprocess.run(
+                    pr = C.run_bounded(
                         [py_exec, "-c", "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('androguard') else 1)"],
-                        capture_output=True,
                         timeout=5,
                     )
-                    return pr.returncode == 0
+                    return (not pr.timed_out) and pr.returncode == 0
                 except Exception:
                     return False
 

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -455,6 +456,90 @@ class TestRunShellGuard(unittest.TestCase):
         p = C.run([sys.executable, "-c", reader])
         self.assertEqual(p.returncode, 0)
         self.assertEqual(p.stdout, "read:")  # EOF read as empty, no hang
+
+    def test_stdout_file_streams_binary_bytes_and_reaps_on_timeout(self):
+        raw = b"\x89PNG\r\n\x1a\n\x00\xff\xfe"
+        with tempfile.TemporaryDirectory() as td:
+            out_path = Path(td) / "out.bin"
+            with open(out_path, "wb") as fh:
+                p = C.run(
+                    [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({raw!r})"],
+                    stdout_file=fh,
+                    capture=False,
+                    timeout=10,
+                )
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(p.stdout, "")
+            self.assertEqual(out_path.read_bytes(), raw)
+
+            with open(out_path, "wb") as fh:
+                p_to = C.run(
+                    [sys.executable, "-c", "import time; time.sleep(5)"],
+                    stdout_file=fh,
+                    capture=False,
+                    timeout=0.3,
+                )
+            self.assertEqual(p_to.returncode, 124)
+
+    def test_spawn_detached_enforces_argv_session_and_credential_stripping(self):
+        with self.assertRaises(TypeError):
+            C.spawn_detached("echo nope")
+        with self.assertRaises(TypeError):
+            C.spawn_detached(b"echo nope")
+
+        captured: dict = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return mock.MagicMock()
+
+        warned: list[str] = []
+        with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "host-secret", "KEEP_VAR": "ok"}, clear=False), \
+             mock.patch("subprocess.Popen", side_effect=fake_popen), \
+             mock.patch.object(C, "warn", side_effect=warned.append):
+            C.spawn_detached(["/bin/true", "--flag"], env={"AWS_SECRET_ACCESS_KEY": "overlay-secret", "EXTRA": "1"})
+
+        self.assertEqual(captured["cmd"], ["/bin/true", "--flag"])
+        kw = captured["kwargs"]
+        self.assertFalse(kw["shell"])
+        self.assertTrue(kw["start_new_session"])
+        self.assertIs(kw["stdin"], subprocess.DEVNULL)
+        self.assertIs(kw["stdout"], subprocess.DEVNULL)
+        self.assertIs(kw["stderr"], subprocess.DEVNULL)
+        self.assertNotIn("MOBSF_API_KEY", kw["env"])
+        self.assertNotIn("AWS_SECRET_ACCESS_KEY", kw["env"])
+        self.assertEqual(kw["env"].get("KEEP_VAR"), "ok")
+        self.assertEqual(kw["env"].get("EXTRA"), "1")
+        self.assertTrue(any("AWS_SECRET_ACCESS_KEY" in w and "overlay-secret" not in w for w in warned), warned)
+
+        # inherit_env=False keeps only the supplied env minus credential keys.
+        captured.clear()
+        warned.clear()
+        with mock.patch.dict(os.environ, {"HOST_ONLY": "present", "GH_TOKEN": "tok"}, clear=False), \
+             mock.patch("subprocess.Popen", side_effect=fake_popen), \
+             mock.patch.object(C, "warn", side_effect=warned.append):
+            C.spawn_detached(["/bin/true"], env={"ALLOWED": "yes", "GH_TOKEN": "tok"}, inherit_env=False)
+        self.assertEqual(captured["kwargs"]["env"], {"ALLOWED": "yes"})
+        self.assertTrue(any("GH_TOKEN" in w and "tok" not in w for w in warned), warned)
+
+    def test_spawn_detached_starts_real_child_in_new_session(self):
+        if os.name != "posix":
+            self.skipTest("POSIX session check")
+        with tempfile.TemporaryDirectory() as td:
+            out_path = Path(td) / "sid.txt"
+            code = (
+                "import json, os, pathlib; "
+                f"pathlib.Path({str(out_path)!r}).write_text(json.dumps({{"
+                "'pid': os.getpid(), 'sid': os.getsid(0), 'has_key': 'MOBSF_API_KEY' in os.environ}))"
+            )
+            with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "must-be-stripped"}, clear=False):
+                proc = C.spawn_detached([sys.executable, "-c", code])
+                proc.wait(timeout=10)
+            info = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(info["pid"], info["sid"])
+        self.assertNotEqual(info["sid"], os.getsid(0))
+        self.assertFalse(info["has_key"])
 
     def test_capture_failure_warning_is_redacted(self):
         # The capture-failure and reader-thread warning paths log the command
@@ -1912,18 +1997,20 @@ class TestBootEmulatorFlags(unittest.TestCase):
         tight allowlist that still carries the display session (`-gpu host`
         renders through the host GL stack — verified it fails without
         DISPLAY); neither path ever carries the service credentials."""
-        env_overlay = {"MOBSF_API_KEY": "secret", "DISPLAY": ":99", "HOME": "/home/x",
+        env_overlay = {"MOBSF_API_KEY": "secret", "AWS_SECRET_ACCESS_KEY": "aws-secret",
+                       "GH_TOKEN": "gh-secret", "DISPLAY": ":99", "HOME": "/home/x",
                        "ANDROID_HOME": "/tmp/fake-sdk"}
         with mock.patch.dict(os.environ, env_overlay):
             _, _, _, _, _ = self._boot(headless=True, adb_out="1\n", boot_lists=False)
             headless_env = self.last_popen_kwargs["env"]
             _, _, _, _, _ = self._boot(adb_out="1\n", boot_lists=False)
             windowed_env = self.last_popen_kwargs["env"]
-        self.assertNotIn("MOBSF_API_KEY", headless_env)
+        for key in ("MOBSF_API_KEY", "AWS_SECRET_ACCESS_KEY", "GH_TOKEN"):
+            self.assertNotIn(key, headless_env)
+            self.assertNotIn(key, windowed_env)
         self.assertEqual(headless_env.get("DISPLAY"), ":99")
         self.assertIn("PATH", headless_env)
         self.assertEqual(headless_env.get("ANDROID_HOME"), "/tmp/fake-sdk")
-        self.assertNotIn("MOBSF_API_KEY", windowed_env)
         self.assertEqual(windowed_env.get("DISPLAY"), ":99")
         self.assertEqual(windowed_env.get("HOME"), "/home/x")
 
@@ -1962,8 +2049,8 @@ class TestAnalyzerContainerProvenance(unittest.TestCase):
         return (
             mock.patch.object(C, "which", side_effect=lambda n: "/usr/bin/docker" if n == "docker" else None),
             mock.patch.object(
-                C.subprocess, "run",
-                return_value=_completed(image_id + "\n") if image_id else _completed(""),
+                C, "run_bounded",
+                return_value=C.BoundedResult(0, (image_id + "\n") if image_id else "", "", False, 0.01),
             ),
         )
 

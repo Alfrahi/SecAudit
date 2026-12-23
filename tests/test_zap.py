@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -821,6 +822,42 @@ class TestZapCommandLine(unittest.TestCase):
             props = Z.config_file().read_text()
         self.assertIn("api.key=secret_zap_token", props)
         self.assertIn("api.disablekey=false", props)
+
+    def test_start_strips_credentials_and_detaches_daemon(self):
+        captured: dict = {}
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return mock.MagicMock()
+
+        class FakePath:
+            def exists(self): return True
+            def __str__(self): return "/bin/zap.sh"
+
+        C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
+                    "zap": {"port": 8090, "api_key_env": "ZAP_TEST_KEY"}}
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "ROOT", Path(td)), \
+             mock.patch("subprocess.Popen", fake_popen), \
+             mock.patch.object(Z, "Path", return_value=FakePath()), \
+             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("time.sleep", return_value=None), \
+             mock.patch.dict(os.environ, {
+                 "ZAP_TEST_KEY": "secret_zap_token",
+                 "MOBSF_API_KEY": "mobsf-secret",
+                 "NVD_API_KEY": "nvd-secret",
+             }):
+            Z.start()
+        kw = captured["kwargs"]
+        self.assertFalse(kw["shell"])
+        self.assertTrue(kw["start_new_session"])
+        self.assertIs(kw["stdin"], subprocess.DEVNULL)
+        self.assertIs(kw["stdout"], subprocess.DEVNULL)
+        self.assertIs(kw["stderr"], subprocess.DEVNULL)
+        self.assertNotIn("MOBSF_API_KEY", kw["env"])
+        self.assertNotIn("NVD_API_KEY", kw["env"])
+        self.assertNotIn("ZAP_TEST_KEY", kw["env"])
 
     def test_start_without_key_generates_ephemeral_token_and_loopback_bind(self):
         cmd_run = []

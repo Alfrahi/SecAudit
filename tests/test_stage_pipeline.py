@@ -575,28 +575,31 @@ class TestDeviceLayer(unittest.TestCase):
             out_file = Path(td) / "screenshot.png"
             screencap_calls = []
 
-            def fake_subprocess_run(cmd, *args, **kwargs):
-                screencap_calls.append(cmd)
+            def fake_run(cmd, *args, **kwargs):
+                screencap_calls.append((cmd, kwargs))
                 return subprocess.CompletedProcess(args=cmd, returncode=1)
 
-            with mock.patch("lib.device.subprocess.run", side_effect=fake_subprocess_run):
+            with mock.patch.object(C, "run", side_effect=fake_run):
                 ok = D.screen("emulator-5554", out_file)
                 self.assertFalse(ok)
                 self.assertEqual(len(screencap_calls), 1)
+                self.assertFalse(screencap_calls[0][1].get("capture", True))
+                self.assertIsNotNone(screencap_calls[0][1].get("stdout_file"))
 
             screencap_calls.clear()
 
-            def fake_subprocess_run_ok(cmd, *args, **kwargs):
-                screencap_calls.append(cmd)
-                stdout = kwargs.get("stdout")
-                if stdout:
-                    stdout.write(b"PNG-DATA")
+            def fake_run_ok(cmd, *args, **kwargs):
+                screencap_calls.append((cmd, kwargs))
+                stdout_file = kwargs.get("stdout_file")
+                if stdout_file:
+                    stdout_file.write(b"PNG-DATA")
                 return subprocess.CompletedProcess(args=cmd, returncode=0)
 
-            with mock.patch("lib.device.subprocess.run", side_effect=fake_subprocess_run_ok):
+            with mock.patch.object(C, "run", side_effect=fake_run_ok):
                 ok = D.screen("emulator-5554", out_file)
                 self.assertTrue(ok)
                 self.assertEqual(len(screencap_calls), 1)
+                self.assertEqual(out_file.read_bytes(), b"PNG-DATA")
 
 
 class TestAllPipelineOrchestration(unittest.TestCase):

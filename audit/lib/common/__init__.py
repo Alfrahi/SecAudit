@@ -95,6 +95,7 @@ from .exec import (
     is_credential_env_key,
     run,
     run_bounded,
+    spawn_detached,
 )
 from .log import (
     die,
@@ -209,7 +210,8 @@ __all__ = [
     "load_work_index", "update_work_index", "remove_work_index_entry",
     "workdir_for", "temp_dir", "cleanup_temp_dirs",
     # exec
-    "child_env", "is_credential_env_key", "run", "run_bounded", "BoundedResult",
+    "child_env", "is_credential_env_key", "run", "run_bounded", "spawn_detached",
+    "BoundedResult",
     # tools
     "get_android_sdk", "find_sdk_tool", "tool", "java_bin", "java_env",
     "venv_bin", "which", "analyzers_venv_bin", "DEFAULT_ANALYZER_CONTAINER_IMAGE",

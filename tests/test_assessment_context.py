@@ -1284,6 +1284,31 @@ class TestIdentityEdgeCases(IdentityContextBase):
             OS.scan_apk(self.apk, cfg=cfg, workdir=self.base)
         self.assertEqual(len(called), 1)
 
+    def test_source_revision_and_dirty_use_bounded_exec_and_ignore_timeouts(self):
+        AC._source_revision.cache_clear()
+        AC._source_dirty.cache_clear()
+        self.addCleanup(AC._source_revision.cache_clear)
+        self.addCleanup(AC._source_dirty.cache_clear)
+        with mock.patch.object(
+            C, "run_bounded",
+            side_effect=[
+                C.BoundedResult(0, "abc123def456\n", "", False, 0.01),
+                C.BoundedResult(0, " M audit/lib/zap.py\n", "", False, 0.01),
+            ],
+        ) as mrun:
+            self.assertEqual(AC._source_revision(), "abc123def456")
+            self.assertTrue(AC._source_dirty())
+        self.assertEqual(mrun.call_count, 2)
+
+        AC._source_revision.cache_clear()
+        AC._source_dirty.cache_clear()
+        with mock.patch.object(
+            C, "run_bounded",
+            return_value=C.BoundedResult(0, "abc123\n", "", True, 5.0),
+        ):
+            self.assertEqual(AC._source_revision(), "")
+            self.assertFalse(AC._source_dirty())
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

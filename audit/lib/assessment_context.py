@@ -38,7 +38,6 @@ import hashlib
 import json
 import re
 import secrets
-import subprocess
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
@@ -443,15 +442,13 @@ def _source_revision() -> str:
     bounded so a wedged git cannot stall a stage.
     """
     try:
-        proc = subprocess.run(
+        proc = C.run_bounded(
             ["git", "-C", str(C.ROOT), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
             timeout=5,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, C.subprocess.SubprocessError):
         return ""
-    if proc.returncode != 0:
+    if proc.timed_out or proc.returncode != 0:
         return ""
     return (proc.stdout or "").strip()[:40]
 
@@ -468,15 +465,13 @@ def _source_dirty() -> bool:
     if not _source_revision():
         return False
     try:
-        proc = subprocess.run(
+        proc = C.run_bounded(
             ["git", "-C", str(C.ROOT), "status", "--porcelain"],
-            capture_output=True,
-            text=True,
             timeout=5,
         )
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, C.subprocess.SubprocessError):
         return False
-    if proc.returncode != 0:
+    if proc.timed_out or proc.returncode != 0:
         return False
     return bool((proc.stdout or "").strip())
 

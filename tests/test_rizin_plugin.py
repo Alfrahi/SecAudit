@@ -165,7 +165,7 @@ class TestRizinPlugin(unittest.TestCase):
                 )
             with (
                 mock.patch("shutil.which", side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None),
-                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+                mock.patch.object(C, "run_bounded", return_value=C.BoundedResult(0, "sha256:abc\n", "", False, 0.01)),
             ):
                 self.assertEqual(
                     RZ.rizin_bin({"analyzers": {"rizin": {"binary": "rizin"}}}),
@@ -487,8 +487,8 @@ class TestRizinPlugin(unittest.TestCase):
         with (
             mock.patch.object(RZ, "rizin_bin", return_value="docker:secaudit-analyzers:latest"),
             mock.patch("shutil.which", side_effect=lambda n: "/usr/bin/docker" if n == "docker" else None),
-            mock.patch.object(C.subprocess, "run",
-                              return_value=subprocess.CompletedProcess([], 0, image_id + "\n", "")),
+            mock.patch.object(C, "run_bounded",
+                              return_value=C.BoundedResult(0, image_id + "\n", "", False, 0.01)),
         ):
             doc = RZ.scan_apk(self.apk, cfg=self._cfg(), workdir=wd, runner=_fake_runner)
         tv = doc["tool_versions"]

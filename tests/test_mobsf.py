@@ -331,9 +331,9 @@ class TestMobsfService(unittest.TestCase):
                  mock.patch.object(C, "warn") as mock_warn, \
                  mock.patch.object(M, "key_file", return_value=kf), \
                  mock.patch.object(
-                     M.subprocess,
-                     "run",
-                     return_value=CompletedProcess(["git", "check-ignore", "-q", "unignored/api-key"], 1),
+                     C,
+                     "run_bounded",
+                     return_value=C.BoundedResult(1, "", "", False, 0.01),
                  ) as mock_git:
                 M._write_key("token123")
             mock_git.assert_called_once()

@@ -11,7 +11,6 @@ import os
 import re
 import secrets
 import socket
-import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -438,8 +437,7 @@ def start(cfg: C.Config | dict | None = None) -> int:
         C.log(f"starting ZAP daemon on {host}:{port} (API) and {host}:{p_port} (proxy, passive only)")
     else:
         C.log(f"starting ZAP daemon on {host}:{port} (passive only)")
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, cwd=str(C.ROOT))
+    C.spawn_detached(cmd, cwd=str(C.ROOT))
 
     for _ in range(60):
         try:

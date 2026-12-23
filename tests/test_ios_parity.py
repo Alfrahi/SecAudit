@@ -260,7 +260,7 @@ class TestIosStaticAndMacho(unittest.TestCase):
 
             with (
                 mock.patch("lib.common.which", side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None),
-                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+                mock.patch.object(C, "run_bounded", return_value=C.BoundedResult(0, "sha256:abc\n", "", False, 0.01)),
                 mock.patch.object(C, "run", return_value=subprocess.CompletedProcess(["docker"], 124, "", "timeout")) as mrun,
                 mock.patch.object(C, "docker_rm_force") as mrm,
             ):

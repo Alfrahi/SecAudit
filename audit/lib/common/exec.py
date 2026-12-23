@@ -12,6 +12,10 @@ analyzer launchers): bounded head/tail captures with truncation flags, an
 optional stdin payload, and the process-group/timeout/environment contract
 shared with ``run()``.
 
+``spawn_detached()`` starts a long-running background child (such as the local
+ZAP daemon or Android emulator) under the same argv-list, credential-free
+environment, session/process-group isolation, and explicit stdio contract.
+
 The environment contract: a :func:`child_env` environment (carrying the
 ``SECAUDIT_PLUGIN_ISOLATED`` marker) is passed to the child verbatim; any
 other ``env=`` overlay is merged over the process environment with
@@ -124,6 +128,44 @@ def is_credential_env_key(key: str) -> bool:
 def _credential_free_env(env: dict[str, str]) -> dict[str, str]:
     """Drop credential-shaped variables from ``env``, preserving order."""
     return {k: v for k, v in env.items() if not is_credential_env_key(k)}
+
+
+def _prepare_env(
+    env: dict[str, str] | None,
+    *,
+    inherit_env: bool = True,
+) -> dict[str, str]:
+    """Build a credential-free child environment for subprocess execution.
+
+    An environment produced by :func:`child_env` under the isolated posture
+    (carrying ``SECAUDIT_PLUGIN_ISOLATED=1``) is returned verbatim.  When
+    ``inherit_env`` is False, only ``env`` is used (never ``os.environ``),
+    still stripped of credential-shaped keys.  Otherwise, ``env`` is merged
+    over the process environment after credential-shaped keys are stripped
+    from both sides.
+    """
+    from .. import common as C
+    if env and env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
+        return dict(env)
+    if not inherit_env:
+        base = dict(env or {})
+        dropped = sorted(k for k in base if is_credential_env_key(k))
+        if dropped:
+            C.warn(f"credential-shaped environment variable(s) "
+                   f"{', '.join(dropped)} stripped from the child "
+                   f"environment; pass secrets via an argv-free 0600 "
+                   f"file channel (see lib/sca.py / lib/mobsf.py)")
+        return _credential_free_env(base)
+    e = _credential_free_env(dict(os.environ))
+    if env:
+        dropped = sorted(k for k in env if is_credential_env_key(k))
+        if dropped:
+            C.warn(f"credential-shaped overlay variable(s) "
+                   f"{', '.join(dropped)} stripped from the child "
+                   f"environment; pass secrets via an argv-free 0600 "
+                   f"file channel (see lib/sca.py / lib/mobsf.py)")
+        e.update(_credential_free_env(env))
+    return e
 
 
 def _coerce_output(val) -> str:
@@ -245,6 +287,7 @@ def run(
     progress_interval: float | None = None,
     progress_label: str | None = None,
     deadline: float | None = None,
+    stdout_file: Any = None,
 ) -> subprocess.CompletedProcess:
     """Run a command. Returns CompletedProcess; raises on timeout when check=True.
 
@@ -286,6 +329,11 @@ def run(
     degrades to ``_DEADLINE_FLOOR`` seconds rather than refusing to launch: the
     child still starts, is reaped under the ordinary timeout path, and the
     caller gets the same ``124``/``TimeoutExpired`` contract it always got.
+
+    When ``stdout_file`` is supplied (an open writable binary file object or
+    file descriptor), stdout streams directly to it without buffering or UTF-8
+    decoding — suitable for binary payloads such as ``adb exec-out screencap``.
+    When combined with ``capture=False``, stderr is sent to ``DEVNULL``.
     """
     from .. import common as C
     if isinstance(cmd, str):
@@ -311,23 +359,9 @@ def run(
     shown_log = C.redact(shown)
     # Default path: the child inherits the process environment minus
     # credential-shaped variables, and the caller's overlay is filtered by the
-    # same rule before merging.  A credential-shaped *overlay* key is a
-    # caller-actively-passed value, so dropping it silently could turn a
-    # deliberate hand-off into a quietly keyless tool run — warn (names only)
-    # and point at the file channels.  The isolated path (child_env()) is used
+    # same rule before merging.  The isolated path (child_env()) is used
     # verbatim — its allowlist already excludes host credentials.
-    e = _credential_free_env(dict(os.environ))
-    if env:
-        if env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
-            e = dict(env)
-        else:
-            dropped = sorted(k for k in env if is_credential_env_key(k))
-            if dropped:
-                C.warn(f"credential-shaped overlay variable(s) "
-                       f"{', '.join(dropped)} stripped from the child "
-                       f"environment; pass secrets via an argv-free 0600 "
-                       f"file channel (see lib/sca.py / lib/mobsf.py)")
-            e.update(_credential_free_env(env))
+    e = _prepare_env(env)
 
     if progress_interval is None:
         interval = 30.0 if (timeout is not None and timeout >= 60) else None
@@ -359,8 +393,8 @@ def run(
         "cwd": cwd,
         "env": e,
         "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.PIPE if capture else None,
-        "stderr": subprocess.PIPE if capture else None,
+        "stdout": stdout_file if stdout_file is not None else (subprocess.PIPE if capture else None),
+        "stderr": subprocess.PIPE if capture else (subprocess.DEVNULL if stdout_file is not None else None),
     }
     if os.name == "posix":
         popen_kwargs["start_new_session"] = True
@@ -377,7 +411,8 @@ def run(
     try:
         proc = subprocess.Popen(cmd, **popen_kwargs)
         if capture:
-            for name, tail in (("stdout", False), ("stderr", True)):
+            streams = (("stderr", True),) if stdout_file is not None else (("stdout", False), ("stderr", True))
+            for name, tail in streams:
                 stream = getattr(proc, name)
                 if stream is None:
                     continue
@@ -517,18 +552,7 @@ def run_bounded(
         if remaining <= 0:
             remaining = _DEADLINE_FLOOR
         timeout = remaining if timeout is None else min(float(timeout), remaining)
-    e = _credential_free_env(dict(os.environ))
-    if env:
-        if env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
-            e = dict(env)
-        else:
-            dropped = sorted(k for k in env if is_credential_env_key(k))
-            if dropped:
-                C.warn(f"credential-shaped overlay variable(s) "
-                       f"{', '.join(dropped)} stripped from the child "
-                       f"environment; pass secrets via an argv-free 0600 "
-                       f"file channel (see lib/sca.py / lib/mobsf.py)")
-            e.update(_credential_free_env(env))
+    e = _prepare_env(env)
     limit = max(1, int(max_output_bytes))
     payload: bytes | None = None
     if input is not None:
@@ -611,3 +635,42 @@ def run_bounded(
         stdout_truncated=bool(out_trunc),
         stderr_truncated=bool(err_trunc),
     )
+
+
+def spawn_detached(
+    cmd: list[str] | tuple[str, ...],
+    *,
+    cwd: str | os.PathLike[str] | None = None,
+    env: dict[str, str] | None = None,
+    inherit_env: bool = True,
+    stdin: Any = subprocess.DEVNULL,
+    stdout: Any = subprocess.DEVNULL,
+    stderr: Any = subprocess.DEVNULL,
+) -> subprocess.Popen[Any]:
+    """Start a long-running background child under the shared exec contract.
+
+    Enforces argv-list only (no shell strings), a credential-free child
+    environment (pass ``inherit_env=False`` to start from ``env`` alone without
+    inheriting ``os.environ``), detached session/process-group isolation
+    (``start_new_session=True`` on POSIX, ``CREATE_NEW_PROCESS_GROUP`` on
+    Windows), and explicit stdio handles defaulting to ``DEVNULL``.
+
+    Callers own the returned ``Popen`` handle's lifetime and cleanup.
+    """
+    if isinstance(cmd, (str, bytes)):
+        raise TypeError("spawn_detached() requires a list of argv entries, not a string; "
+                        "pass ['sh', '-c', ...] when a shell is genuinely required")
+    popen_kwargs: dict[str, Any] = {
+        "shell": False,
+        "env": _prepare_env(env, inherit_env=inherit_env),
+        "stdin": stdin,
+        "stdout": stdout,
+        "stderr": stderr,
+    }
+    if cwd is not None:
+        popen_kwargs["cwd"] = cwd
+    if os.name == "posix":
+        popen_kwargs["start_new_session"] = True
+    elif os.name == "nt":  # pragma: no cover - non-POSIX
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    return subprocess.Popen(cmd, **popen_kwargs)
