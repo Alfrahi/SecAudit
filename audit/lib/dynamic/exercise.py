@@ -607,14 +607,14 @@ def _is_unsafe_ui_label(text: str, desc: str, res_id: str) -> bool:
 
 def _extract_safe_ui_targets(xml_text: str, package: str) -> list[dict[str, Any]]:
     """Extract clickable, package-confined UI elements from a uiautomator XML dump."""
-    if not xml_text or "<!DOCTYPE" in xml_text.upper() or "<!ENTITY" in xml_text.upper():
+    if not xml_text:
         return []
     start = xml_text.find("<hierarchy")
     if start > 0:
         xml_text = xml_text[start:]
     try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError:
+        root = C.safe_xml_fromstring(xml_text)
+    except (ET.ParseError, ValueError):
         return []
 
     out: list[dict[str, Any]] = []

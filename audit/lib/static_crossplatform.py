@@ -2280,13 +2280,12 @@ def _scan_xaba_blob(
 
 
 def _parse_xml_safely(text: str) -> ET.Element | None:
-    """Parse XML while refusing DTD/entity declarations (billion-laughs guard)."""
-    lowered = text.lower()
-    if "<!doctype" in lowered or "<!entity" in lowered:
-        C.warn("xplat XML parser skipped payload containing DTD/entity declaration")
-        return None
+    """Parse XML while enforcing size limits and refusing DTD/entity declarations."""
     try:
-        return ET.fromstring(text)
+        return C.safe_xml_fromstring(text)
+    except ValueError as exc:
+        C.warn(f"xplat XML parser skipped unsafe payload: {exc}")
+        return None
     except ET.ParseError:
         return None
 

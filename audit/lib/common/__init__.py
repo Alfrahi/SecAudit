@@ -187,6 +187,11 @@ from .tools import (
     venv_bin,
     which,
 )
+from .xml_safe import (
+    DEFAULT_MAX_XML_BYTES,
+    safe_xml_fromstring,
+    safe_xml_parse,
+)
 
 
 __all__ = [
@@ -235,6 +240,8 @@ __all__ = [
     "read_json", "write_json", "sha256_file", "slugify", "now_iso",
     "source_date_epoch", "fixed_utc_now", "fixed_now_iso",
     "package_version", "package_url",
+    # xml_safe
+    "DEFAULT_MAX_XML_BYTES", "safe_xml_fromstring", "safe_xml_parse",
     # Private names kept reachable through the facade: either something in
     # the tree reads them here (a live monkeypatch seam or a cross-module
     # call), or they are named dynamically somewhere and so cannot be proven

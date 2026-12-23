@@ -54,8 +54,8 @@ def _resolve_entry_class(manifest_path: Path) -> tuple[str, str]:
         return "", ""
     ET.register_namespace("android", ANDROID_NS)
     try:
-        root = ET.parse(manifest_path).getroot()
-    except ET.ParseError:
+        root = C.safe_xml_parse(manifest_path).getroot()
+    except (ET.ParseError, ValueError):
         return "", ""
     pkg = str(root.attrib.get("package") or "").strip()
     app = root.find("application")
@@ -111,8 +111,8 @@ def _patch_manifest_for_gadget(manifest_path: Path) -> bool:
         return False
     ET.register_namespace("android", ANDROID_NS)
     try:
-        tree = ET.parse(manifest_path)
-    except ET.ParseError:
+        tree = C.safe_xml_parse(manifest_path)
+    except (ET.ParseError, ValueError):
         return False
     root = tree.getroot()
     changed = False

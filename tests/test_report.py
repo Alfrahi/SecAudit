@@ -1553,3 +1553,22 @@ class TestReportSortingAndOrder(unittest.TestCase):
         html_txt = RR._markdown_to_html("Paragraph text <br/> literal marker\n**Impact:** Second line")
         self.assertIn("&lt;br/&gt; literal marker", html_txt)
         self.assertIn("literal marker<br>\n<strong>Impact:</strong> Second line", html_txt)
+
+    def test_render_html_includes_strict_csp_and_no_script_tags(self):
+        f = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext endpoint",
+            "severity": "high",
+            "confidence": "likely",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:10",
+            "evidence": "Cleartext request",
+        }
+        html_out = R.render_html([f], context={"pkg": "com.example"})
+        self.assertIn(
+            '<meta http-equiv="Content-Security-Policy" content="'
+            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\">",
+            html_out,
+        )
+        self.assertNotIn("<script", html_out.lower())

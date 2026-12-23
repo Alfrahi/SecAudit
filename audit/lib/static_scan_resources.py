@@ -8,7 +8,6 @@ from __future__ import annotations
 import codecs
 import json
 import re
-import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from . import common as C
@@ -71,6 +70,15 @@ def _mk_layout_finding(rule_id: str, rel_path: str, line_no: int, snippet: str,
 _XML_COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
 
 
+def _read_xml_text_bounded(xml_path: Path, max_bytes: int = C.DEFAULT_MAX_XML_BYTES) -> str | None:
+    """Read an XML file up to ``max_bytes``, returning None if oversized."""
+    with xml_path.open("rb") as fh:
+        raw = fh.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        return None
+    return raw.decode("utf-8", errors="replace")
+
+
 def _scan_layout_xml(ap_root: Path, findings: list[RM.Finding], seen: set[tuple[str, str]],
                      deadline: C.StageDeadline | None = None,
                      coverage: dict | None = None) -> bool:
@@ -93,8 +101,10 @@ def _scan_layout_xml(ap_root: Path, findings: list[RM.Finding], seen: set[tuple[
                     "stage deadline exceeded while scanning layout XML"))
             return True
         try:
-            text = xml_path.read_text(encoding="utf-8", errors="replace")
-            tree = ET.fromstring(text)
+            text = _read_xml_text_bounded(xml_path)
+            if text is None:
+                continue
+            tree = C.safe_xml_fromstring(text)
         except Exception:
             continue
         rel_path = str(xml_path.relative_to(ap_root))
@@ -441,13 +451,15 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
             if _deadline_spent("scanning resource values XML"):
                 break
             try:
-                text = xml_path.read_text(encoding="utf-8", errors="replace")
+                text = _read_xml_text_bounded(xml_path)
+                if text is None:
+                    continue
             except Exception:
                 continue
             rel_path = str(xml_path.relative_to(ap_root))
             lines = text.splitlines()
             try:
-                tree = ET.fromstring(text)
+                tree = C.safe_xml_fromstring(text)
             except Exception:
                 continue
             for elem in tree.iter():

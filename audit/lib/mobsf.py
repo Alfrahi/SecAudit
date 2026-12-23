@@ -25,8 +25,22 @@ from . import assessment_context as AC
 from . import common as C
 from . import schema as SC
 
+def _default_pinned_image() -> tuple[str, str]:
+    mobsf_defaults = C.default_config().get("mobsf", {}) or {}
+    raw_img = str(mobsf_defaults.get("image") or "").strip()
+    digest = str(mobsf_defaults.get("image_digest") or "").strip()
+    if "@" in raw_img:
+        return raw_img.split("@", 1)[0], raw_img
+    repo, sep, tag = raw_img.rpartition(":")
+    if sep and tag and "/" not in tag:
+        raw_img = repo
+    if digest and raw_img:
+        return raw_img, f"{raw_img}@{digest}"
+    return raw_img, raw_img
+
+
 DEFAULT_CONTAINER = "mobsf-audit"
-DEFAULT_IMAGE = "opensecurity/mobile-security-framework-mobsf:latest"
+DEFAULT_IMAGE_REPO, DEFAULT_IMAGE = _default_pinned_image()
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 # Port the MobSF image listens on *inside* the container; the host side of the
 # published mapping is the port from `mobsf.api_url`.
@@ -474,6 +488,9 @@ def digest_problem(cfg: C.Config | dict | None = None) -> str:
     return "expected sha256:<64 lowercase hex digits>"
 
 
+_PINNED_REF_RE = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
 def is_pinned(cfg: C.Config | dict | None = None) -> bool:
     """Whether the container reference is pinned to a *usable* digest.
 
@@ -481,7 +498,11 @@ def is_pinned(cfg: C.Config | dict | None = None) -> bool:
     already-narrowed ``mobsf`` section, which ``_cfg()`` would re-narrow
     to nothing.
     """
-    return bool(_digest(_cfg(cfg)))
+    if _digest(_cfg(cfg)):
+        return True
+    if digest_problem(cfg):
+        return False
+    return bool(_PINNED_REF_RE.search(image_ref(cfg)))
 
 
 def image_ref(cfg: C.Config | dict | None = None) -> str:
@@ -497,16 +518,20 @@ def image_ref(cfg: C.Config | dict | None = None) -> str:
     through unchanged, so digest-less users see byte-identical behaviour.
     """
     c = _cfg(cfg)
-    image = str(c.get("image") or DEFAULT_IMAGE)
+    raw_image = str(c.get("image") or "").strip()
     digest = _digest(c)
-    if not digest or "@" in image:
-        return image
-    repo, sep, tag = image.rpartition(":")
+    if not raw_image:
+        if digest:
+            return f"{DEFAULT_IMAGE_REPO}@{digest}"
+        return DEFAULT_IMAGE
+    if not digest or "@" in raw_image:
+        return raw_image
+    repo, sep, tag = raw_image.rpartition(":")
     # A colon whose tail carries a slash belongs to a registry host:port,
     # not to a tag ("localhost:5000/repo" has no tag to drop).
     if sep and tag and "/" not in tag:
-        image = repo
-    return f"{image}@{digest}"
+        raw_image = repo
+    return f"{raw_image}@{digest}"
 
 
 def _docker_required() -> None:

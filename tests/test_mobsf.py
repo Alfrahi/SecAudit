@@ -468,6 +468,29 @@ class TestMobsfImagePin(unittest.TestCase):
         self.assertFalse(any("floating (:latest moves" in w for w in warns))
         self.assertFalse(any("digest-pinned" in str(c) for c in info.call_args_list))
 
+    def test_default_image_and_missing_config_are_digest_pinned(self):
+        from lib import mobsf as M
+
+        self.assertNotIn(":latest", M.DEFAULT_IMAGE)
+        self.assertIn("@sha256:", M.DEFAULT_IMAGE)
+        self.assertEqual(M.image_ref({"mobsf": {}}), M.DEFAULT_IMAGE)
+        self.assertEqual(M.image_ref({}), M.DEFAULT_IMAGE)
+        self.assertTrue(M.is_pinned({"mobsf": {}}))
+        self.assertTrue(M.is_pinned({}))
+        self.assertFalse(M.is_pinned({"mobsf": {"image": "", "image_digest": "invalid"}}))
+
+    def test_missing_image_with_explicit_digest_uses_repo_plus_digest(self):
+        from lib import mobsf as M
+
+        digest = "sha256:" + "ab" * 32
+        self.assertEqual(
+            M.image_ref({"mobsf": {"image": "", "image_digest": digest}}),
+            f"{M.DEFAULT_IMAGE_REPO}@{digest}",
+        )
+        self.assertTrue(
+            M.is_pinned({"mobsf": {"image": "reg.example/mobsf@" + digest, "image_digest": ""}})
+        )
+
     def _fake_docker_with_label(self, state="running", label=""):
         """Record docker commands; `label` decides the stamped reference."""
         calls = []

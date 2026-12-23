@@ -76,7 +76,7 @@ def parse_manifest(manifest: Path) -> dict:
         "unparsed": False,
     }
     try:
-        root = ET.parse(manifest).getroot()
+        root = C.safe_xml_parse(manifest).getroot()
     except Exception as exc:
         data["unparsed"] = True
         data["error"] = str(exc)
@@ -342,7 +342,7 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
                 files.append(p)
             elif p.parent.name == "xml":
                 try:
-                    r = ET.parse(p).getroot()
+                    r = C.safe_xml_parse(p).getroot()
                     if r.tag == "network-security-config":
                         files.append(p)
                 except Exception:
@@ -350,7 +350,7 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
     files = sorted(set(files))
     for f in files:
         try:
-            root = ET.parse(f).getroot()
+            root = C.safe_xml_parse(f).getroot()
         except Exception:
             continue
         base = root.find("base-config")
@@ -1367,7 +1367,7 @@ def _paths_findings(root: Path | None) -> list[dict]:
         return out
     for f in sorted(Path(root).glob("res/**/*.xml")):
         try:
-            element = ET.parse(f).getroot()
+            element = C.safe_xml_parse(f).getroot()
         except Exception:
             continue
         if element.tag.split("}")[-1] != "paths":
@@ -1579,7 +1579,7 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
         matches = list(res_dir.glob(f"**/{xml_stem}.xml"))
         for xml_file in matches:
             try:
-                tree = ET.parse(xml_file)
+                tree = C.safe_xml_parse(xml_file)
                 elem = tree.getroot()
             except Exception:
                 continue

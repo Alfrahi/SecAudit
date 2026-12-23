@@ -372,15 +372,8 @@ def _flow_anchor_locations(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _load_xml_results(payload: str) -> list[dict[str, Any]]:
-    """Parse FlowDroid XML output, refusing DTD/entity payloads (untrusted tool output).
-
-    stdlib ElementTree performs no entity-expansion cap, so a payload carrying
-    DTD/entity declarations is rejected before parsing rather than expanded.
-    """
-    lowered = payload.lower()
-    if "<!doctype" in lowered or "<!entity" in lowered:
-        raise ValueError("XML payload contains DTD/entity declarations; refusing to parse")
-    root = ET.fromstring(payload)
+    """Parse FlowDroid XML output, refusing DTD/entity payloads (untrusted tool output)."""
+    root = C.safe_xml_fromstring(payload)
     results: list[dict[str, Any]] = []
     for res in root.iter("result"):
         item: dict[str, Any] = {}
