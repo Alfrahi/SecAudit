@@ -60,6 +60,7 @@ class TestRizinPlugin(unittest.TestCase):
     """Verify isolation, safe ZIP extraction, symbol findings, and CLI integration."""
 
     def setUp(self) -> None:
+        self._orig_config = C.CONFIG
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.work = self.root / "work"
@@ -80,6 +81,7 @@ class TestRizinPlugin(unittest.TestCase):
         )
 
     def tearDown(self) -> None:
+        C.CONFIG = self._orig_config
         self._tmp.cleanup()
 
     def _cfg(self, extra: dict | None = None) -> dict:

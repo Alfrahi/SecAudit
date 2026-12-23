@@ -405,6 +405,7 @@ class TestToolingHygiene(unittest.TestCase):
                 C.CONFIG = {"paths": {"apks": str(custom_apk_dir)},
                             "mobsf": {"enabled": True,
                                       "api_url": "http://127.0.0.1:8000",
+                                      "image": "opensecurity/mobile-security-framework-mobsf:latest",
                                       "image_digest": ""}}
                 with mock.patch("requests.get"), \
                      mock.patch("lib.mobsf._api_status", return_value=200), \
