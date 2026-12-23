@@ -99,11 +99,19 @@ from .exec import (
     spawn_detached,
 )
 from .log import (
+    LOG_NORMAL,
+    LOG_QUIET,
+    LOG_VERBOSE,
+    debug,
     die,
     err,
+    get_log_format,
+    get_verbosity,
     info,
     log,
     ok,
+    set_log_format,
+    set_verbosity,
     warn,
 )
 from .misc import (
@@ -224,7 +232,9 @@ __all__ = [
     "provenance_tool_versions",
     "resolve_tool_versions",
     # log
-    "log", "ok", "warn", "err", "info", "die",
+    "LOG_QUIET", "LOG_NORMAL", "LOG_VERBOSE",
+    "set_log_format", "get_log_format", "set_verbosity", "get_verbosity",
+    "debug", "log", "ok", "warn", "err", "info", "die",
     # redact
     "redact", "redact_data",
     # stage

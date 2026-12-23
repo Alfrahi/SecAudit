@@ -1054,6 +1054,115 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
         self.assertEqual(A.main(["clean", "--apk", str(apk), "--yes"]), 0)
         self.assertFalse((pkg_dir / "apktool").exists())
 
+    def test_version_flag_prints_version_and_exits_zero(self):
+        expected = f"secaudit {C.package_version()}"
+        for tokens in (["--version"], ["static", "--version"]):
+            with self.subTest(tokens=tokens):
+                out = io.StringIO()
+                with mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as cm:
+                    A.main(tokens)
+                self.assertEqual(cm.exception.code, 0)
+                self.assertEqual(out.getvalue().strip(), expected)
+
+    def test_quiet_verbose_and_log_format_position_independent(self):
+        parser = A.build_parser()
+        defaults = parser.parse_args(["static"])
+        self.assertFalse(defaults.quiet)
+        self.assertFalse(defaults.verbose)
+        self.assertIsNone(defaults.log_format)
+
+        for tokens in (
+            ["--quiet", "static"],
+            ["-q", "static"],
+            ["static", "--quiet"],
+            ["static", "-q"],
+            ["--quiet", "mobsf", "status"],
+            ["mobsf", "status", "--quiet"],
+            ["--quiet", "zap", "export"],
+            ["zap", "export", "-q"],
+        ):
+            with self.subTest(tokens=tokens):
+                self.assertTrue(parser.parse_args(tokens).quiet)
+
+        for tokens in (
+            ["--verbose", "static"],
+            ["-v", "static"],
+            ["static", "--verbose"],
+            ["static", "-v"],
+            ["--verbose", "start", "zap"],
+            ["start", "zap", "-v"],
+        ):
+            with self.subTest(tokens=tokens):
+                self.assertTrue(parser.parse_args(tokens).verbose)
+
+        for tokens in (
+            ["--log-format", "json", "static"],
+            ["static", "--log-format", "json"],
+            ["--log-format", "json", "mobsf", "status"],
+            ["mobsf", "status", "--log-format", "json"],
+        ):
+            with self.subTest(tokens=tokens):
+                self.assertEqual(parser.parse_args(tokens).log_format, "json")
+
+    def test_quiet_and_verbose_mutually_exclusive(self):
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), self.assertRaises(SystemExit) as cm:
+            A.main(["--quiet", "--verbose", "clean", "--yes"])
+        self.assertEqual(cm.exception.code, 2)
+        self.assertIn("cannot be used together", err.getvalue())
+
+    def test_log_format_json_and_quiet_dispatch_restore_state(self):
+        apk = self.root / "sample.apk"
+        apk.write_bytes(b"PK")
+        before_fmt = C.get_log_format()
+        before_verb = C.get_verbosity()
+
+        out_json = io.StringIO()
+        with mock.patch("sys.stdout", out_json):
+            self.assertEqual(A.main(["--log-format", "json", "clean", "--apk", str(apk), "--yes"]), 0)
+        recs = [json.loads(line) for line in out_json.getvalue().splitlines()]
+        self.assertTrue(any(r["level"] == "log" and "command: clean" in r["msg"] for r in recs))
+        self.assertFalse(any(r["level"] == "debug" for r in recs))
+        self.assertEqual(C.get_log_format(), before_fmt)
+        self.assertEqual(C.get_verbosity(), before_verb)
+
+        out_quiet = io.StringIO()
+        with mock.patch("sys.stdout", out_quiet):
+            self.assertEqual(A.main(["-q", "--log-format", "json", "clean", "--apk", str(apk), "--yes"]), 0)
+        quiet_recs = [json.loads(line) for line in out_quiet.getvalue().splitlines()]
+        self.assertFalse(any(r["level"] in ("log", "info", "ok", "debug") for r in quiet_recs))
+        self.assertEqual(C.get_verbosity(), before_verb)
+
+        out_verbose = io.StringIO()
+        with mock.patch("sys.stdout", out_verbose):
+            self.assertEqual(A.main(["-v", "--log-format", "json", "clean", "--apk", str(apk), "--yes"]), 0)
+        verb_recs = [json.loads(line) for line in out_verbose.getvalue().splitlines()]
+        self.assertTrue(any(r["level"] == "debug" and r["module"] == "cli" for r in verb_recs))
+        self.assertEqual(C.get_verbosity(), before_verb)
+
+    def test_pyproject_console_script_entry_point(self):
+        import subprocess
+        import tomllib
+
+        pyproject = tomllib.loads((Path(C.ROOT) / "pyproject.toml").read_text(encoding="utf-8"))
+        target = pyproject["project"]["scripts"]["sec-audit"]
+        self.assertEqual(target, "audit.audit:main")
+        mod_name, attr_name = target.split(":", 1)
+        code = (
+            f"import importlib; "
+            f"fn = getattr(importlib.import_module({mod_name!r}), {attr_name!r}); "
+            f"assert callable(fn); fn(['--version'])"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(C.ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), f"secaudit {C.package_version()}")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,7 +46,9 @@ import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_AUDIT_DIR = str(Path(__file__).resolve().parent)
+if _AUDIT_DIR not in sys.path:
+    sys.path.insert(0, _AUDIT_DIR)
 
 from lib import common as C  # noqa: E402
 # The uniform stage contract and pipeline registry. Imported at module level
@@ -66,18 +68,36 @@ def build_parser() -> argparse.ArgumentParser:
     # *before* the command; SUPPRESS leaves the attribute unset unless the
     # option actually followed the command, which makes the globals
     # position-independent at every command depth.
+    ver_str = f"secaudit {C.package_version()}"
     common_p = argparse.ArgumentParser(add_help=False)
+    common_p.add_argument("--version", action="version", version=ver_str)
     common_p.add_argument("--config", help="path to config.json", default=None)
     common_p.add_argument("--work-dir", help="override work directory path", default=None)
     common_p.add_argument("--reports-dir", help="override reports directory path", default=None)
     common_p.add_argument("--strict", action="store_true", help="exit with status 2 if any stage cannot run")
+    common_p.add_argument("--quiet", "-q", action="store_true",
+                          help="suppress info, log, and ok messages; keep warnings and errors")
+    common_p.add_argument("--verbose", "-v", action="store_true",
+                          help="enable debug log output")
+    common_p.add_argument("--log-format", choices=["text", "json"], default=None,
+                          help="log output format: text (default) or json (JSON lines; env: SECAUDIT_LOG_FORMAT)")
 
     common_p_sub = argparse.ArgumentParser(add_help=False)
+    common_p_sub.add_argument("--version", action="version", version=ver_str)
     common_p_sub.add_argument("--config", help="path to config.json", default=argparse.SUPPRESS)
     common_p_sub.add_argument("--work-dir", help="override work directory path", default=argparse.SUPPRESS)
     common_p_sub.add_argument("--reports-dir", help="override reports directory path", default=argparse.SUPPRESS)
     common_p_sub.add_argument("--strict", action="store_true",
                               help="exit with status 2 if any stage cannot run",
+                              default=argparse.SUPPRESS)
+    common_p_sub.add_argument("--quiet", "-q", action="store_true",
+                              help="suppress info, log, and ok messages; keep warnings and errors",
+                              default=argparse.SUPPRESS)
+    common_p_sub.add_argument("--verbose", "-v", action="store_true",
+                              help="enable debug log output",
+                              default=argparse.SUPPRESS)
+    common_p_sub.add_argument("--log-format", choices=["text", "json"],
+                              help="log output format: text (default) or json (JSON lines; env: SECAUDIT_LOG_FORMAT)",
                               default=argparse.SUPPRESS)
 
     p = argparse.ArgumentParser(
@@ -1351,6 +1371,24 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    log_fmt_arg = getattr(args, "log_format", None)
+    prev_log_fmt = C.set_log_format(log_fmt_arg) if log_fmt_arg is not None else None
+    prev_verbosity = C.get_verbosity()
+    try:
+        return _main_impl(args)
+    finally:
+        if log_fmt_arg is not None:
+            C.set_log_format(prev_log_fmt)
+        C.set_verbosity(prev_verbosity)
+
+
+def _main_impl(args) -> int:
+    if getattr(args, "quiet", False) and getattr(args, "verbose", False):
+        C.die("--quiet and --verbose cannot be used together")
+    if getattr(args, "quiet", False):
+        C.set_verbosity(C.LOG_QUIET)
+    elif getattr(args, "verbose", False):
+        C.set_verbosity(C.LOG_VERBOSE)
     _validate_cli_args(args)
     prior_config = dict(C.CONFIG)
     cfg = C.load_config()
@@ -1384,6 +1422,7 @@ def main(argv=None) -> int:
             C.die(str(exc))
     C.CONFIG = cfg
     C.log(f"SecAudit | command: {args.cmd}")
+    C.debug(f"log_format={C.get_log_format()} verbosity={C.get_verbosity()}", module="cli")
 
     apks = list(targets(args))
     # `start <service>`, `mobsf {start,stop,status}` and `zap ...` run without APKs

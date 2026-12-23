@@ -1573,6 +1573,101 @@ class TestConsistentLogging(unittest.TestCase):
         self.assertEqual(cm.exception.code, 3)
         self.assertEqual(err.getvalue().strip(), "[x] FATAL: bad input")
 
+    def test_json_log_format_emits_valid_jsonl_and_sanitizes_controls(self):
+        out = io.StringIO()
+        err = io.StringIO()
+        prev_fmt = C.set_log_format("json")
+        prev_verb = C.set_verbosity(C.LOG_VERBOSE)
+        try:
+            with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+                 mock.patch("sys.stdout", out), \
+                 mock.patch("sys.stderr", err):
+                C.debug("dbg detail", module="cli")
+                C.info("note", module="static")
+                C.log("starting")
+                C.ok("done")
+                C.warn("line1\n[ok] forged\r\x1b[31mred", module="sta\x1b[31mtic\r\n")
+                C.err("boom\x00here", module="mobsf")
+        finally:
+            C.set_log_format(prev_fmt)
+            C.set_verbosity(prev_verb)
+
+        out_lines = out.getvalue().splitlines()
+        err_lines = err.getvalue().splitlines()
+        self.assertEqual(len(out_lines), 5, out_lines)
+        self.assertEqual(len(err_lines), 1, err_lines)
+        self.assertNotIn("\x1b", out.getvalue())
+        self.assertNotIn("\x00", err.getvalue())
+
+        records = [json.loads(line) for line in out_lines]
+        self.assertEqual(
+            [r["level"] for r in records],
+            ["debug", "info", "log", "ok", "warn"],
+        )
+        for rec in records:
+            self.assertEqual(set(rec.keys()), {"ts", "level", "module", "msg"})
+            self.assertRegex(rec["ts"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(records[0]["module"], "cli")
+        self.assertEqual(records[4]["module"], "static")
+        self.assertIn("\\n[ok] forged\\r", records[4]["msg"])
+        self.assertIn("\\x1b[31mred", records[4]["msg"])
+
+        err_rec = json.loads(err_lines[0])
+        self.assertEqual(err_rec["level"], "error")
+        self.assertEqual(err_rec["module"], "mobsf")
+        self.assertEqual(err_rec["msg"], "boom\\x00here")
+
+    def test_log_format_env_var_and_override_precedence(self):
+        prev_fmt = C.set_log_format(None)
+        try:
+            with mock.patch.dict(os.environ, {"SECAUDIT_LOG_FORMAT": "json"}):
+                self.assertEqual(C.get_log_format(), "json")
+                out = io.StringIO()
+                with mock.patch("sys.stdout", out):
+                    C.info("via env")
+                self.assertEqual(json.loads(out.getvalue())["msg"], "via env")
+
+                C.set_log_format("text")
+                self.assertEqual(C.get_log_format(), "text")
+                out_text = io.StringIO()
+                with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+                     mock.patch("sys.stdout", out_text):
+                    C.info("via override")
+                self.assertEqual(out_text.getvalue().strip(), "[i] via override")
+
+            with self.assertRaises(ValueError):
+                C.set_log_format("xml")
+        finally:
+            C.set_log_format(prev_fmt)
+
+    def test_verbosity_quiet_and_verbose_filtering(self):
+        prev_fmt = C.set_log_format("text")
+        prev_verb = C.get_verbosity()
+        try:
+            for level, expected_out, expected_err in (
+                (C.LOG_NORMAL, ["[i] i", "[+] l", "[ok] o", "[!] w"], ["[x] e"]),
+                (C.LOG_QUIET, ["[!] w"], ["[x] e"]),
+                (C.LOG_VERBOSE, ["[d] d", "[i] i", "[+] l", "[ok] o", "[!] w"], ["[x] e"]),
+            ):
+                with self.subTest(level=level):
+                    C.set_verbosity(level)
+                    out = io.StringIO()
+                    err = io.StringIO()
+                    with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+                         mock.patch("sys.stdout", out), \
+                         mock.patch("sys.stderr", err):
+                        C.debug("d")
+                        C.info("i")
+                        C.log("l")
+                        C.ok("o")
+                        C.warn("w")
+                        C.err("e")
+                    self.assertEqual(out.getvalue().splitlines(), expected_out)
+                    self.assertEqual(err.getvalue().splitlines(), expected_err)
+        finally:
+            C.set_log_format(prev_fmt)
+            C.set_verbosity(prev_verb)
+
 
 class TestSortingHelpers(unittest.TestCase):
     def test_finding_sort_key_orders_severity_confidence_rule_location(self):

@@ -21,6 +21,9 @@ dependencies = [
     "websockets==13.1",
 ]
 
+[project.scripts]
+sec-audit = "audit.audit:main"
+
 [project.optional-dependencies]
 test = [
     "iniconfig==2.3.1",
