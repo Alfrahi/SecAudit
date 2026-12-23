@@ -1,0 +1,235 @@
+{
+  "package": "com.secaudit.synthetic.realworld.clean",
+  "notes": "Realistic hard-negative controls exercising Javadoc comments, parameterized queries, canonical path guards, validated deep links, split safe builders, and non-exported key helpers.",
+  "rules": {
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "expected": "silent",
+      "reason": "Biometric authentication uses CryptoObject without device credential fallback."
+    },
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "silent",
+      "reason": "BiometricPrompt.authenticate binds a CryptoObject in both Java and Kotlin."
+    },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "expected": "silent",
+      "reason": "Exported activity validates deep-link scheme and host allowlist and never feeds extras to a dangerous sink."
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "expected": "silent",
+      "reason": "SafeDocumentProvider is non-exported and enforces canonical path containment."
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "expected": "silent",
+      "reason": "PendingIntent uses an explicit target and FLAG_IMMUTABLE via a class constant."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "expected": "silent",
+      "reason": "SafeKeyActivity generates keys via KeyGenerator/SecureRandom; SafeDocumentProvider.wrapServerKey is non-exported and consumes a method parameter."
+    },
+    "CODE-DESERIALIZE": {
+      "expected": "silent",
+      "reason": "ObjectInputStream only appears in a Javadoc comment."
+    },
+    "CODE-ZIP-SLIP": {
+      "expected": "silent",
+      "reason": "Archive extraction checks canonical path against destDir + File.separator and throws SecurityException."
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "expected": "silent",
+      "reason": "No static attestation challenge configured."
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "expected": "silent",
+      "reason": "Split KeyGenParameterSpec.Builder sets setInvalidatedByBiometricEnrollment(true)."
+    },
+    "CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "AES/ECB/PKCS5Padding appears only inside a Javadoc comment; live cipher uses AES/GCM/NoPadding."
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "expected": "silent",
+      "reason": "new Random() appears only in Javadoc; Math.random() is used for UI shimmer offset; nonces use SecureRandom."
+    },
+    "CRYPTO-KEYSTORE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "reason": "SafeDocumentProvider.wrapServerKey wraps a server-derived byte[] parameter directly in SecretKeySpec without AndroidKeyStore.",
+      "severity": "high"
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "expected": "silent",
+      "reason": "Split KeyGenParameterSpec.Builder enables setUserAuthenticationRequired(true)."
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+      "expected": "silent",
+      "reason": "PBEKeySpec uses 600_000 iterations."
+    },
+    "CRYPTO-NOIV": {
+      "confidence": "potential",
+      "expected": "fire",
+      "reason": "Heuristic reminder on Cipher.getInstance(\"AES/GCM/NoPadding\") even though GCMParameterSpec is passed on the following line.",
+      "severity": "info"
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+      "expected": "silent",
+      "reason": "SecureRandom is never seeded with a constant."
+    },
+    "CRYPTO-RSA-PKCS1": {
+      "expected": "silent",
+      "reason": "No RSA PKCS1 padding used."
+    },
+    "CRYPTO-TIMING-COMPARE": {
+      "expected": "silent",
+      "reason": "Digest comparison uses constant-time MessageDigest.isEqual."
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "expected": "silent",
+      "reason": "No weak EC curve requested."
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "expected": "silent",
+      "reason": "No weak RSA key size requested."
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "expected": "silent",
+      "reason": "ClipData marks non-OTP content with EXTRA_IS_SENSITIVE=true."
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "confidence": "potential",
+      "expected": "fire",
+      "reason": "Exported SafeKeyActivity reads the account_label string extra and the typed target parcelable extra from launch intents.",
+      "severity": "medium"
+    },
+    "IPC-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Forwarded intent checks resolveActivity and matches local package name."
+    },
+    "IPC-PENDING-MUTABLE": {
+      "expected": "silent",
+      "reason": "FLAG_MUTABLE appears only in Javadoc; live call uses FLAG_IMMUTABLE."
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "expected": "silent",
+      "reason": "openFile validates canonical path prefix with File.separator and throws SecurityException."
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "expected": "silent",
+      "reason": "registerReceiver passes Context.RECEIVER_NOT_EXPORTED via a local variable."
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+      "expected": "silent",
+      "reason": "Uses typed getParcelableExtra(\"target\", Intent.class)."
+    },
+    "LOG-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Log calls only record benign workspace profile labels and static status messages."
+    },
+    "MANIFEST-DEEPLINK": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "MANIFEST-PINNING": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "NET-HOSTNAME": {
+      "expected": "silent",
+      "reason": "AllowAllHostnameVerifier appears only in a Javadoc comment."
+    },
+    "NET-TLS-VERSION": {
+      "expected": "silent",
+      "reason": "TLSv1 appears only in a Javadoc comment."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "expected": "silent",
+      "reason": "No weak TLS cipher suites configured."
+    },
+    "PLAT-DEEPLINK-UNVALIDATED": {
+      "expected": "silent",
+      "reason": "Deep-link URI checks both https scheme and exact host allowlist."
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Notification explicitly uses VISIBILITY_PRIVATE."
+    },
+    "PLAT-SCREEN-PROTECTION": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Clipboard entry sets EXTRA_IS_SENSITIVE=true."
+    },
+    "STORE-ENCRYPTED-DB": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "STORE-MODE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "reason": "MODE_WORLD_READABLE appears solely in a Javadoc comment and is downgraded to comment_only info/potential by the scanner.",
+      "severity": "info"
+    },
+    "STORE-SQLI": {
+      "expected": "silent",
+      "reason": "Multi-line SQL query uses '?' placeholder and selectionArgs array."
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "expected": "silent",
+      "reason": "Kotlin call passes explicit cryptKey to MMKV.mmkvWithID."
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "expected": "silent",
+      "reason": "No unencrypted Realm configuration used."
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "expected": "silent",
+      "reason": "Kotlin Room builder attaches SQLCipher SupportFactory inside apply {} block."
+    },
+    "WEB-CONTENT-ACCESS": {
+      "expected": "silent",
+      "reason": "No untrusted origin loads or explicit setAllowContentAccess(true)."
+    },
+    "WEB-EVALUATE-JS": {
+      "expected": "silent",
+      "reason": "No evaluateJavascript calls."
+    },
+    "WEB-FILE-ACCESS": {
+      "expected": "silent",
+      "reason": "WebSettings disables file access explicitly."
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "expected": "silent",
+      "reason": "onReceivedHttpAuthRequest calls handler.cancel()."
+    },
+    "WEB-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "shouldOverrideUrlLoading enforces exact host allowlist."
+    },
+    "WEB-INTENT-SCHEME": {
+      "expected": "silent",
+      "reason": "Intent.parseUri adds CATEGORY_BROWSABLE and clears component and selector."
+    },
+    "WEB-JS-ENABLED": {
+      "expected": "silent",
+      "reason": "WebSettings disables JavaScript explicitly."
+    },
+    "WEB-MIXED-CONTENT": {
+      "expected": "silent",
+      "reason": "WebSettings sets MIXED_CONTENT_NEVER_ALLOW."
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+      "expected": "silent",
+      "reason": "WebSettings keeps safe browsing enabled."
+    }
+  }
+}

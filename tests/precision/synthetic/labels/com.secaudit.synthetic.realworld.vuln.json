@@ -1,0 +1,236 @@
+{
+  "package": "com.secaudit.synthetic.realworld.vuln",
+  "notes": "Realistic multi-line and helper-variable vulnerable cases including exported key/IV flow provenance (CHAIN-UNTRUSTED-KEY-MATERIAL).",
+  "rules": {
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "confidence": "potential",
+      "expected": "fire",
+      "reason": "Exported AccountBridgeActivity passes getIntent().getStringExtra(\"next_uri\") directly into Intent.parseUri.",
+      "severity": "medium"
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "confidence": "potential",
+      "expected": "fire",
+      "reason": "Exported SyncKeyService reads session_iv via getByteArrayExtra into a helper variable passed to multi-line GCMParameterSpec.",
+      "severity": "medium"
+    },
+    "CODE-DESERIALIZE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CODE-ZIP-SLIP": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "CRYPTO-ECB": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CRYPTO-KEYSTORE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CRYPTO-RSA-PKCS1": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "low"
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "LOG-SENSITIVE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "MANIFEST-AUTOVERIFY": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "MANIFEST-DEEPLINK": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "MANIFEST-EXPORTED-NO-PERM": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": [
+        "high",
+        "medium"
+      ]
+    },
+    "MANIFEST-EXPORTED-PROVIDER-PATH": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "MANIFEST-PINNING": {
+      "confidence": "confirmed",
+      "expected": "fire",
+      "severity": "info"
+    },
+    "NET-HOSTNAME": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "critical"
+    },
+    "NET-TLS-VERSION": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "STORE-SQLI": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "high"
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "WEB-CONTENT-ACCESS": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "low"
+    },
+    "WEB-EVALUATE-JS": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "WEB-INTENT-REDIRECT": {
+      "confidence": "potential",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "WEB-INTENT-SCHEME": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "medium"
+    },
+    "WEB-MIXED-CONTENT": {
+      "confidence": "likely",
+      "expected": "fire",
+      "severity": "medium"
+    }
+  }
+}

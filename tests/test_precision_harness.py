@@ -295,10 +295,20 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(ov["unasserted_rules"], 0)
         self.assertEqual(ov["rule_coverage"], 1.0)
         self.assertEqual(report["unasserted_rule_ids"], [])
-        self.assertGreaterEqual(ov["rules_with_positive_coverage"], 48)
+        self.assertGreaterEqual(ov["rules_with_positive_coverage"], 50)
+        self.assertEqual(ov["negative_only_rules"], ov["asserted_rules"] - ov["rules_with_positive_coverage"])
+        self.assertAlmostEqual(
+            ov["positive_rule_coverage"],
+            round(ov["rules_with_positive_coverage"] / ov["active_rules_total"], 4),
+        )
 
         ok, msg = PH.check_or_write_baseline(report, thresh, write=False)
         self.assertTrue(ok, msg)
+
+        baseline_md = PH.BASELINE_REPORT_PATH.read_text(encoding="utf-8")
+        self.assertIn("**Positively Asserted Rules:** 50/164 (30.5%)", baseline_md)
+        self.assertIn("**Negative-Only Rules:** 114", baseline_md)
+        self.assertIn("`n/a` in per-rule metrics denotes negative-only coverage", baseline_md)
 
         with tempfile.TemporaryDirectory() as td:
             tmp_base = Path(td) / "BASELINE.md"
@@ -401,13 +411,16 @@ class TestPrecisionHarness(unittest.TestCase):
         report, (passed, failures) = PH.run_synthetic_harness()
         self.assertTrue(passed, failures)
         overall = report["overall"]
-        self.assertEqual(overall["fixtures"], 7)
+        self.assertEqual(overall["fixtures"], 9)
         self.assertEqual(overall["fp"], 0)
         self.assertEqual(overall["fn"], 0)
         self.assertEqual(overall["mismatches"], 0)
         self.assertEqual(overall["unlabelled_findings"], 0)
         self.assertEqual(overall["precision"], 1.0)
         self.assertEqual(overall["recall"], 1.0)
+        self.assertEqual(overall["rules_with_positive_coverage"], 155)
+        self.assertEqual(overall["negative_only_rules"], 21)
+        self.assertEqual(overall["positive_rule_coverage"], 0.8289)
 
         by_rule = report["by_rule"]
         for rid in PH.HIGH_RISK_TP_RULES:
@@ -442,21 +455,29 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(rc_syn, 0)
         payload_syn = json.loads(out_syn.getvalue())
         self.assertTrue(payload_syn["thresholds"]["passed"])
-        self.assertEqual(payload_syn["overall"]["fixtures"], 7)
+        self.assertEqual(payload_syn["overall"]["fixtures"], 9)
 
         out_all = io.StringIO()
         with mock.patch("sys.stdout", out_all):
-            rc_all = PH.main(["--strict", "--include-synthetic", "--min-rule-coverage", "1.0", "--format", "json"])
+            rc_all = PH.main([
+                "--strict",
+                "--include-synthetic",
+                "--min-rule-coverage", "1.0",
+                "--min-positive-rule-coverage", "1.0",
+                "--format", "json",
+            ])
         self.assertEqual(rc_all, 0)
         payload_all = json.loads(out_all.getvalue())
         self.assertTrue(payload_all["thresholds"]["passed"])
-        self.assertEqual(payload_all["overall"]["fixtures"], 11)
+        self.assertEqual(payload_all["overall"]["fixtures"], 13)
         self.assertEqual(payload_all["overall"]["fp"], 0)
         self.assertEqual(payload_all["overall"]["fn"], 0)
         self.assertEqual(payload_all["overall"]["mismatches"], 0)
         self.assertEqual(payload_all["overall"]["unlabelled_findings"], 0)
         self.assertEqual(payload_all["overall"]["rule_coverage"], 1.0)
-        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 186)
+        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 187)
+        self.assertEqual(payload_all["overall"]["negative_only_rules"], 0)
+        self.assertEqual(payload_all["overall"]["positive_rule_coverage"], 1.0)
 
         # Required TP/TN rule thresholds catch zero-TP or zero-TN rules explicitly.
         base_rep, _ = PH.run_harness()
@@ -521,9 +542,11 @@ class TestPrecisionHarness(unittest.TestCase):
         payload_merged = json.loads(out_merged.getvalue())
         self.assertTrue(payload_merged["thresholds"]["passed"])
         ov_merged = payload_merged["overall"]
-        self.assertEqual(ov_merged["fixtures"], 14)
+        self.assertEqual(ov_merged["fixtures"], 16)
         self.assertEqual(ov_merged["active_rules_total"], 231)
-        self.assertEqual(ov_merged["rules_with_positive_coverage"], 230)
+        self.assertEqual(ov_merged["rules_with_positive_coverage"], 231)
+        self.assertEqual(ov_merged["negative_only_rules"], 0)
+        self.assertEqual(ov_merged["positive_rule_coverage"], 1.0)
         self.assertEqual(ov_merged["unlabelled_findings"], 0)
 
     def test_surface_recall_obfuscated_parity_and_cross_engine_merge(self):
@@ -558,3 +581,92 @@ class TestPrecisionHarness(unittest.TestCase):
         fx_eval = PH.evaluate_fixture({"package": "com.example", "rules": {"NET-CLEARTEXT": {"expected": "fire", "confidence": ["likely"], "severity": ["high"]}}}, merged)
         self.assertEqual(fx_eval["tp"], 1)
         self.assertEqual(fx_eval["mismatches"], [])
+
+    def test_positive_and_negative_only_summary_metrics_and_floor(self):
+        expectations = {
+            "com.app": PH.validate_expectation({
+                "package": "com.app",
+                "rules": {
+                    "CRYPTO-ECB": {"expected": "fire"},
+                    "CRYPTO-LEGACY": {"expected": "silent"},
+                    "EXTRA-OUTSIDE-KNOWN": {"expected": "fire"},
+                },
+            })
+        }
+        findings = {"com.app": [{"rule_id": "CRYPTO-ECB"}, {"rule_id": "EXTRA-OUTSIDE-KNOWN"}]}
+        rep = PH.evaluate_corpus(expectations, findings, known_rules={"CRYPTO-ECB", "CRYPTO-LEGACY"})
+        ov = rep["overall"]
+        self.assertEqual(ov["active_rules_total"], 2)
+        self.assertEqual(ov["asserted_rules"], 2)
+        self.assertEqual(ov["rules_with_positive_coverage"], 1)
+        self.assertEqual(ov["negative_only_rules"], 1)
+        self.assertEqual(ov["positive_rule_coverage"], 0.5)
+
+        md_neg = PH.format_markdown_report(rep, (True, []))
+        self.assertIn("- **Active Rule Coverage:** 2/2 (100.0%)", md_neg)
+        self.assertIn("- **Positively Asserted Rules:** 1/2 (50.0%)", md_neg)
+        self.assertIn("- **Negative-Only Rules:** 1", md_neg)
+        self.assertIn("`n/a` in per-rule metrics denotes negative-only coverage", md_neg)
+
+        ok_low, _ = PH.check_thresholds(rep, {"min_positive_rule_coverage": 0.5})
+        self.assertTrue(ok_low)
+        ok_high, failures = PH.check_thresholds(rep, {"min_positive_rule_coverage": 0.75})
+        self.assertFalse(ok_high)
+        self.assertTrue(any("Positive rule assertion coverage 0.5000" in f for f in failures))
+
+        # When every asserted rule has positive coverage, omit the negative-only n/a note.
+        full_pos_rep = PH.evaluate_corpus(
+            {"com.app": PH.validate_expectation({"package": "com.app", "rules": {"CRYPTO-ECB": {"expected": "fire"}}})},
+            {"com.app": [{"rule_id": "CRYPTO-ECB"}]},
+            known_rules={"CRYPTO-ECB"},
+        )
+        md_full = PH.format_markdown_report(full_pos_rep, (True, []))
+        self.assertIn("- **Positively Asserted Rules:** 1/1 (100.0%)", md_full)
+        self.assertIn("- **Negative-Only Rules:** 0", md_full)
+        self.assertNotIn("`n/a` in per-rule metrics", md_full)
+
+        # Fallback computation for legacy report dicts omitting negative_only_rules/positive_rule_coverage.
+        legacy_rep = copy.deepcopy(rep)
+        del legacy_rep["overall"]["negative_only_rules"]
+        del legacy_rep["overall"]["positive_rule_coverage"]
+        md_legacy = PH.format_markdown_report(legacy_rep, (True, []))
+        self.assertIn("- **Positively Asserted Rules:** 1/2 (50.0%)", md_legacy)
+        self.assertIn("- **Negative-Only Rules:** 1", md_legacy)
+        ok_legacy, _ = PH.check_thresholds(legacy_rep, {"min_positive_rule_coverage": 0.75})
+        self.assertFalse(ok_legacy)
+
+        # Legacy fallback rounds consistently with evaluate_corpus and never divides by zero.
+        rounding_rep = {
+            "overall": {
+                "fixtures": 1,
+                "labelled_assertions": 3,
+                "tp": 2,
+                "fp": 0,
+                "tn": 1,
+                "fn": 0,
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "mismatches": 0,
+                "unlabelled_findings": 0,
+                "active_rules_total": 3,
+                "asserted_rules": 3,
+                "rule_coverage": 1.0,
+                "rules_with_positive_coverage": 2,
+            },
+            "by_fixture": {},
+            "by_rule": {},
+        }
+        self.assertTrue(PH.check_thresholds(rounding_rep, {"min_positive_rule_coverage": 0.6667})[0])
+
+        malformed_rep = copy.deepcopy(rounding_rep)
+        malformed_rep["overall"]["active_rules_total"] = 0
+        malformed_rep["overall"]["rules_with_positive_coverage"] = 2
+        self.assertIn("**Positively Asserted Rules:** 2/0 (n/a)", PH.format_markdown_report(malformed_rep))
+
+        # CLI enforces --min-positive-rule-coverage against the 4-fixture baseline.
+        cli_out = io.StringIO()
+        with mock.patch("sys.stderr", io.StringIO()), mock.patch("sys.stdout", cli_out):
+            rc_fail = PH.main(["--strict", "--min-positive-rule-coverage", "0.5"])
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("Positive rule assertion coverage", cli_out.getvalue())

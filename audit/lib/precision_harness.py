@@ -29,6 +29,7 @@ DEFAULT_THRESHOLDS: dict[str, float | int] = {
     "max_mismatches": 0,
     "max_unlabelled": 0,
     "min_rule_coverage": 0.0,
+    "min_positive_rule_coverage": 0.0,
 }
 
 
@@ -58,6 +59,7 @@ HIGH_RISK_TP_RULES: tuple[str, ...] = (
     "WEB-HTTPAUTH-PROCEED",
     "CODE-ZIP-SLIP",
     "CODE-DESERIALIZE",
+    "CHAIN-UNTRUSTED-KEY-MATERIAL",
 )
 
 HIGH_RISK_IOS_TP_RULES: tuple[str, ...] = (
@@ -415,7 +417,12 @@ def evaluate_corpus(
     asserted_known = known & set(by_rule)
     unasserted_ids = sorted(known - set(by_rule))
     rule_cov = 1.0 if not known else _safe_div(len(asserted_known), len(known))
-    pos_covered = sum(1 for m in by_rule.values() if (m["tp"] + m["fn"]) > 0)
+    pos_covered = sum(
+        1 for rid in asserted_known
+        if (by_rule[rid]["tp"] + by_rule[rid]["fn"]) > 0
+    )
+    neg_only = len(asserted_known) - pos_covered
+    pos_cov = 1.0 if not known else _safe_div(pos_covered, len(known))
     unlabelled_rules = sorted({
         rid for fx in per_fixture.values() for rid in fx.get("unlabelled_fired", [])
     })
@@ -482,6 +489,8 @@ def evaluate_corpus(
         "unasserted_rules": len(unasserted_ids),
         "rule_coverage": round(rule_cov, 4) if rule_cov is not None else 0.0,
         "rules_with_positive_coverage": pos_covered,
+        "negative_only_rules": neg_only,
+        "positive_rule_coverage": round(pos_cov, 4) if pos_cov is not None else 0.0,
     }
     if obf_parity is not None and obf_parity["recall_vs_baseline"] is not None:
         overall_out["obfuscated_vs_baseline_recall"] = obf_parity["recall_vs_baseline"]
@@ -544,6 +553,16 @@ def check_thresholds(
     max_mismatches = int(cfg["max_mismatches"])
     max_unlabelled = int(cfg.get("max_unlabelled", 0))
     min_rule_coverage = float(cfg.get("min_rule_coverage", 0.0))
+    min_pos_rule_coverage = float(cfg.get("min_positive_rule_coverage", 0.0))
+    pos_rule_cov = overall.get("positive_rule_coverage")
+    if pos_rule_cov is None and "rules_with_positive_coverage" in overall:
+        total_active = int(overall.get("active_rules_total", 0))
+        pos_count = int(overall["rules_with_positive_coverage"])
+        if total_active == 0:
+            pos_rule_cov = 1.0 if pos_count == 0 else None
+        else:
+            raw_pos = _safe_div(min(pos_count, total_active), total_active)
+            pos_rule_cov = round(raw_pos, 4) if raw_pos is not None else 0.0
 
     fp_rules = [rid for rid, rm in sorted(by_rule.items()) if int(rm.get("fp", 0)) > 0]
     fn_rules = [rid for rid, rm in sorted(by_rule.items()) if int(rm.get("fn", 0)) > 0]
@@ -583,6 +602,11 @@ def check_thresholds(
         failures.append(
             f"Active rule assertion coverage {cov_val:.4f} is below threshold {min_rule_coverage:.4f}"
         )
+    if min_pos_rule_coverage > 0.0 and (pos_rule_cov is None or float(pos_rule_cov) < min_pos_rule_coverage):
+        pos_val = float(pos_rule_cov) if pos_rule_cov is not None else 0.0
+        failures.append(
+            f"Positive rule assertion coverage {pos_val:.4f} is below threshold {min_pos_rule_coverage:.4f}"
+        )
 
     missing_tp = _missing_outcome_rules(by_rule, cfg.get("required_tp_rules"), "tp")
     if missing_tp:
@@ -616,6 +640,19 @@ def format_markdown_report(
 ) -> str:
     """Render deterministic markdown summary tables for the precision harness."""
     overall = report["overall"]
+    active_total = int(overall.get("active_rules_total", 0))
+    asserted_total = int(overall.get("asserted_rules", 0))
+    pos_total = int(overall.get("rules_with_positive_coverage", 0))
+    neg_only_total = int(
+        overall.get("negative_only_rules", max(0, asserted_total - pos_total))
+    )
+    pos_cov_val = overall.get("positive_rule_coverage")
+    if pos_cov_val is None:
+        if active_total == 0:
+            pos_cov_val = 1.0 if pos_total == 0 else None
+        else:
+            pos_cov_val = round(min(pos_total, active_total) / active_total, 4)
+    has_na_recall = any(rm.get("recall") is None for rm in (report.get("by_rule") or {}).values())
     lines = [
         "## Fixture Precision & Recall Harness Report",
         "",
@@ -634,11 +671,20 @@ def format_markdown_report(
             f"**Unlabelled Rule Hits:** {overall['unlabelled_findings']}"
         ),
         (
-            f"- **Active Rule Coverage:** {overall.get('asserted_rules', 0)}/"
-            f"{overall.get('active_rules_total', 0)} ({_fmt_rate(overall.get('rule_coverage'))}) | "
-            f"**Positive-Asserted Rules:** {overall.get('rules_with_positive_coverage', 0)}"
+            f"- **Active Rule Coverage:** {asserted_total}/{active_total} "
+            f"({_fmt_rate(overall.get('rule_coverage'))})"
         ),
+        (
+            f"- **Positively Asserted Rules:** {pos_total}/{active_total} "
+            f"({_fmt_rate(pos_cov_val)})"
+        ),
+        f"- **Negative-Only Rules:** {neg_only_total}",
     ]
+    if neg_only_total > 0 or has_na_recall:
+        lines.append(
+            "- **Recall Note:** `n/a` in per-rule metrics denotes negative-only coverage "
+            "(no expected-fire assertion), not 100% recall."
+        )
 
     if threshold_result is not None:
         passed, reasons = threshold_result
@@ -1158,6 +1204,11 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_THRESHOLDS["min_rule_coverage"],
     )
     parser.add_argument(
+        "--min-positive-rule-coverage",
+        type=float,
+        default=DEFAULT_THRESHOLDS["min_positive_rule_coverage"],
+    )
+    parser.add_argument(
         "--write-baseline",
         action="store_true",
         help="Write rendered baseline report to tests/precision/BASELINE.md",
@@ -1314,6 +1365,7 @@ def main(argv: list[str] | None = None) -> int:
         "max_mismatches": args.max_mismatches,
         "max_unlabelled": args.max_unlabelled,
         "min_rule_coverage": args.min_rule_coverage,
+        "min_positive_rule_coverage": args.min_positive_rule_coverage,
     }
     occurrence_report: dict[str, Any] | None = None
     occurrence_gate_result: tuple[bool, list[str]] | None = None

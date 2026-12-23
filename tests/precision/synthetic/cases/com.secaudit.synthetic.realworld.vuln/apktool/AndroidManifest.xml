@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.secaudit.synthetic.realworld.vuln">
+
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <application
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:label="RealworldVuln">
+        <activity
+            android:name=".KeyImportActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="keys.example.org" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".AccountBridgeActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <service
+            android:name=".SyncKeyService"
+            android:exported="true" />
+        <provider
+            android:name=".DocumentExportProvider"
+            android:authorities="com.secaudit.synthetic.realworld.vuln.docs"
+            android:exported="true"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

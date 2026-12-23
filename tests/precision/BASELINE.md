@@ -5,7 +5,10 @@
 - **Counts:** TP=119, FP=0, TN=289, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
-- **Active Rule Coverage:** 164/164 (100.0%) | **Positive-Asserted Rules:** 50
+- **Active Rule Coverage:** 164/164 (100.0%)
+- **Positively Asserted Rules:** 50/164 (30.5%)
+- **Negative-Only Rules:** 114
+- **Recall Note:** `n/a` in per-rule metrics denotes negative-only coverage (no expected-fire assertion), not 100% recall.
 - **Threshold Status:** PASS
 
 ### Per-Fixture Summary
