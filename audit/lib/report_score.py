@@ -62,9 +62,15 @@ def _rule_occurrences_section(findings: list[dict]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _merge_into(dst: dict, src: dict, cfg: C.Config | dict | None = None) -> None:
-    """Merge a duplicate finding into dst, keeping the strongest attributes."""
-    CORR.merge_into(dst, src, cfg=cfg, promote_confidence=True)
+def _merge_into(
+    dst: dict,
+    src: dict,
+    cfg: C.Config | dict | None = None,
+    *,
+    promote_confidence: bool = False,
+) -> None:
+    """Merge a duplicate finding into dst without elevating confidence by default."""
+    CORR.merge_into(dst, src, cfg=cfg, promote_confidence=promote_confidence)
 
 
 def _merge_duplicates(
@@ -72,7 +78,7 @@ def _merge_duplicates(
     cfg: C.Config | dict | None = None,
     log_summary: bool = True,
     *,
-    promote_confidence: bool = True,
+    promote_confidence: bool = False,
 ) -> list[dict]:
     """Canonicalise rule IDs and merge cross-engine duplicates via correlate module."""
     return CORR.correlate_findings(

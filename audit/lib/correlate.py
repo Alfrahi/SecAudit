@@ -519,9 +519,12 @@ def merge_into(
                 dst["note"] = f"{dst['note']}; {src['note']}"
         else:
             dst["note"] = src["note"]
-    if src.get("cvss") is not None and not mobsf_cross_file:
-        if dst.get("cvss") is None or float(src["cvss"]) > float(dst["cvss"]):
-            dst["cvss"] = src["cvss"]
+    if not mobsf_cross_file:
+        src_cvss = SC.normalize_cvss(src.get("cvss"))
+        if src_cvss is not None:
+            dst_cvss = SC.normalize_cvss(dst.get("cvss"))
+            if dst_cvss is None or src_cvss > dst_cvss:
+                dst["cvss"] = src_cvss
 
     aliases_set = set(dst.get("aliases") or [])
     aliases_set.update(src.get("aliases") or [])
@@ -553,7 +556,7 @@ def merge_into(
     if not mobsf_cross_file:
         if not dst.get("evidence") and src.get("evidence"):
             dst["evidence"] = src["evidence"]
-        for key in ("location", "snippet", "cvss", "cve", "dependency"):
+        for key in ("location", "snippet", "cve", "dependency"):
             if not dst.get(key) and src.get(key):
                 dst[key] = src[key]
 

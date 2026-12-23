@@ -120,13 +120,50 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         finding = merged[0]
         self.assertEqual(finding["rule_id"], "CRYPTO-ECB")
         self.assertEqual(set(finding["sources"]), {"static", "dynamic"})
-        self.assertEqual(finding["confidence"], "confirmed")
+        self.assertEqual(finding["confidence"], "likely")
         self.assertTrue(finding["evidence"])
         self.assertIn("DYN-CRYPTO-ECB", finding["also_reported_as"])
         locations = {ln.get("file") for ln in finding.get("locations", [])
                      if isinstance(ln, dict)}
         self.assertIn("Crypto.java", locations)
         self.assertIn("runtime", locations)
+
+    def test_merge_helpers_default_to_not_promoting_confidence(self):
+        dst = {
+            "rule_id": "CRYPTO-ECB", "severity": "high",
+            "confidence": "potential", "evidence": "static ECB",
+            "location": "Crypto.java:12", "source": "static",
+        }
+        src = {
+            "rule_id": "DYN-CRYPTO-ECB", "severity": "high",
+            "confidence": "confirmed", "evidence": "runtime ECB",
+            "location": "runtime", "source": "dynamic",
+        }
+        R._merge_into(dst, src)
+        self.assertEqual(dst["confidence"], "potential")
+
+        R._merge_into(dst, src, promote_confidence=True)
+        self.assertEqual(dst["confidence"], "confirmed")
+
+        findings = [
+            {
+                "rule_id": "CRYPTO-ECB", "severity": "high",
+                "confidence": "likely", "evidence": "static ECB",
+                "location": "Crypto.java:12", "source": "static",
+            },
+            {
+                "rule_id": "DYN-CRYPTO-ECB", "severity": "high",
+                "confidence": "confirmed", "evidence": "runtime ECB",
+                "location": "runtime", "source": "dynamic",
+            },
+        ]
+        merged_default = R._merge_duplicates([dict(f) for f in findings])
+        self.assertEqual(merged_default[0]["confidence"], "likely")
+
+        merged_promoted = R._merge_duplicates(
+            [dict(f) for f in findings], promote_confidence=True
+        )
+        self.assertEqual(merged_promoted[0]["confidence"], "confirmed")
 
     def test_report_block_renders_impact(self):
         block = R._block({

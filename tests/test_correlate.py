@@ -2362,6 +2362,43 @@ class TestCorrelationReportRendering(unittest.TestCase):
             self.assertEqual(len(res), 1)
             self.assertEqual(sorted(res[0]["sources"]), ["flowdroid", "static"])
 
+    def test_merge_into_handles_malformed_cvss_safely(self):
+        def _base(cvss_val):
+            return {
+                "rule_id": "SCA-CVE",
+                "title": "Dependency vulnerability",
+                "severity": "high",
+                "confidence": "likely",
+                "source": "sca",
+                "sources": ["sca"],
+                "location": "build.gradle",
+                "cvss": cvss_val,
+            }
+
+        for bad in ("N/A", "", True, float("nan"), float("inf"), -1.0, 11.5, {}):
+            with self.subTest(direction="dst_valid_src_invalid", bad=bad):
+                dst = _base(7.5)
+                CORR.merge_into(dst, _base(bad))
+                self.assertEqual(dst["cvss"], 7.5)
+
+            with self.subTest(direction="dst_zero_src_invalid", bad=bad):
+                dst = _base(0.0)
+                CORR.merge_into(dst, _base(bad))
+                self.assertEqual(dst["cvss"], 0.0)
+
+            with self.subTest(direction="dst_invalid_src_valid", bad=bad):
+                dst = _base(bad)
+                CORR.merge_into(dst, _base("9.8"))
+                self.assertEqual(dst["cvss"], 9.8)
+
+        dst_num = _base(5.0)
+        CORR.merge_into(dst_num, _base("9.8"))
+        self.assertEqual(dst_num["cvss"], 9.8)
+
+        dst_keep = _base(7.5)
+        CORR.merge_into(dst_keep, _base(3.0))
+        self.assertEqual(dst_keep["cvss"], 7.5)
+
 
 if __name__ == "__main__":
     unittest.main()

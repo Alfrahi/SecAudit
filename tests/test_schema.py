@@ -402,3 +402,64 @@ class TestGoldenJsonSchemaCompliance(unittest.TestCase):
                     self.assertRegex(item.get("finding_id", ""), r"^[0-9a-f]{16}$")
                     canonical = SC.Finding.from_v1(item)
                     jsonschema.validate(instance=canonical.to_dict(), schema=schema)
+
+
+class TestCvssNormalization(unittest.TestCase):
+    """Verify strict numeric CVSS parsing and schema normalization."""
+
+    def test_valid_cvss_values(self):
+        cases = [
+            (0, 0.0),
+            (0.0, 0.0),
+            (7.5, 7.5),
+            (10, 10.0),
+            ("0", 0.0),
+            ("9.8", 9.8),
+            (" 4.2 ", 4.2),
+        ]
+        for raw, expected in cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(SC.normalize_cvss(raw), expected)
+
+    def test_invalid_cvss_values_return_none(self):
+        bad_values = [
+            None,
+            "N/A",
+            "",
+            "   ",
+            "1_0",
+            True,
+            False,
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            "nan",
+            "inf",
+            -1.0,
+            11.5,
+            10**400,
+            {},
+            [],
+        ]
+        for bad in bad_values:
+            with self.subTest(bad=bad):
+                self.assertIsNone(SC.normalize_cvss(bad))
+
+    def test_schema_adaptation_normalizes_cvss(self):
+        base = {
+            "rule_id": "SCA-CVE",
+            "title": "Vulnerable dependency",
+            "severity": "high",
+            "masvs": "MASVS-CODE-3",
+            "confidence": "likely",
+            "evidence": "CVE-2026-0001",
+            "location": "build.gradle",
+            "source": "sca",
+        }
+        valid_finding = SC.from_sca({**base, "cvss": "9.8"})
+        self.assertEqual(valid_finding.attributes["cvss"], 9.8)
+        self.assertEqual(valid_finding.to_v1()["cvss"], 9.8)
+
+        invalid_finding = SC.from_sca({**base, "cvss": "N/A"})
+        self.assertIsNone(invalid_finding.attributes["cvss"])
+        self.assertNotIn("cvss", invalid_finding.to_v1())

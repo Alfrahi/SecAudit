@@ -4,6 +4,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
@@ -943,6 +944,34 @@ def derive_runtime_join_key(
     })
 
 
+def normalize_cvss(val: Any) -> float | None:
+    """Parse and validate a numeric CVSS score in ``[0.0, 10.0]``.
+
+    Accepts finite ``int``/``float`` values (excluding ``bool``) and numeric
+    strings without underscore separators. Returns ``None`` for booleans,
+    non-numeric strings, non-finite values, out-of-range numbers, or
+    unsupported container types without raising.
+    """
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        try:
+            num = float(val)
+        except OverflowError:
+            return None
+    elif isinstance(val, str):
+        text = val.strip()
+        if not text or "_" in text:
+            return None
+        try:
+            num = float(text)
+        except ValueError:
+            return None
+    else:
+        return None
+    return num if math.isfinite(num) and 0.0 <= num <= 10.0 else None
+
+
 def _normalize_severity(raw_sev: Any) -> str:
     sev = str(raw_sev or "").strip().lower()
     if sev not in VALID_SEVERITIES:
@@ -1152,7 +1181,7 @@ def _adapt_common(
         "sdk_package": C.redact(str(raw.get("sdk_package") or extra_dict.get("sdk_package") or "")),
         "reachability": C.redact(str(raw.get("reachability") or "unknown")),
         "cve": C.redact_data(raw.get("cve")),
-        "cvss": C.redact_data(raw.get("cvss")),
+        "cvss": normalize_cvss(raw.get("cvss")),
         "dependency": C.redact_data(raw.get("dependency")),
         "version": C.redact_data(raw.get("version")),
     }

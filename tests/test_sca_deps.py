@@ -504,7 +504,7 @@ class TestOsvClient(unittest.TestCase):
                     "aliases": ["CVE-2020-8908"],
                     "source": "sca",
                 }
-                merged = R._merge_duplicates([dc_finding, f])
+                merged = R._merge_duplicates([dc_finding, f], promote_confidence=True)
                 self.assertEqual(len(merged), 1, "real-shape enriched OSV finding must deduplicate with SCA-CVE")
                 self.assertEqual(merged[0]["rule_id"], "SCA-CVE")
                 self.assertEqual(merged[0]["confidence"], "confirmed")
@@ -543,7 +543,7 @@ class TestOsvClient(unittest.TestCase):
             "source": "osv",
         }
 
-        merged = R._merge_duplicates([dc_finding, osv_finding])
+        merged = R._merge_duplicates([dc_finding, osv_finding], promote_confidence=True)
         self.assertEqual(len(merged), 1, "expected duplicate CVE to fold into exactly one finding")
         f = merged[0]
         self.assertEqual(f["rule_id"], "SCA-CVE")
