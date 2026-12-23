@@ -201,6 +201,7 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "sca": {
         "include_dex_fingerprints": (bool,),
+        "reachability": (dict,),
         "osv": (dict,),
     },
     "frida": {
@@ -963,6 +964,12 @@ def default_config() -> dict:
                 "api_key_env": "ZAP_API_KEY"},
         "sca": {
             "include_dex_fingerprints": True,
+            # Conservative dependency reachability evidence for SCA advisories
+            # (bounded reference index over decompiled bytecode; unknown
+            # dominates every ambiguous path).
+            "reachability": {
+                "enabled": True,
+            },
             "osv": {
                 "enabled": False,
                 "url": "https://api.osv.dev/v1/querybatch",

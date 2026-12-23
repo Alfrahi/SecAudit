@@ -1078,6 +1078,43 @@ def _finding_sources(f: dict) -> list[str]:
     return out
 
 
+def _merge_reachability_fields(kept: dict, dup: dict) -> None:
+    """Carry reachability annotations across a duplicate advisory merge.
+
+    Two engines reporting the same advisory normally compute the same
+    verdict for the same component; a disagreement means the two reports
+    resolved to different component identities, and no claim survives that
+    ambiguity (unknown dominates).  A missing verdict is filled in from the
+    duplicate, and the bounded evidence lists are unioned either way.
+    """
+    kept_reach = str(kept.get("reachability") or "").strip()
+    dup_reach = str(dup.get("reachability") or "").strip()
+    if kept_reach and dup_reach and kept_reach != dup_reach:
+        kept.pop("reachability", None)
+        kept.pop("reachability_evidence", None)
+        note = str(kept.get("reachability_annotation") or "").strip()
+        conflict = (
+            "duplicate advisory reports disagree on reachability "
+            f"({kept_reach} vs {dup_reach}); verdict withdrawn"
+        )
+        kept["reachability_annotation"] = f"{note}; {conflict}" if note else f"({conflict})"
+    elif not kept_reach and dup_reach:
+        kept["reachability"] = dup_reach
+
+    if not str(kept.get("reachability_annotation") or "").strip() and dup.get("reachability_annotation"):
+        kept["reachability_annotation"] = dup["reachability_annotation"]
+
+    kept_ev = kept.get("reachability_evidence")
+    dup_ev = dup.get("reachability_evidence")
+    if isinstance(dup_ev, list) and dup_ev:
+        merged_ev = [e for e in (kept_ev if isinstance(kept_ev, list) else []) if isinstance(e, dict)]
+        for item in dup_ev:
+            if isinstance(item, dict) and item not in merged_ev and len(merged_ev) < 6:
+                merged_ev.append(item)
+        if merged_ev:
+            kept["reachability_evidence"] = merged_ev
+
+
 def _merge_cve_finding(kept: dict, dup: dict) -> None:
     """Merge a duplicate advisory report into the kept finding, worst-case wins.
 
@@ -1130,6 +1167,8 @@ def _merge_cve_finding(kept: dict, dup: dict) -> None:
         kept["source"] = "+".join(merged_sources)
         if len(merged_sources) > 1 or isinstance(kept.get("sources"), list) or isinstance(dup.get("sources"), list):
             kept["sources"] = merged_sources
+
+    _merge_reachability_fields(kept, dup)
 
     for field in ("aliases", "cwes", "references"):
         dup_vals = dup.get(field)

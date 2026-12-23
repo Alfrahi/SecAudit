@@ -2679,6 +2679,40 @@ rm -f "$nvd_prop"
   findings report Maven coordinates, distinct groups sharing an artifact name
   never collide; archive-filename reports lacking coordinates still merge on
   matching advisory + version).
+* **Conservative dependency reachability evidence** (`sca.reachability.enabled`,
+  default on): after CVE dedupe the stage annotates every advisory finding with
+  evidence about whether the application's own bytecode ever touches the
+  component — presence and version never become an exploitability claim. The
+  verdicts are a fixed vocabulary:
+  * `reachable_from_app_entry` — a bounded reference path leads from a manifest
+    component class (the static stage's component graph supplies the anchors) to
+    the component's classes; the finding carries the path (`reachability_evidence`:
+    entry point plus the caller→callee reference links with their files).
+  * `referenced` — application code references the component's classes, but no
+    entry-point path was established within the bounded walk (or the component
+    graph was unavailable).
+  * `not_referenced` — the component's classes are present in the decompiled
+    bytecode, nothing outside the component references them, the reference index
+    is complete, and the app shows no dynamic class-loading markers. The negative
+    evidence is a bounded scan record, not a silent absence.
+  * `unknown` — everything else, always with the reason in
+    `reachability_annotation`: reflection or dynamic class-loading markers in app
+    code, a package name that appears only in string constants, a truncated
+    reference index, classes not visible in the decompiled output (obfuscated
+    builds, runtime-loaded archives), a missing/unknown version, or a heuristic
+    native identity (a version banner / ELF `DT_SONAME` — JNI and static native
+    linkage are not resolvable from Java references, and vendor forks/backports
+    stay indistinguishable from the self-reported version).
+  * The scan is fully offline (jadx sources plus the apktool smali tree as a
+    complement; no call-graph engine, no external database) and bounded — caps on
+    files, bytes, edges and walk depth degrade negative verdicts to `unknown`,
+    never the positive ones. Verdicts never change severity, confidence or CVSS,
+    CVE findings are never removed, and findings without the fields (older
+    artefacts, `osv_scanner` output) read as `unknown`. Duplicate-advisory merges
+    carry the verdict across and withdraw it entirely when two reports disagree.
+  * `sca.json` records a `reachability` coverage block (verdict counts, index
+    shape, notes); the report renders the verdict and evidence per finding and
+    summarizes the block as a §1.1 coverage note.
 * **OSV enrichment & offline OSV database (air-gapped CI):**
   * **Offline DB (`sca.osv.offline_db_path`):** set `sca.osv.offline_db_path`
     to a local OSV ecosystem `.zip` dump (`Maven/all.zip`), a directory of
@@ -4222,7 +4256,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3024 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3068 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

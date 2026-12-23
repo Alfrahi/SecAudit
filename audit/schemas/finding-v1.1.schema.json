@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://secaudit.local/schemas/finding-v1.1.schema.json",
   "title": "SecAudit Canonical Finding v1.1",
-  "description": "Strict superset of finding-v1: every finding valid under finding-v1.schema.json remains valid here (schema_version '1.0' is accepted), and four optional semantics fields are declared — finding_kind, verification_state, exploitability, and evidence_quality. Absence of any of them is valid and means 'not recorded'; producers may supply them but are never required to.",
+  "description": "Strict superset of finding-v1: every finding valid under finding-v1.schema.json remains valid here (schema_version '1.0' is accepted), four optional semantics fields are declared — finding_kind, verification_state, exploitability, and evidence_quality — and the optional reachability_evidence array carries bounded call/link records behind a dependency advisory's reachability verdict. Absence of any of them is valid and means 'not recorded'; producers may supply them but are never required to.",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -395,6 +395,24 @@
       }
     },
     "reachability_annotation": { "type": "string" },
+    "reachability_evidence": {
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": {
+          "kind": { "type": "string" },
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "file": { "type": "string" },
+          "class": { "type": "string" },
+          "files_scanned": { "type": "integer", "minimum": 0 },
+          "component_classes": { "type": "integer", "minimum": 0 },
+          "dynamic_loading_markers": { "type": "boolean" },
+          "truncated": { "type": "boolean" }
+        }
+      }
+    },
     "component_reachability": { "type": ["object", "string", "null"] },
     "trust_boundary": { "type": "string" },
     "trust_boundary_annotation": { "type": "string" }

@@ -50,6 +50,9 @@
   },
   "sca": {
     "include_dex_fingerprints": true,
+    "reachability": {
+      "enabled": true
+    },
     "osv": {
       "enabled": false,
       "url": "https://api.osv.dev/v1/querybatch",

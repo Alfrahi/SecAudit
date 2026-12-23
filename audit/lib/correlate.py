@@ -652,7 +652,7 @@ def merge_into(
     if aliases:
         dst["also_reported_as"] = sorted(aliases)
 
-    for field in ("reachability", "reachability_annotation"):
+    for field in ("reachability", "reachability_annotation", "reachability_evidence"):
         if not dst.get(field) and src.get(field):
             dst[field] = src[field]
     if src.get("origin") == "app" and dst.get("origin") == "sdk":

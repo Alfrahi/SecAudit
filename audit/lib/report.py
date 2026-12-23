@@ -344,6 +344,20 @@ def _sca_osv_db_note(db_state: str) -> str:
     return osv_db_partial_state(db_state)
 
 
+def _sca_reachability_note(sca_data: dict | None) -> str:
+    """The dependency-reachability coverage state sca.json self-declares, or ``""``.
+
+    Delegates to the model's owner so the §1.1 note and the annotation
+    vocabulary can never drift apart: a truncated reference index, an
+    exhausted budget or a failed scan qualifies the annotated verdicts.
+    """
+    if not isinstance(sca_data, dict):
+        return ""
+    from .dependency_reachability import reachability_note  # lazy: keeps the facade import graph lean
+
+    return reachability_note(sca_data.get("reachability"))
+
+
 def render_app(apk: Path, include_potential: bool = False,
                cfg: C.Config | dict | None = None,
                fmt: str = "markdown",
@@ -530,6 +544,12 @@ def render_app(apk: Path, include_potential: bool = False,
     osv_db_state = _sca_osv_db_note(db_state)
     if osv_db_state:
         coverage_notes += f"\n\n_Coverage note (SCA): {osv_db_state}._"
+    # Independent of both halves above: the reachability evidence block says
+    # how much of the decompiled bytecode the annotation scan actually read,
+    # so a truncated or unavailable index never reads as proven unreachability.
+    reach_note = _sca_reachability_note(sca_data)
+    if reach_note:
+        coverage_notes += f"\n\n_Coverage note (SCA): {reach_note}._"
     xplat_cov = static_cov.get("crossplatform_scan") if isinstance(static_cov, dict) else None
     if isinstance(xplat_cov, dict):
         scanned_b = int(xplat_cov.get("text_scanned_bytes", 0)) + int(

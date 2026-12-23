@@ -361,6 +361,7 @@ _PRESERVED_V2_OPTIONAL_KEYS: tuple[str, ...] = (
     "merged_evidence",
     "corroboration",
     "reachability_annotation",
+    "reachability_evidence",
     "component_reachability",
     "trust_boundary",
     "trust_boundary_annotation",

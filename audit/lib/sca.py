@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 
 from . import common as C
+from . import dependency_reachability as DR
 from . import osv
 from . import schema as SC
 
@@ -634,6 +635,34 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             C.info(f"SCA dedupe: dropped {before - len(findings)} duplicate "
                    f"known-vulnerability finding(s) (same advisory + component + version)")
 
+        # Conservative reachability evidence: every non-unknown verdict rides
+        # a bounded reference path through the decompiled bytecode.  The
+        # annotation never changes severity or confidence, and a failure here
+        # must never fail the stage - unannotated findings read as unknown.
+        reach_cov: dict | None = None
+        if DR.enabled(c):
+            try:
+                findings, reach_cov = DR.annotate_findings(
+                    findings, dependencies,
+                    base=base, cfg=c, app_package=app_package, deadline=dl,
+                )
+                reach_summary = reach_cov.get("verdicts") or {}
+                C.info(
+                    f"dependency reachability: {reach_summary.get('referenced', 0)} referenced, "
+                    f"{reach_summary.get('reachable_from_app_entry', 0)} reachable_from_app_entry, "
+                    f"{reach_summary.get('not_referenced', 0)} not_referenced, "
+                    f"{reach_summary.get('unknown', 0)} unknown"
+                )
+            except Exception as exc:
+                C.warn(f"dependency reachability annotation failed: {C.redact(str(exc))}")
+                reach_cov = {
+                    "schema_version": DR.REACH_SCHEMA_VERSION,
+                    "enabled": True,
+                    "error": C.redact(str(exc))[:200],
+                    "verdicts": {v: 0 for v in DR.REACHABILITY_VALUES},
+                    "notes": [],
+                }
+
         findings = C.redact_data(findings)
         dependencies = C.redact_data(dependencies)
         combined_state = C.redact(combined_state)
@@ -662,6 +691,8 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         }
         if fp_cov is not None:
             sca_doc["dex_fingerprint_coverage"] = fp_cov
+        if reach_cov is not None:
+            sca_doc["reachability"] = reach_cov
         if osv_db_health is not None:
             sca_doc["osv_db_health"] = osv_db_health
         C.write_json(

@@ -1141,6 +1141,30 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         lines.append(f"- **Reachability:** {r_text}")
     elif reach_note and reach_val != "permission_not_declared":
         lines.append(f"- **Reachability:** {_clean_prose(reach_note)}")
+    reach_ev = f.get("reachability_evidence")
+    if isinstance(reach_ev, list) and reach_ev and reach_val not in ("", "unknown"):
+        ev_parts: list[str] = []
+        for e_item in reach_ev[:3]:
+            if not isinstance(e_item, dict):
+                continue
+            e_kind = str(e_item.get("kind") or "").strip()
+            if e_kind == "reference":
+                e_parts = [f"`{_prose_code(e_item.get('from') or '')}` → "
+                           f"`{_prose_code(e_item.get('to') or '')}`"]
+                e_file = str(e_item.get("file") or "").strip()
+                if e_file:
+                    e_parts.append(_clean_prose(e_file))
+                ev_parts.append(" (" + ", ".join(e_parts) + ")")
+            elif e_kind == "entry_point":
+                ev_parts.append(f"(manifest entry point `{_prose_code(e_item.get('class') or '')}`)")
+            elif e_kind == "negative_scan":
+                try:
+                    files_n = int(e_item.get("files_scanned") or 0)
+                except (TypeError, ValueError):
+                    files_n = 0
+                ev_parts.append(f"(no inbound references across {files_n} scanned file(s))")
+        if ev_parts:
+            lines.append(f"- **Reachability Evidence:** {'; '.join(ev_parts)}")
     tb_val = str(f.get("trust_boundary") or "").strip()
     tb_note = str(f.get("trust_boundary_annotation") or "").strip()
     if tb_val or tb_note:
@@ -2081,6 +2105,9 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             props["reachability"] = reach_prop
         if reach_note_prop:
             props["reachabilityAnnotation"] = reach_note_prop
+        reach_ev_prop = f.get("reachability_evidence")
+        if isinstance(reach_ev_prop, list) and reach_ev_prop and reach_prop and reach_prop != "unknown":
+            props["reachabilityEvidence"] = C.redact_data(reach_ev_prop)
         if pre_reach_prop:
             props["preReachabilitySeverity"] = pre_reach_prop
         if corrob_prop:
