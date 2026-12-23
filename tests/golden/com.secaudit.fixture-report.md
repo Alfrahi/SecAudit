@@ -25,7 +25,7 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 13 
 | Heuristic leads (Appendix B) | 13 |
 
 **Risk score: 5/100** — critical
-_Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 35 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
+_Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 35 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
 
 ```text
 Score: 5 (critical)
@@ -151,7 +151,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:90`
 - **Occurrences:** 3
-- **Evidence:** 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp] (CVSS 9.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:90`, `com/secaudit/fixture/VulnApp.java:98`, `com/secaudit/fixture/VulnApp.java:104`
   - `com/secaudit/fixture/VulnApp.java:98`: `cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParameterSpec(bArr));`
   - `com/secaudit/fixture/VulnApp.java:104`: `cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,`
@@ -174,7 +174,7 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:30`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp] (CVSS 9.8, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `com/secaudit/fixture/VulnApp.java:30`
 - **CWE:** CWE-798
 - **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
@@ -195,7 +195,7 @@ public static final String API_KEY = "[REDACTED]";
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `res/values/strings.xml:3`
-- **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource
+- **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource (CVSS 9.8, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`)
 - **CWE:** CWE-798
 - **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
 - **Remediation:** Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
@@ -215,7 +215,7 @@ public static final String API_KEY = "[REDACTED]";
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:52`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: badTrustManager]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: badTrustManager] (CVSS 9.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:52`
 - **CWE:** CWE-295
 - **Description:** Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.
@@ -236,7 +236,7 @@ public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str)
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:82`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView] (CVSS 9.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:82`
 - **CWE:** CWE-295
 - **Description:** Ignoring certificate errors permits silent MITM.
@@ -258,7 +258,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** android:usesCleartextTraffic="true"
+- **Evidence:** android:usesCleartextTraffic="true" (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 - **CWE:** CWE-319
 - **Description:** The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.
 - **Impact:** Session cookies, tokens and PII readable on hostile networks; credential capture.
@@ -276,7 +276,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** android:debuggable="true"
+- **Evidence:** android:debuggable="true" (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
 - **CWE:** CWE-489
 - **Description:** A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.
 - **Impact:** Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.
@@ -294,7 +294,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.SyncService]
+- **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.SyncService] (CVSS 7.1, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N`)
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
@@ -313,7 +313,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.LeakyProvider]
+- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.LeakyProvider] (CVSS 7.1, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N`)
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
@@ -350,7 +350,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:89`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptEcb]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptEcb] (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:89`
 - **CWE:** CWE-327
 - **Description:** ECB mode (and bare Cipher.getInstance("AES"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.
@@ -372,7 +372,7 @@ Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:16`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: loadPlugin]
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: loadPlugin] (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `com/secaudit/fixture/VulnApp.java:16`, `com/secaudit/fixture/VulnApp.java:125`
   - `com/secaudit/fixture/VulnApp.java:125`: `new DexClassLoader(str, null, null, null);`
 - **CWE:** CWE-470
@@ -394,7 +394,7 @@ import dalvik.system.DexClassLoader;
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:71`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: callApi]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: callApi] (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:71`
 - **CWE:** CWE-319
 - **Description:** Plain HTTP exposes traffic to interception on hostile networks.
@@ -416,7 +416,7 @@ new URL("http://api.sec-fixture.test/v1/balance").openConnection();
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:31`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: logSession]
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: logSession] (CVSS 7.5, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:31`, `com/secaudit/fixture/VulnApp.java:130`
   - `com/secaudit/fixture/VulnApp.java:130`: `Log.e("Http", "Authorization: Bearer [REDACTED_JWT]");`
 - **CWE:** CWE-798
@@ -439,7 +439,7 @@ public static final String AUTH_TOKEN = "[REDACTED]";
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:77`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: configureWebView]
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: configureWebView] (CVSS 8.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:77`, `com/secaudit/fixture/VulnApp.java:78`
   - `com/secaudit/fixture/VulnApp.java:78`: `settings.setAllowUniversalAccessFromFileURLs(true);`
 - **CWE:** CWE-79
@@ -462,7 +462,7 @@ settings.setAllowFileAccessFromFileURLs(true);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:79`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView] (CVSS 8.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:79`
 - **CWE:** CWE-749
 - **Description:** Injected objects are reachable by any page the WebView loads.
@@ -484,7 +484,7 @@ webView.addJavascriptInterface(new Bridge(), "nativeBridge");
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:78`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView] (CVSS 8.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:78`
 - **CWE:** CWE-79
 - **Description:** file:// content may then request any origin, letting local files be read by injected script.
@@ -506,7 +506,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** android:allowBackup="true"
+- **Evidence:** android:allowBackup="true" (CVSS 4.6, `CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 - **CWE:** CWE-530
 - **Description:** Backup-enabled apps can have their private data exported by a malicious backup transport on the device.
 - **Impact:** Extraction of tokens/sessions from app storage without root.
@@ -524,7 +524,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** .MainActivity <- secureaudit://login
+- **Evidence:** .MainActivity <- secureaudit://login (CVSS 5.4, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N`)
 - **CWE:** CWE-939
 - **Description:** URL schemes handled by exported components are attacker-reachable from a browser or another app.
 - **Impact:** Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.
@@ -581,7 +581,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:121`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: legacyDigest]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: legacyDigest] (CVSS 5.9, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:121`
 - **CWE:** CWE-327
 - **Description:** MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
@@ -602,7 +602,7 @@ return MessageDigest.getInstance("MD5").digest(str.getBytes());
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:156`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:156`
 - **CWE:** CWE-312
 - **Description:** External storage is globally readable by peer apps on most devices.
@@ -624,7 +624,7 @@ new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) +
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:148`
 - **Occurrences:** 4
-- **Evidence:** 4 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 4 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:148`, `com/secaudit/fixture/VulnApp.java:148`, `com/secaudit/fixture/VulnApp.java:148`, `com/secaudit/fixture/VulnApp.java:156`
   - `com/secaudit/fixture/VulnApp.java:148`: `context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTED]).putString("user_pin", [REDACTED]).pu`
   - `com/secaudit/fixture/VulnApp.java:156`: `new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + "/secret.jpg").write(bArr);`
@@ -647,7 +647,7 @@ context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTE
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** targetSdkVersion=30
+- **Evidence:** targetSdkVersion=30 (CVSS 2.9, `CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N`)
 - **CWE:** CWE-1104
 - **Description:** minSdk/targetSdk levels that leave the app on outdated platform hardening.
 - **Impact:** Legacy permission model, cleartext defaults, and unpatched platform behaviors.
@@ -764,7 +764,7 @@ public static final String API_KEY = "[REDACTED]";
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:90`
 - **Occurrences:** 3
-- **Evidence:** 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp] (CVSS 7.7, `CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:90`, `com/secaudit/fixture/VulnApp.java:98`, `com/secaudit/fixture/VulnApp.java:104`
   - `com/secaudit/fixture/VulnApp.java:98`: `cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParameterSpec(bArr));`
   - `com/secaudit/fixture/VulnApp.java:104`: `cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,`
@@ -787,7 +787,7 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:104`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptStaticIv]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptStaticIv] (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:104`
   - `com/secaudit/fixture/VulnApp.java:104`: `cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,`
 - **CWE:** CWE-1204
@@ -809,7 +809,7 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"), new IvParamete
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:142`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: runRootCheck]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: runRootCheck] (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `com/secaudit/fixture/VulnApp.java:142`
 - **CWE:** CWE-78
 - **Description:** Native execution widens impact of any code-exec flaw.
@@ -830,7 +830,7 @@ Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `assets/config.json:3`
-- **Evidence:** Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key 'client_secret'); surface: resource
+- **Evidence:** Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key 'client_secret'); surface: resource (CVSS 7.5, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 - **CWE:** CWE-798
 - **Description:** Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.
 - **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.
@@ -851,7 +851,7 @@ Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:111`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: handleIntent]
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: handleIntent] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:111`, `com/secaudit/fixture/VulnApp.java:113`
   - `com/secaudit/fixture/VulnApp.java:113`: `activity.getIntent().getParcelableExtra("extra");`
 - **CWE:** CWE-20
@@ -874,7 +874,7 @@ String stringExtra = intent.getStringExtra("callback");
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:129`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: logSession]
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: logSession] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:129`, `com/secaudit/fixture/VulnApp.java:130`
   - `com/secaudit/fixture/VulnApp.java:130`: `Log.e("Http", "Authorization: Bearer [REDACTED_JWT]");`
 - **CWE:** CWE-532
@@ -896,7 +896,7 @@ Log.d("Session", "token=" + str);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** Activities with explicit allowTaskReparenting, or a custom taskAffinity combined with a single-task launch mode, are task-hijacking targets: .SecretActivity(mode=singleTask,affinity=com.secaudit.fixture.hijack,reparenting=true)
+- **Evidence:** Activities with explicit allowTaskReparenting, or a custom taskAffinity combined with a single-task launch mode, are task-hijacking targets: .SecretActivity(mode=singleTask,affinity=com.secaudit.fixture.hijack,reparenting=true) (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N`)
 - **CWE:** CWE-1021
 - **Description:** A custom taskAffinity combined with launchMode=singleTask/singleInstance or allowTaskReparenting lets a foreign task adopt the activity and overlay it (StrandHogg-style hijack); activities that merely inherit the package default affinity are not reported.
 - **Impact:** Fake login overlays stealing credentials by hijacking the task stack.
@@ -914,7 +914,7 @@ Log.d("Session", "token=" + str);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:67`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: broadcastToken]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: broadcastToken] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:67`
 - **CWE:** CWE-927
 - **Description:** Unprotected broadcasts are visible to any receiver-declaring app.
@@ -935,7 +935,7 @@ context.sendBroadcast(intent);
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:76`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: configureWebView] (CVSS 3.1, `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:76`
 - **CWE:** CWE-749
 - **Description:** Only an issue when combined with remote content or bridges.

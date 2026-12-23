@@ -1030,6 +1030,116 @@ class TestSarifEnrichment(unittest.TestCase):
         rev_rules = {r["id"]: r for r in rev_doc["runs"][0]["tool"]["driver"]["rules"]}
         self.assertEqual(rev_rules["CRYPTO-STATICIV"], rules_by_id["CRYPTO-STATICIV"])
 
+    def test_sarif_and_markdown_surface_cvss_vector_cleanly(self):
+        from lib import report_render as _RR
+        from lib import correlate as _CORR
+
+        vec = "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
+        finding = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Weak cipher mode",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "A.java:10",
+            "cvss": 7.4,
+            "cvss_vector": vec,
+        }
+        md = R._block(finding, 1)
+        self.assertIn(f"(CVSS 7.4, `{vec}`)", md)
+        html_out = _RR._markdown_to_html(md)
+        self.assertIn(f"<code>{vec}</code>", html_out)
+
+        # Malformed cvss_vector is never emitted raw
+        bad_vec_md = R._block({**finding, "cvss_vector": "INVALID\n- **Injected:** x"}, 1)
+        self.assertNotIn("Injected", bad_vec_md)
+        self.assertIn("(CVSS 7.4)", bad_vec_md)
+
+        # SARIF output includes CVSS properties and stays schema-valid
+        sarif_text = R.render_sarif([finding])
+        sarif_doc = json.loads(sarif_text)
+        self.assertEqual(_RR._validate_sarif(sarif_doc), [])
+        rule_props = sarif_doc["runs"][0]["tool"]["driver"]["rules"][0]["properties"]
+        self.assertEqual(rule_props["security-severity"], "7.4")
+        self.assertEqual(rule_props["cvss"], 7.4)
+        self.assertEqual(rule_props["cvss-vector"], vec)
+        res_props = sarif_doc["runs"][0]["results"][0]["properties"]
+        self.assertEqual(res_props["security-severity"], "7.4")
+        self.assertEqual(res_props["cvss"], 7.4)
+        self.assertEqual(res_props["cvss-vector"], vec)
+
+        # Correlation merge keeps score and vector consistent
+        dst = dict(finding)
+        _CORR.merge_into(dst, {**finding, "cvss": 9.8, "cvss_vector": None})
+        self.assertEqual(dst["cvss"], 9.8)
+        self.assertNotIn("cvss_vector", dst)
+        _CORR.merge_into(dst, {**finding, "cvss": 9.8, "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"})
+        self.assertEqual(dst["cvss_vector"], "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H")
+
+        # Correlation merge derives score from vector-only src and replaces invalid dst vector
+        dst_empty = {**finding, "cvss": None, "cvss_vector": None}
+        _CORR.merge_into(dst_empty, {**finding, "cvss": None, "cvss_vector": vec})
+        self.assertEqual(dst_empty["cvss"], 7.4)
+        self.assertEqual(dst_empty["cvss_vector"], vec)
+        dst_bad = {**finding, "cvss": 7.4, "cvss_vector": "INVALID"}
+        _CORR.merge_into(dst_bad, {**finding, "cvss": 7.4, "cvss_vector": vec})
+        self.assertEqual(dst_bad["cvss_vector"], vec)
+
+        # Correlation merge ignores vector when src cvss is non-None invalid and drops contradictory vector
+        vec_98 = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        dst_keep = {**finding, "cvss": 5.0, "cvss_vector": None}
+        _CORR.merge_into(dst_keep, {**finding, "cvss": "N/A", "cvss_vector": vec_98})
+        self.assertEqual(dst_keep["cvss"], 5.0)
+        self.assertNotIn("cvss_vector", dst_keep)
+        dst_contra = {**finding, "cvss": 5.0, "cvss_vector": None}
+        _CORR.merge_into(dst_contra, {**finding, "cvss": 7.4, "cvss_vector": vec_98})
+        self.assertEqual(dst_contra["cvss"], 7.4)
+        self.assertNotIn("cvss_vector", dst_contra)
+
+        # Raw unadapted dicts with contradictory cvss + cvss_vector never render the contradicting vector
+        contra_f = {**finding, "cvss": 2.0, "cvss_vector": vec_98}
+        contra_md = R._block(contra_f, 1)
+        self.assertIn("(CVSS 2.0)", contra_md)
+        self.assertNotIn(vec_98, contra_md)
+        contra_sarif = json.loads(R.render_sarif([contra_f]))
+        self.assertNotIn("cvss-vector", contra_sarif["runs"][0]["tool"]["driver"]["rules"][0]["properties"])
+        self.assertNotIn("cvss-vector", contra_sarif["runs"][0]["results"][0]["properties"])
+
+        # Valid-prefix injection smuggling is rejected and invalid/bool/container cvss is suppressed
+        smuggled = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/\n- **Injected:** x"
+        self.assertNotIn("Injected", R._block({**finding, "cvss_vector": smuggled}, 1))
+        for bad_raw in (False, True, "   ", "N/A", -1.0, 11.0, float("nan"), float("inf"), [], {}):
+            with self.subTest(bad_raw=bad_raw):
+                self.assertNotIn("(CVSS", R._block({**finding, "cvss": bad_raw, "cvss_vector": None}, 1))
+
+        # Correlate scrubs stale contradictory/invalid dst vector even when src does not win
+        dst_stale = {**finding, "cvss": 7.4, "cvss_vector": vec_98}
+        _CORR.merge_into(dst_stale, {**finding, "cvss": 5.0, "cvss_vector": None})
+        self.assertEqual(dst_stale["cvss"], 7.4)
+        self.assertNotIn("cvss_vector", dst_stale)
+
+        # SARIF derives score from vector-only finding deterministically regardless of order
+        pair = [
+            {**finding, "finding_id": "1111111111111111", "cvss": None, "cvss_vector": None},
+            {**finding, "finding_id": "2222222222222222", "cvss": None, "cvss_vector": vec},
+        ]
+        s1 = json.loads(R.render_sarif(pair))
+        s2 = json.loads(R.render_sarif(list(reversed(pair))))
+        self.assertEqual(s1["runs"][0]["tool"]["driver"]["rules"], s2["runs"][0]["tool"]["driver"]["rules"])
+        self.assertEqual(s1["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["cvss"], 7.4)
+        self.assertEqual(s1["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["cvss-vector"], vec)
+
+        # SARIF rule-level security-severity reflects worst severity even when worst finding lacks cvss
+        mixed_sev = [
+            {**finding, "finding_id": "3333333333333333", "severity": "high", "cvss": 7.4, "cvss_vector": vec},
+            {**finding, "finding_id": "4444444444444444", "severity": "critical", "cvss": None, "cvss_vector": None},
+        ]
+        ms1 = json.loads(R.render_sarif(mixed_sev))
+        ms2 = json.loads(R.render_sarif(list(reversed(mixed_sev))))
+        self.assertEqual(ms1["runs"][0]["tool"]["driver"]["rules"], ms2["runs"][0]["tool"]["driver"]["rules"])
+        self.assertEqual(ms1["runs"][0]["tool"]["driver"]["rules"][0]["properties"]["security-severity"], "9.0")
+
     def test_sarif_execution_successful_is_false_when_a_stage_did_not_run(self):
         """The headline completeness flag only flipped on error/timeout, so a
         run whose stages were not run still advertised a complete assessment."""

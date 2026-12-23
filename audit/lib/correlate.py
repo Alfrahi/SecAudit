@@ -520,11 +520,31 @@ def merge_into(
         else:
             dst["note"] = src["note"]
     if not mobsf_cross_file:
-        src_cvss = SC.normalize_cvss(src.get("cvss"))
+        dst_cvss, dst_cvss_vec = SC.resolve_cvss_pair(
+            dst.get("cvss"), dst.get("cvss_vector"),
+        )
+        if dst_cvss is not None:
+            dst["cvss"] = dst_cvss
+        if dst_cvss_vec is None:
+            dst.pop("cvss_vector", None)
+        else:
+            dst["cvss_vector"] = dst_cvss_vec
+        src_cvss, src_cvss_vec = SC.resolve_cvss_pair(
+            src.get("cvss"), src.get("cvss_vector"),
+        )
         if src_cvss is not None:
-            dst_cvss = SC.normalize_cvss(dst.get("cvss"))
             if dst_cvss is None or src_cvss > dst_cvss:
                 dst["cvss"] = src_cvss
+                if src_cvss_vec is not None:
+                    dst["cvss_vector"] = src_cvss_vec
+                else:
+                    dst.pop("cvss_vector", None)
+            elif (
+                src_cvss == dst_cvss
+                and src_cvss_vec is not None
+                and dst_cvss_vec is None
+            ):
+                dst["cvss_vector"] = src_cvss_vec
 
     aliases_set = set(dst.get("aliases") or [])
     aliases_set.update(src.get("aliases") or [])

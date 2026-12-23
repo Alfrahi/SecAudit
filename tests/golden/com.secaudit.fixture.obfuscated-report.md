@@ -25,7 +25,7 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 p
 | Heuristic leads (Appendix B) | 9 |
 
 **Risk score: 5/100** — critical
-_Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
+_Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
 
 ```text
 Score: 5 (critical)
@@ -152,7 +152,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:147`
 - **Occurrences:** 3
-- **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 9.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:147`, `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
   - `smali/com/secaudit/fixture/VulnApp.smali:147`: `const-string v2, "sk_live_9f2a7c41" invoke-virtual {v2}, Ljava/lang/String;->getBytes()[B move-result-object v2 const-st`
   - `smali/com/secaudit/fixture/VulnApp.smali:204`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
@@ -184,7 +184,7 @@ const-string v2, "sk_live_9f2a7c41"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `res/values/strings.xml:3`
-- **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource
+- **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource (CVSS 9.8, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`)
 - **CWE:** CWE-798
 - **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
 - **Remediation:** Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
@@ -205,7 +205,7 @@ const-string v2, "sk_live_9f2a7c41"
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/SecretActivity.smali:22`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) in smali [static call site: getSecret]
+- **Evidence:** 2 occurrence(s) in smali [static call site: getSecret] (CVSS 9.8, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `smali/com/secaudit/fixture/SecretActivity.smali:22`, `smali/com/secaudit/fixture/VulnApp.smali:15`
   - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"`
 - **CWE:** CWE-798
@@ -227,7 +227,7 @@ const-string v0, "sk_live_9f2a[REDACTED]"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp$2.smali:6`
-- **Evidence:** 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2]
+- **Evidence:** 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2] (CVSS 9.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp$2.smali:6`
   - `smali/com/secaudit/fixture/VulnApp$2.smali:6`: `.implements Ljavax/net/ssl/X509TrustManager; # annotations .annotation system Ldalvik/annotation/EnclosingMethod; value `
 - **CWE:** CWE-295
@@ -261,7 +261,7 @@ const-string v0, "sk_live_9f2a[REDACTED]"
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp$1.smali:47`
 - **Occurrences:** 3
-- **Evidence:** 3 occurrence(s) in smali
+- **Evidence:** 3 occurrence(s) in smali (CVSS 9.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp$1.smali:47`, `smali/com/secaudit/fixture/VulnApp.smali:707`, `smali/com/secaudit/fixture/VulnApp.smali:713`
   - `smali/com/secaudit/fixture/VulnApp.smali:707`: `invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;->proceed()V`
   - `smali/com/secaudit/fixture/VulnApp.smali:713`: `invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;->proceed()V`
@@ -284,7 +284,7 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** android:usesCleartextTraffic="true"
+- **Evidence:** android:usesCleartextTraffic="true" (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 - **CWE:** CWE-319
 - **Description:** The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.
 - **Impact:** Session cookies, tokens and PII readable on hostile networks; credential capture.
@@ -302,7 +302,7 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** android:debuggable="true"
+- **Evidence:** android:debuggable="true" (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
 - **CWE:** CWE-489
 - **Description:** A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.
 - **Impact:** Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.
@@ -320,7 +320,7 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SyncService]
+- **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SyncService] (CVSS 7.1, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N`)
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
@@ -339,7 +339,7 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.LeakyProvider]
+- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.LeakyProvider] (CVSS 7.1, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N`)
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
@@ -376,7 +376,7 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:138`
-- **Evidence:** 1 occurrence(s) in smali [static call site: encryptEcb]
+- **Evidence:** 1 occurrence(s) in smali [static call site: encryptEcb] (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:138`
 - **CWE:** CWE-327
 - **Description:** ECB leaks plaintext structure; identical blocks map to identical ciphertext.
@@ -398,7 +398,7 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:399`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) in smali [static call site: loadPlugin]
+- **Evidence:** 2 occurrence(s) in smali [static call site: loadPlugin] (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:399`, `smali/com/secaudit/fixture/VulnApp.smali:403`
   - `smali/com/secaudit/fixture/VulnApp.smali:403`: `invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lan`
 - **CWE:** CWE-470
@@ -420,7 +420,7 @@ new-instance v0, Ldalvik/system/DexClassLoader;
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:81`
-- **Evidence:** 1 occurrence(s) in smali [static call site: callApi]
+- **Evidence:** 1 occurrence(s) in smali [static call site: callApi] (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:81`
 - **CWE:** CWE-319
 - **Description:** Plain HTTP exposes traffic to interception on hostile networks.
@@ -442,7 +442,7 @@ const-string v1, "http://api.sec-fixture.test/v1/balance"
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/BootReceiver.smali:26`
 - **Occurrences:** 5
-- **Evidence:** 5 occurrence(s) in smali
+- **Evidence:** 5 occurrence(s) in smali (CVSS 7.5, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/BootReceiver.smali:26`, `smali/com/secaudit/fixture/MainActivity.smali:53`, `smali/com/secaudit/fixture/SyncService.smali:34`, `smali/com/secaudit/fixture/VulnApp$Bridge.smali:49`, `smali/com/secaudit/fixture/VulnApp.smali:17`
   - `smali/com/secaudit/fixture/MainActivity.smali:53`: `const-string v1, "[REDACTED_JWT]"`
   - `smali/com/secaudit/fixture/SyncService.smali:34`: `const-string p2, "[REDACTED_JWT]"`
@@ -466,7 +466,7 @@ const-string v0, "[REDACTED_JWT]"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
-- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
   - `smali/com/secaudit/fixture/VulnApp.smali:99`: `const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V .line 101 invo`
 - **CWE:** CWE-79
@@ -494,7 +494,7 @@ const/4 v1, 0x1
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:117`
-- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:117`
 - **CWE:** CWE-749
 - **Description:** Injected objects are reachable by any page the WebView loads.
@@ -515,7 +515,7 @@ invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Lj
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
-- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
   - `smali/com/secaudit/fixture/VulnApp.smali:99`: `const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V .line 101 invo`
 - **CWE:** CWE-79
@@ -546,7 +546,7 @@ const/4 v1, 0x1
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** android:allowBackup="true"
+- **Evidence:** android:allowBackup="true" (CVSS 4.6, `CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 - **CWE:** CWE-530
 - **Description:** Backup-enabled apps can have their private data exported by a malicious backup transport on the device.
 - **Impact:** Extraction of tokens/sessions from app storage without root.
@@ -564,7 +564,7 @@ const/4 v1, 0x1
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** .MainActivity <- secureaudit://login
+- **Evidence:** .MainActivity <- secureaudit://login (CVSS 5.4, `CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N`)
 - **CWE:** CWE-939
 - **Description:** URL schemes handled by exported components are attacker-reachable from a browser or another app.
 - **Impact:** Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.
@@ -621,7 +621,7 @@ const/4 v1, 0x1
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:377`
-- **Evidence:** 1 occurrence(s) in smali [static call site: legacyDigest]
+- **Evidence:** 1 occurrence(s) in smali [static call site: legacyDigest] (CVSS 5.9, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:377`
 - **CWE:** CWE-327
 - **Description:** MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
@@ -642,7 +642,7 @@ const-string v0, "MD5"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:568`
-- **Evidence:** 1 occurrence(s) in smali [static call site: storeExternalImage]
+- **Evidence:** 1 occurrence(s) in smali [static call site: storeExternalImage] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:568`
 - **CWE:** CWE-312
 - **Description:** Files on shared external storage are readable by other apps with storage permissions.
@@ -664,7 +664,7 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:510`
 - **Occurrences:** 3
-- **Evidence:** 3 occurrence(s) in smali [static call site: saveToken]
+- **Evidence:** 3 occurrence(s) in smali [static call site: saveToken] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:510`, `smali/com/secaudit/fixture/VulnApp.smali:517`, `smali/com/secaudit/fixture/VulnApp.smali:524`
   - `smali/com/secaudit/fixture/VulnApp.smali:510`: `const-string v0, "auth_token" .line 75 invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putStr`
   - `smali/com/secaudit/fixture/VulnApp.smali:517`: `const-string v0, "user_pin" .line 76 invoke-interface {p1, v0, p3}, Landroid/content/SharedPreferences$Editor;->putStrin`
@@ -691,7 +691,7 @@ const-string v0, "auth_token"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** ``
-- **Evidence:** targetSdkVersion=30
+- **Evidence:** targetSdkVersion=30 (CVSS 2.9, `CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N`)
 - **CWE:** CWE-1104
 - **Description:** minSdk/targetSdk levels that leave the app on outdated platform hardening.
 - **Impact:** Legacy permission model, cleartext defaults, and unpatched platform behaviors.
@@ -709,7 +709,7 @@ const-string v0, "auth_token"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
-- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
 - **CWE:** CWE-749
 - **Description:** Only an issue when combined with remote content or bridges.
@@ -802,7 +802,7 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:155`
 - **Occurrences:** 3
-- **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.7, `CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:155`, `smali/com/secaudit/fixture/VulnApp.smali:212`, `smali/com/secaudit/fixture/VulnApp.smali:269`
   - `smali/com/secaudit/fixture/VulnApp.smali:212`: `invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V`
   - `smali/com/secaudit/fixture/VulnApp.smali:269`: `invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V`
@@ -826,7 +826,7 @@ invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/la
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:204`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.4, `CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
   - `smali/com/secaudit/fixture/VulnApp.smali:204`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
   - `smali/com/secaudit/fixture/VulnApp.smali:261`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
@@ -859,7 +859,7 @@ const-string v3, "sk_live_9f2a7c41"
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:485`
-- **Evidence:** 1 occurrence(s) in smali [static call site: runRootCheck]
+- **Evidence:** 1 occurrence(s) in smali [static call site: runRootCheck] (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:485`
 - **CWE:** CWE-78
 - **Description:** Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.
@@ -881,7 +881,7 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:15`
 - **Occurrences:** 5
-- **Evidence:** 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+- **Evidence:** 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.5, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:15`, `smali/com/secaudit/fixture/VulnApp.smali:17`, `smali/com/secaudit/fixture/VulnApp.smali:19`, `smali/com/secaudit/fixture/VulnApp.smali:450`, `smali/com/secaudit/fixture/VulnApp.smali:524`
   - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
   - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:[REDACTED] = "Sup3rS3cretDbPwd!"`
@@ -906,7 +906,7 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:328`
 - **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) in smali [static call site: handleIntent]
+- **Evidence:** 2 occurrence(s) in smali [static call site: handleIntent] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:328`, `smali/com/secaudit/fixture/VulnApp.smali:350`
   - `smali/com/secaudit/fixture/VulnApp.smali:350`: `invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;`
 - **CWE:** CWE-20
@@ -928,7 +928,7 @@ invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/Str
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:414`
-- **Evidence:** 1 occurrence(s) in smali [static call site: logSession]
+- **Evidence:** 1 occurrence(s) in smali [static call site: logSession] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:414`
   - `smali/com/secaudit/fixture/VulnApp.smali:414`: `const-string v1, "token=" invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V invoke-virtual `
 - **CWE:** CWE-532
@@ -956,7 +956,7 @@ const-string v1, "token="
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:65`
-- **Evidence:** 1 occurrence(s) in smali [static call site: broadcastToken]
+- **Evidence:** 1 occurrence(s) in smali [static call site: broadcastToken] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:65`
 - **CWE:** CWE-927
 - **Description:** Unprotected broadcasts are visible to any receiver-declaring app.

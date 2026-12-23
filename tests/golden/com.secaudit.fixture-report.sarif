@@ -22,7 +22,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
               "properties": {
-                "security-severity": "9.0",
+                "security-severity": "9.1",
                 "tags": [
                   "security",
                   "android",
@@ -30,7 +30,9 @@
                   "MASWE-0003",
                   "MASWE-0004",
                   "CWE-321"
-                ]
+                ],
+                "cvss": 9.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code."
@@ -65,7 +67,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
               "properties": {
-                "security-severity": "9.0",
+                "security-severity": "9.8",
                 "tags": [
                   "security",
                   "android",
@@ -73,7 +75,9 @@
                   "MASWE-0001",
                   "MASWE-0004",
                   "CWE-798"
-                ]
+                ],
+                "cvss": 9.8,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
                 "text": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps."
@@ -108,7 +112,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
               "properties": {
-                "security-severity": "9.0",
+                "security-severity": "9.1",
                 "tags": [
                   "security",
                   "android",
@@ -116,7 +120,9 @@
                   "MASWE-0028",
                   "MASWE-0027",
                   "CWE-295"
-                ]
+                ],
+                "cvss": 9.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation."
@@ -151,7 +157,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
               "properties": {
-                "security-severity": "9.0",
+                "security-severity": "9.1",
                 "tags": [
                   "security",
                   "android",
@@ -159,7 +165,9 @@
                   "MASWE-0028",
                   "MASWE-0027",
                   "CWE-295"
-                ]
+                ],
+                "cvss": 9.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user."
@@ -194,14 +202,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.4",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-NETWORK-1",
                   "MASWE-0026",
                   "CWE-319"
-                ]
+                ],
+                "cvss": 7.4,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions."
@@ -236,14 +246,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.8",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-RESILIENCE-1",
                   "MASWE-0063",
                   "CWE-489"
-                ]
+                ],
+                "cvss": 7.8,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
                 "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
@@ -278,14 +290,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.1",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0033",
                   "CWE-926"
-                ]
+                ],
+                "cvss": 7.1,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs."
@@ -363,14 +377,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.4",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-CRYPTO-1",
                   "MASWE-0007",
                   "CWE-327"
-                ]
+                ],
+                "cvss": 7.4,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message."
@@ -405,14 +421,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.8",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-RESILIENCE-2",
                   "MASWE-0055",
                   "CWE-470"
-                ]
+                ],
+                "cvss": 7.8,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
                 "text": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK."
@@ -447,7 +465,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.4",
                 "tags": [
                   "security",
                   "android",
@@ -455,7 +473,9 @@
                   "MASWE-0026",
                   "MASWE-0062",
                   "CWE-319"
-                ]
+                ],
+                "cvss": 7.4,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config."
@@ -490,7 +510,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.5",
                 "tags": [
                   "security",
                   "android",
@@ -498,7 +518,9 @@
                   "MASWE-0001",
                   "MASWE-0004",
                   "CWE-798"
-                ]
+                ],
+                "cvss": 7.5,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server."
@@ -533,14 +555,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "8.1",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0034",
                   "CWE-79"
-                ]
+                ],
+                "cvss": 8.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false)."
@@ -575,14 +599,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "8.1",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0033",
                   "CWE-749"
-                ]
+                ],
+                "cvss": 8.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins."
@@ -617,14 +643,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "8.1",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0034",
                   "CWE-79"
-                ]
+                ],
+                "cvss": 8.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https."
@@ -659,14 +687,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "4.6",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-STORAGE-1",
                   "MASWE-0006",
                   "CWE-530"
-                ]
+                ],
+                "cvss": 4.6,
+                "cvss-vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly."
@@ -701,7 +731,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-3",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.4",
                 "tags": [
                   "security",
                   "android",
@@ -709,7 +739,9 @@
                   "MASWE-0023",
                   "MASWE-0029",
                   "CWE-939"
-                ]
+                ],
+                "cvss": 5.4,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N"
               },
               "help": {
                 "text": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter."
@@ -744,7 +776,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-2",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.9",
                 "tags": [
                   "security",
                   "android",
@@ -752,7 +784,9 @@
                   "MASWE-0008",
                   "MASWE-0046",
                   "CWE-327"
-                ]
+                ],
+                "cvss": 5.9,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case."
@@ -787,7 +821,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.5",
                 "tags": [
                   "security",
                   "android",
@@ -796,7 +830,9 @@
                   "MASWE-0002",
                   "CWE-312",
                   "CWE-522"
-                ]
+                ],
+                "cvss": 5.5,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage."
@@ -831,7 +867,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.5",
                 "tags": [
                   "security",
                   "android",
@@ -839,7 +875,9 @@
                   "MASWE-0001",
                   "MASWE-0002",
                   "CWE-312"
-                ]
+                ],
+                "cvss": 5.5,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files."
@@ -874,7 +912,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CODE-1",
               "properties": {
-                "security-severity": "2.0",
+                "security-severity": "2.9",
                 "tags": [
                   "security",
                   "android",
@@ -882,7 +920,9 @@
                   "MASWE-0041",
                   "MASWE-0042",
                   "CWE-1104"
-                ]
+                ],
+                "cvss": 2.9,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
               },
               "help": {
                 "text": "Raise targetSdk to a current level and retire support for legacy Android versions."
@@ -1002,14 +1042,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.7",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-CRYPTO-1",
                   "MASWE-0007",
                   "CWE-922"
-                ]
+                ],
+                "cvss": 7.7,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal."
@@ -1044,14 +1086,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.4",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-CRYPTO-2",
                   "MASWE-0001",
                   "CWE-1204"
-                ]
+                ],
+                "cvss": 7.4,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
                 "text": "Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext."
@@ -1086,14 +1130,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "7.8",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-1",
                   "MASWE-0050",
                   "CWE-78"
-                ]
+                ],
+                "cvss": 7.8,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
                 "text": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input."
@@ -1128,14 +1174,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-3",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.5",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-3",
                   "MASWE-0023",
                   "CWE-20"
-                ]
+                ],
+                "cvss": 5.5,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
               },
               "help": {
                 "text": "Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components."
@@ -1170,7 +1218,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PRIVACY-1",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.5",
                 "tags": [
                   "security",
                   "android",
@@ -1178,7 +1226,9 @@
                   "MASWE-0066",
                   "MASWE-0005",
                   "CWE-532"
-                ]
+                ],
+                "cvss": 5.5,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger."
@@ -1213,14 +1263,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-3",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.5",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-3",
                   "MASWE-0039",
                   "CWE-1021"
-                ]
+                ],
+                "cvss": 5.5,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Remove the custom taskAffinity (or set android:taskAffinity=\"\"), drop allowTaskReparenting and singleTask/singleInstance launch modes on sensitive activities, and set FLAG_SECURE on credential screens."
@@ -1255,7 +1307,7 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PRIVACY-1",
               "properties": {
-                "security-severity": "4.0",
+                "security-severity": "5.5",
                 "tags": [
                   "security",
                   "android",
@@ -1263,7 +1315,9 @@
                   "MASWE-0066",
                   "MASWE-0032",
                   "CWE-927"
-                ]
+                ],
+                "cvss": 5.5,
+                "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
                 "text": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data."
@@ -1298,14 +1352,16 @@
               },
               "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "2.0",
+                "security-severity": "3.1",
                 "tags": [
                   "security",
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0035",
                   "CWE-749"
-                ]
+                ],
+                "cvss": 3.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
               },
               "help": {
                 "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations."
@@ -1728,8 +1784,10 @@
           "properties": {
             "severity": "critical",
             "confidence": "confirmed",
-            "security-severity": "9.0",
+            "security-severity": "9.1",
             "precision": "very-high",
+            "cvss": 9.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -1786,8 +1844,10 @@
           "properties": {
             "severity": "critical",
             "confidence": "confirmed",
-            "security-severity": "9.0",
+            "security-severity": "9.8",
             "precision": "very-high",
+            "cvss": 9.8,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -1844,8 +1904,10 @@
           "properties": {
             "severity": "critical",
             "confidence": "confirmed",
-            "security-severity": "9.0",
+            "security-severity": "9.8",
             "precision": "very-high",
+            "cvss": 9.8,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -1902,8 +1964,10 @@
           "properties": {
             "severity": "critical",
             "confidence": "likely",
-            "security-severity": "9.0",
+            "security-severity": "9.1",
             "precision": "high",
+            "cvss": 9.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -1960,8 +2024,10 @@
           "properties": {
             "severity": "critical",
             "confidence": "likely",
-            "security-severity": "9.0",
+            "security-severity": "9.1",
             "precision": "high",
+            "cvss": 9.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2017,8 +2083,10 @@
           "properties": {
             "severity": "high",
             "confidence": "confirmed",
-            "security-severity": "7.0",
+            "security-severity": "7.4",
             "precision": "very-high",
+            "cvss": 7.4,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2072,8 +2140,10 @@
           "properties": {
             "severity": "high",
             "confidence": "confirmed",
-            "security-severity": "7.0",
+            "security-severity": "7.8",
             "precision": "very-high",
+            "cvss": 7.8,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2124,8 +2194,10 @@
           "properties": {
             "severity": "high",
             "confidence": "confirmed",
-            "security-severity": "7.0",
+            "security-severity": "7.1",
             "precision": "very-high",
+            "cvss": 7.1,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2178,8 +2250,10 @@
           "properties": {
             "severity": "high",
             "confidence": "confirmed",
-            "security-severity": "7.0",
+            "security-severity": "7.1",
             "precision": "very-high",
+            "cvss": 7.1,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2290,8 +2364,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "7.4",
             "precision": "high",
+            "cvss": 7.4,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2377,8 +2453,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "7.8",
             "precision": "high",
+            "cvss": 7.8,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2435,8 +2513,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "7.4",
             "precision": "high",
+            "cvss": 7.4,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2522,8 +2602,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "7.5",
             "precision": "high",
+            "cvss": 7.5,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2609,8 +2691,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "8.1",
             "precision": "high",
+            "cvss": 8.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2669,8 +2753,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "8.1",
             "precision": "high",
+            "cvss": 8.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2729,8 +2815,10 @@
           "properties": {
             "severity": "high",
             "confidence": "likely",
-            "security-severity": "7.0",
+            "security-severity": "8.1",
             "precision": "high",
+            "cvss": 8.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2786,8 +2874,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "confirmed",
-            "security-severity": "4.0",
+            "security-severity": "4.6",
             "precision": "very-high",
+            "cvss": 4.6,
+            "cvss-vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -2838,8 +2928,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "confirmed",
-            "security-severity": "4.0",
+            "security-severity": "5.4",
             "precision": "very-high",
+            "cvss": 5.4,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3006,8 +3098,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "likely",
-            "security-severity": "4.0",
+            "security-severity": "5.9",
             "precision": "high",
+            "cvss": 5.9,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3064,8 +3158,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "likely",
-            "security-severity": "4.0",
+            "security-severity": "5.5",
             "precision": "high",
+            "cvss": 5.5,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3151,8 +3247,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "likely",
-            "security-severity": "4.0",
+            "security-severity": "5.5",
             "precision": "high",
+            "cvss": 5.5,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3206,8 +3304,10 @@
           "properties": {
             "severity": "low",
             "confidence": "confirmed",
-            "security-severity": "2.0",
+            "security-severity": "2.9",
             "precision": "very-high",
+            "cvss": 2.9,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3490,8 +3590,10 @@
           "properties": {
             "severity": "high",
             "confidence": "potential",
-            "security-severity": "7.0",
+            "security-severity": "7.7",
             "precision": "medium",
+            "cvss": 7.7,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3549,8 +3651,10 @@
           "properties": {
             "severity": "high",
             "confidence": "potential",
-            "security-severity": "7.0",
+            "security-severity": "7.4",
             "precision": "medium",
+            "cvss": 7.4,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3608,8 +3712,10 @@
           "properties": {
             "severity": "high",
             "confidence": "potential",
-            "security-severity": "7.0",
+            "security-severity": "7.8",
             "precision": "medium",
+            "cvss": 7.8,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3667,8 +3773,10 @@
           "properties": {
             "severity": "high",
             "confidence": "potential",
-            "security-severity": "7.0",
+            "security-severity": "7.5",
             "precision": "medium",
+            "cvss": 7.5,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3755,8 +3863,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "potential",
-            "security-severity": "4.0",
+            "security-severity": "5.5",
             "precision": "medium",
+            "cvss": 5.5,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3843,8 +3953,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "potential",
-            "security-severity": "4.0",
+            "security-severity": "5.5",
             "precision": "medium",
+            "cvss": 5.5,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3896,8 +4008,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "potential",
-            "security-severity": "4.0",
+            "security-severity": "5.5",
             "precision": "medium",
+            "cvss": 5.5,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
             "findingKind": "configuration_issue",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -3955,8 +4069,10 @@
           "properties": {
             "severity": "medium",
             "confidence": "potential",
-            "security-severity": "4.0",
+            "security-severity": "5.5",
             "precision": "medium",
+            "cvss": 5.5,
+            "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {
@@ -4014,8 +4130,10 @@
           "properties": {
             "severity": "low",
             "confidence": "potential",
-            "security-severity": "2.0",
+            "security-severity": "3.1",
             "precision": "medium",
+            "cvss": 3.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
             "findingKind": "weakness",
             "verificationState": "static_observed",
             "evidenceQuality": {

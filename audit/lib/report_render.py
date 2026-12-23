@@ -1018,7 +1018,11 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         longest_run = max((len(m.group(0)) for m in re.finditer(r"`+", snip)), default=0)
         fence = "`" * max(3, longest_run + 1)
         snip = f"\n{fence}text\n{snip}\n{fence}"
-    cve = f" (CVSS {_clean_prose(f.get('cvss'))})" if f.get("cvss") else ""
+    cvss_val, cvss_vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    if cvss_val is not None:
+        cve = f" (CVSS {cvss_val:.1f}, `{_prose_code(cvss_vec)}`)" if cvss_vec else f" (CVSS {cvss_val:.1f})"
+    else:
+        cve = ""
     cap = _evidence_locations_cap(cfg=cfg)
     files = f.get("files") or []
     extra = ""
@@ -1548,6 +1552,8 @@ def _sarif_rule_metadata(
     masvs_idx: dict[str, int],
     *,
     platform: str = "",
+    cvss_score: float | None = None,
+    cvss_vector: str | None = None,
 ) -> dict[str, Any]:
     """Build a SARIF reportingDescriptor with helpUri, tags, and MASVS relationship."""
     title = str(f.get("title", rule_id))
@@ -1584,6 +1590,18 @@ def _sarif_rule_metadata(
         if item and item not in tags:
             tags.append(item)
 
+    rule_props: dict[str, Any] = {
+        "security-severity": (
+            f"{cvss_score:.1f}"
+            if cvss_score is not None
+            else _SARIF_SECURITY_SEVERITY.get(sev, "2.0")
+        ),
+        "tags": tags,
+    }
+    if cvss_score is not None:
+        rule_props["cvss"] = cvss_score
+    if cvss_vector is not None:
+        rule_props["cvss-vector"] = cvss_vector
     rule_entry: dict[str, Any] = {
         "id": rule_id,
         "name": re.sub(r"[^A-Za-z0-9_]+", "_", title).strip("_") or rule_id,
@@ -1591,15 +1609,7 @@ def _sarif_rule_metadata(
         "fullDescription": {"text": desc},
         "defaultConfiguration": {"level": level},
         **({"helpUri": help_uri} if help_uri else {}),
-        "properties": {
-            "security-severity": (
-                "9.0" if sev == "critical"
-                else "7.0" if sev == "high"
-                else "4.0" if sev == "medium"
-                else "2.0"
-            ),
-            "tags": tags,
-        },
+        "properties": rule_props,
     }
     if remediation:
         rule_entry["help"] = {"text": remediation}
@@ -1870,16 +1880,34 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     # reportingDescriptor advertise a weaker level than the results below it.
     # Aggregate over *every* combined result - including the leads and
     # suppressions appended above - then emit each descriptor once.
-    worst_by_rule: dict[str, tuple[str, str]] = {}
+    worst_by_rule: dict[str, tuple[str, str, float | None, str | None]] = {}
     for raw_f, _is_lead in combined:
         rid = str(raw_f.get("rule_id") or "UNKNOWN")
         sev = str(raw_f.get("severity", "info")).lower()
         # Same derivation the result entry below uses, so a descriptor can
         # never claim a weaker level than one of its own results.
         level = "note" if _is_positive(raw_f) else sev_map.get(sev, "note")
+        f_cvss, f_vec = SC.resolve_cvss_pair(raw_f.get("cvss"), raw_f.get("cvss_vector"))
         cur = worst_by_rule.get(rid)
-        if cur is None or C.SEV_ORDER.get(sev, 0) > C.SEV_ORDER.get(cur[0], 0):
-            worst_by_rule[rid] = (sev, level)
+        if cur is None:
+            worst_by_rule[rid] = (sev, level, f_cvss, f_vec)
+        else:
+            w_sev, w_lvl, w_cvss, w_vec = cur
+            sev_rank = C.SEV_ORDER.get(sev, 0)
+            w_sev_rank = C.SEV_ORDER.get(w_sev, 0)
+            if sev_rank > w_sev_rank:
+                w_sev, w_lvl, w_cvss, w_vec = sev, level, f_cvss, f_vec
+            elif sev_rank == w_sev_rank:
+                if f_cvss is not None and (w_cvss is None or f_cvss > w_cvss):
+                    w_cvss, w_vec = f_cvss, f_vec
+                elif (
+                    f_cvss is not None
+                    and f_cvss == w_cvss
+                    and f_vec is not None
+                    and (w_vec is None or f_vec < w_vec)
+                ):
+                    w_vec = f_vec
+            worst_by_rule[rid] = (w_sev, w_lvl, w_cvss, w_vec)
 
     for raw_f, is_lead in combined:
         f = redact_finding(raw_f)
@@ -1900,9 +1928,18 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         level = "note" if is_pos else sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
-            worst_sev, worst_level = worst_by_rule.get(rule_id, (sev, level))
+            worst_sev, worst_level, worst_cvss, worst_vec = worst_by_rule.get(
+                rule_id, (sev, level, None, None)
+            )
             sarif_rules[rule_id] = _sarif_rule_metadata(
-                f, rule_id, worst_sev, worst_level, masvs_idx, platform=ctx_platform,
+                f,
+                rule_id,
+                worst_sev,
+                worst_level,
+                masvs_idx,
+                platform=ctx_platform,
+                cvss_score=worst_cvss,
+                cvss_vector=worst_vec,
             )
 
         locations = []
@@ -2059,12 +2096,21 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         rt_urls_prop = [C.redact(str(u)) for u in (f.get("runtime_webview_urls") or []) if str(u).strip()][:5]
         rt_bridges_prop = [C.redact(str(b)) for b in (f.get("runtime_webview_bridges") or []) if str(b).strip()][:5]
 
+        res_cvss, res_cvss_vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
         props: dict[str, Any] = {
             "severity": sev,
             "confidence": conf,
-            "security-severity": _SARIF_SECURITY_SEVERITY.get(sev, "2.0"),
+            "security-severity": (
+                f"{res_cvss:.1f}"
+                if res_cvss is not None
+                else _SARIF_SECURITY_SEVERITY.get(sev, "2.0")
+            ),
             "precision": _SARIF_PRECISION.get(conf, "medium"),
         }
+        if res_cvss is not None:
+            props["cvss"] = res_cvss
+        if res_cvss_vec is not None:
+            props["cvss-vector"] = res_cvss_vec
         # Optional finding-v1.1 semantics metadata, exposed additively so a
         # SARIF consumer can filter defect/indicator/control/coverage rows
         # exactly like the JSON finding fields.  Exploitability appears only

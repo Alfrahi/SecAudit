@@ -303,3 +303,89 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
             looked_up = T.lookup_rule(rid)
             self.assertIsNotNone(looked_up)
             self.assertEqual(looked_up["masvs"], meta["masvs"])
+
+    def test_rule_cvss_vectors_parse_and_match_policy(self):
+        import math
+        from lib import finding_semantics as FS
+        from lib import report_common as RCOM
+        from lib import versioning as VER
+        from lib import apkid as APKID
+        from lib.ios import rules_ios as RI
+
+        tax_doc = T.load_catalog("rule_taxonomy.json")
+        all_pos = set(RCOM.POSITIVE_IDS) | set(RC.POSITIVE) | set(RI.IOS_POSITIVE_IDS)
+        obs_ids = set(FS.OBSERVATION_RULE_IDS)
+        gap_ids = set(FS.COVERAGE_GAP_RULE_IDS)
+
+        sev_map: dict[str, str] = {}
+        for rules in (RC.RULES, RC.NATIVE_RULES, RC.SMALI_RULES):
+            for r in rules:
+                sev_map.setdefault(r["id"], r.get("severity") or r.get("sev"))
+        for rid, r in RM.MANIFEST_RULES.items():
+            sev_map[rid] = r.get("severity") or r.get("sev")
+        for r in APKID.APKID_RULES:
+            sev_map[r["id"]] = r.get("severity") or r.get("sev")
+        for rid, r in SX.CROSSPLATFORM_RULE_META.items():
+            sev_map[rid] = r.get("severity") or r.get("sev")
+        for rid, r in RI.IOS_RULE_META.items():
+            sev_map[rid] = r.get("severity") or r.get("sev")
+
+        def _band(score: float) -> str:
+            if score >= 9.0:
+                return "critical"
+            if score >= 7.0:
+                return "high"
+            if score >= 4.0:
+                return "medium"
+            if score > 0.0:
+                return "low"
+            return "none"
+
+        scored_android = 0
+        scored_ios = 0
+        for section, rules_dict in (("rules", tax_doc["rules"]), ("ios_rules", tax_doc["ios_rules"])):
+            for rid, entry in rules_dict.items():
+                if "cvss_vector" not in entry:
+                    continue
+                vec = entry["cvss_vector"]
+                if section == "rules":
+                    scored_android += 1
+                else:
+                    scored_ios += 1
+                self.assertIsInstance(vec, str, f"{section}:{rid} cvss_vector must be string")
+                self.assertTrue(
+                    vec.startswith("CVSS:3.1/"),
+                    f"{section}:{rid} expected CVSS:3.1 vector, got {vec!r}",
+                )
+                score = VER.parse_cvss_vector(vec)
+                self.assertIsNotNone(score, f"{section}:{rid} invalid vector {vec!r}")
+                assert score is not None
+                self.assertTrue(math.isfinite(score) and 0.0 <= score <= 10.0)
+                self.assertNotIn(rid, all_pos, f"Positive control {rid} must not carry CVSS")
+                self.assertNotIn(rid, obs_ids, f"Observation rule {rid} must not carry CVSS")
+                self.assertNotIn(rid, gap_ids, f"Coverage-gap rule {rid} must not carry CVSS")
+                self.assertFalse(rid.endswith("-TRUNCATED"), f"Truncation marker {rid} must not carry CVSS")
+                self.assertFalse(rid.startswith("SCA-"), f"SCA rule {rid} must not carry default CVSS")
+                expected_sev = sev_map.get(rid)
+                self.assertNotEqual(expected_sev, "info", f"Info-only rule {rid} must not carry CVSS")
+                if expected_sev in ("critical", "high", "medium", "low"):
+                    self.assertEqual(
+                        _band(score),
+                        expected_sev,
+                        f"{section}:{rid} score {score} ({_band(score)}) != declared severity {expected_sev}",
+                    )
+
+        self.assertGreaterEqual(scored_android, 180)
+        self.assertGreaterEqual(scored_ios, 30)
+
+        for un_scored in (
+            "MANIFEST-PINNING",
+            "NET-CERT-PINNING",
+            "MANIFEST-FRAMEWORK",
+            "DYN-SSL-OBS",
+            "DYN-COVERAGE-GAP",
+            "SCA-CVE",
+        ):
+            self.assertNotIn("cvss_vector", tax_doc["rules"][un_scored])
+        for un_scored_ios in ("IOS-MACHO-ENCRYPTED", "IOS-MACHO-UNENCRYPTED", "IOS-PLIST-QUERY-SCHEMES"):
+            self.assertNotIn("cvss_vector", tax_doc["ios_rules"][un_scored_ios])

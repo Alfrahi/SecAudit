@@ -245,6 +245,7 @@
         "reachability": { "type": "string" },
         "cve": { "type": ["string", "null"] },
         "cvss": { "type": ["number", "string", "null"] },
+        "cvss_vector": { "type": ["string", "null"] },
         "dependency": { "type": ["string", "null"] },
         "version": { "type": ["string", "null"] }
       }

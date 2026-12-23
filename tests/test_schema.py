@@ -463,3 +463,310 @@ class TestCvssNormalization(unittest.TestCase):
         invalid_finding = SC.from_sca({**base, "cvss": "N/A"})
         self.assertIsNone(invalid_finding.attributes["cvss"])
         self.assertNotIn("cvss", invalid_finding.to_v1())
+
+    def test_rule_default_cvss_populated_and_round_trips(self):
+        from lib import masvs_taxonomy as MT
+        from lib import versioning as VER
+
+        raw_android = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Weak cipher mode (ECB / no IV)",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "sources/com/example/Crypto.java:10",
+            "source": "static",
+        }
+        expected_vec = MT.lookup_rule("CRYPTO-ECB")["cvss_vector"]
+        expected_score = VER.parse_cvss_vector(expected_vec)
+
+        f = SC.from_static(raw_android)
+        self.assertEqual(f.attributes["cvss"], expected_score)
+        self.assertEqual(f.attributes["cvss_vector"], expected_vec)
+        self.assertEqual(SC.validate_finding(f), [])
+        legacy_schema = json.loads(SC.LEGACY_SCHEMA_PATH.read_text(encoding="utf-8"))
+        jsonschema.validate(instance=f.to_dict(), schema=legacy_schema)
+
+        v1 = f.to_v1()
+        self.assertEqual(v1["cvss"], expected_score)
+        self.assertEqual(v1["cvss_vector"], expected_vec)
+        rt = SC.Finding.from_v1(v1)
+        self.assertEqual(rt.attributes["cvss"], expected_score)
+        self.assertEqual(rt.attributes["cvss_vector"], expected_vec)
+
+        raw_ios = {
+            "rule_id": "IOS-PLIST-ATS-ARBITRARY-LOADS",
+            "title": "ATS allows arbitrary loads",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "confidence": "confirmed",
+            "evidence": "NSAllowsArbitraryLoads=true",
+            "location": "Info.plist",
+            "source": "static",
+        }
+        ios_vec = MT.lookup_rule("IOS-PLIST-ATS-ARBITRARY-LOADS")["cvss_vector"]
+        ios_f = SC.from_static(raw_ios)
+        self.assertEqual(ios_f.attributes["cvss_vector"], ios_vec)
+        self.assertEqual(ios_f.attributes["cvss"], VER.parse_cvss_vector(ios_vec))
+
+    def test_rule_default_cvss_skipped_for_positive_info_and_sca(self):
+        cases = [
+            SC.from_static({
+                "rule_id": "MANIFEST-PINNING",
+                "title": "Pinning configured",
+                "severity": "info",
+                "masvs": "MASVS-NETWORK-2",
+                "confidence": "confirmed",
+                "evidence": "pin-set present",
+                "location": "res/xml/network_security_config.xml",
+            }),
+            SC.from_static({
+                "rule_id": "CRYPTO-ECB",
+                "title": "Positive test override",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "confirmed",
+                "evidence": "positive control",
+                "location": "A.java:1",
+                "positive": True,
+            }),
+            SC.from_dynamic({
+                "rule_id": "DYN-NATIVE-LOAD",
+                "title": "Native library loaded via loadLibrary",
+                "severity": "info",
+                "masvs": "MASVS-CODE-4",
+                "confidence": "confirmed",
+                "evidence": "System.loadLibrary(foo)",
+                "location": "runtime",
+            }),
+            SC.from_static({
+                "rule_id": "MANIFEST-FRAMEWORK",
+                "title": "Framework detected",
+                "severity": "info",
+                "masvs": "",
+                "confidence": "confirmed",
+                "evidence": "flutter",
+                "location": "AndroidManifest.xml",
+            }),
+            SC.from_sca({
+                "rule_id": "SCA-CVE",
+                "title": "Unscored advisory",
+                "severity": "medium",
+                "masvs": "MASVS-CODE-3",
+                "confidence": "confirmed",
+                "evidence": "GHSA-0000",
+                "location": "lib.jar",
+            }),
+        ]
+        for finding in cases:
+            with self.subTest(rule_id=finding.rule_id, severity=finding.severity):
+                self.assertIsNone(finding.attributes["cvss"])
+                self.assertNotIn("cvss_vector", finding.attributes)
+                v1 = finding.to_v1()
+                self.assertNotIn("cvss", v1)
+                self.assertNotIn("cvss_vector", v1)
+
+    def test_explicit_cvss_never_overwritten_by_rule_default(self):
+        sca_f = SC.from_sca({
+            "rule_id": "SCA-CVE",
+            "title": "Upstream scored advisory",
+            "severity": "critical",
+            "masvs": "MASVS-CODE-3",
+            "confidence": "confirmed",
+            "evidence": "CVE-2026-9999",
+            "location": "dep.jar",
+            "cvss": 9.8,
+        })
+        self.assertEqual(sca_f.attributes["cvss"], 9.8)
+        self.assertNotIn("cvss_vector", sca_f.attributes)
+
+        override_f = SC.from_static({
+            "rule_id": "CRYPTO-ECB",
+            "title": "Explicit override score",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "A.java:2",
+            "cvss": 4.2,
+        })
+        self.assertEqual(override_f.attributes["cvss"], 4.2)
+        self.assertNotIn("cvss_vector", override_f.attributes)
+
+        zero_f = SC.from_static({
+            "rule_id": "CRYPTO-ECB",
+            "title": "Explicit zero score",
+            "severity": "low",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "A.java:3",
+            "cvss": 0.0,
+        })
+        self.assertEqual(zero_f.attributes["cvss"], 0.0)
+        self.assertNotIn("cvss_vector", zero_f.attributes)
+
+        vec_only_f = SC.from_static({
+            "rule_id": "CRYPTO-ECB",
+            "title": "Explicit vector only",
+            "severity": "critical",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "confirmed",
+            "evidence": "AES/ECB",
+            "location": "A.java:4",
+            "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        })
+        self.assertEqual(vec_only_f.attributes["cvss"], 9.8)
+        self.assertEqual(
+            vec_only_f.attributes["cvss_vector"],
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        )
+
+        # CVSS 4.0 vector also computes deterministically via lib.versioning
+        vec4_f = SC.from_static({
+            "rule_id": "CRYPTO-ECB",
+            "title": "Explicit v4 vector",
+            "severity": "critical",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "confirmed",
+            "evidence": "AES/ECB",
+            "location": "A.java:5",
+            "cvss_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
+        })
+        self.assertEqual(vec4_f.attributes["cvss"], 9.3)
+        self.assertTrue(vec4_f.attributes["cvss_vector"].startswith("CVSS:4.0/"))
+
+    def test_cvss_vector_strict_validation_and_band_guard(self):
+        from lib import masvs_taxonomy as MT
+        from lib import versioning as VER
+
+        bad_vectors = [
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/\n- **Injected:** x",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/`<script>alert(1)</script>`",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:INVALID/C:H/I:H/A:H",
+            "CVSS:3.9/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/",
+            "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/EXTRA:FOO",
+            "CVSS:3.1/AV:N/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        ]
+        for bad in bad_vectors:
+            with self.subTest(bad=bad):
+                self.assertIsNone(VER.parse_cvss_vector(bad))
+                self.assertIsNone(SC.normalize_cvss_vector(bad))
+
+        # Valid temporal/environmental metrics are accepted
+        temporal = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/E:P/RL:O/RC:C"
+        self.assertEqual(VER.parse_cvss_vector(temporal), 9.8)
+        self.assertEqual(SC.normalize_cvss_vector(temporal), temporal)
+
+        # Contradictory explicit cvss + cvss_vector keeps explicit cvss and drops vector
+        with mock.patch.object(SC.C, "warn") as mw:
+            contra = SC.from_static({
+                "rule_id": "CRYPTO-ECB",
+                "title": "Contradictory CVSS",
+                "severity": "low",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES/ECB",
+                "location": "A.java:6",
+                "cvss": 2.0,
+                "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+            })
+        self.assertEqual(contra.attributes["cvss"], 2.0)
+        self.assertNotIn("cvss_vector", contra.attributes)
+        self.assertTrue(mw.called)
+
+        # Invalid explicit cvss drops any accompanying vector so an orphan vector
+        # never synthesizes its score on round-trip
+        orphan_vec = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        for bad_score in ("N/A", "", False, 11.0, -1.0, "NaN", float("inf")):
+            with self.subTest(bad_score=bad_score):
+                invalid_pair = SC.from_static({
+                    "rule_id": "CUSTOM-NO-DEFAULT",
+                    "title": "Invalid score with vector",
+                    "severity": "high",
+                    "masvs": "MASVS-CRYPTO-1",
+                    "confidence": "likely",
+                    "evidence": "AES/ECB",
+                    "location": "A.java:6",
+                    "cvss": bad_score,
+                    "cvss_vector": orphan_vec,
+                })
+                self.assertIsNone(invalid_pair.attributes["cvss"])
+                self.assertNotIn("cvss_vector", invalid_pair.attributes)
+                v1_pair = invalid_pair.to_v1()
+                self.assertNotIn("cvss", v1_pair)
+                self.assertNotIn("cvss_vector", v1_pair)
+                rt_pair = SC.Finding.from_v1(v1_pair)
+                self.assertIsNone(rt_pair.attributes["cvss"])
+                self.assertNotIn("cvss_vector", rt_pair.attributes)
+
+        # On a rule with a taxonomy default, dropping the invalid pair's orphan 9.8
+        # vector ensures round-trip cannot synthesize 9.8 (only the rule default applies
+        # once both fields are absent in v1)
+        default_invalid = SC.from_static({
+            "rule_id": "CRYPTO-ECB",
+            "title": "Invalid score with orphan vector",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "A.java:7",
+            "cvss": "N/A",
+            "cvss_vector": orphan_vec,
+        })
+        self.assertIsNone(default_invalid.attributes["cvss"])
+        self.assertNotIn("cvss_vector", default_invalid.attributes)
+        rt_default = SC.Finding.from_v1(default_invalid.to_v1())
+        self.assertNotEqual(rt_default.attributes["cvss"], 9.8)
+        self.assertNotEqual(rt_default.attributes.get("cvss_vector"), orphan_vec)
+
+        # Signed negative zero normalizes to positive 0.0
+        self.assertEqual(str(SC.normalize_cvss(-0.0)), "0.0")
+
+        # Multi-severity rules never receive a default vector whose band disagrees
+        for rid, sev in (
+            ("MANIFEST-NETSEC-CFG", "high"),
+            ("MANIFEST-EXPORTED-NO-PERM", "medium"),
+            ("SECRET-ASSIGN", "critical"),
+            ("DYN-NATIVE-LOAD", "medium"),
+            ("DYN-PLAT-NOTIFICATION", "low"),
+        ):
+            with self.subTest(rule_id=rid, severity=sev):
+                f = SC.from_static({
+                    "rule_id": rid,
+                    "title": f"{rid} ({sev})",
+                    "severity": sev,
+                    "masvs": "MASVS-CRYPTO-1",
+                    "confidence": "likely",
+                    "evidence": "test",
+                    "location": "A.java:7",
+                })
+                self.assertIsNone(f.attributes["cvss"])
+                self.assertNotIn("cvss_vector", f.attributes)
+
+        # Aliased Kotlin rules use their own calibrated taxonomy entries
+        kt_wv = SC.from_static({
+            "rule_id": "KT-WEBVIEW-CLIENT",
+            "title": "Insecure Kotlin WebViewClient",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-2",
+            "confidence": "likely",
+            "evidence": "onReceivedSslError",
+            "location": "A.kt:10",
+        })
+        self.assertEqual(kt_wv.attributes["cvss_vector"], MT.lookup_rule("KT-WEBVIEW-CLIENT")["cvss_vector"])
+        self.assertEqual(kt_wv.attributes["cvss"], VER.parse_cvss_vector(kt_wv.attributes["cvss_vector"]))
+
+        kt_iv = SC.from_static({
+            "rule_id": "KT-STATIC-IV",
+            "title": "Static IV in Kotlin",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-2",
+            "confidence": "likely",
+            "evidence": "byteArrayOf",
+            "location": "A.kt:12",
+        })
+        self.assertEqual(kt_iv.attributes["cvss_vector"], MT.lookup_rule("KT-STATIC-IV")["cvss_vector"])
+        self.assertEqual(kt_iv.attributes["cvss"], VER.parse_cvss_vector(kt_iv.attributes["cvss_vector"]))

@@ -657,7 +657,8 @@ def render_app(apk: Path, include_potential: bool = False,
         f"additionally weighs heuristic leads (Appendix B) and third-party SDK findings at "
         f"`scan.thirdparty_weight` = {_format_weight(_thirdparty_weight(cfg=c))} — "
         f"{scored_total} scorable finding(s) consumed. Positive controls, suppressed, and "
-        f"arbitrated-downgraded findings never move the score._\n"
+        f"arbitrated-downgraded findings never move the score. This 0–100 rating is "
+        f"SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._\n"
     )
     # §2 aggregates by control, so the positive controls it reports as
     # "positive" rows are re-added here explicitly: they left `primary` above

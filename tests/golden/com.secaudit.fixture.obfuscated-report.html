@@ -50,7 +50,7 @@ ul { padding-left: 2em; }
 <tr><td>Informational</td><td>1</td></tr>
 <tr><td>Heuristic leads (Appendix B)</td><td>9</td></tr>
 </table>
-<p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._</p>
+<p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
 <pre><code>Score: 5 (critical)
 Base: 100 - total_penalty(144.4312) -&gt; raw_score=5
   critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
@@ -159,7 +159,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:147</code></li>
 <li><strong>Occurrences:</strong> 3</li>
-<li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 9.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:147</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:204</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></p>
 <ul>
@@ -191,7 +191,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>res/values/strings.xml:3</code></li>
-<li><strong>Evidence:</strong> Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource</li>
+<li><strong>Evidence:</strong> Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource (CVSS 9.8, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
@@ -210,7 +210,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code></li>
 <li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: getSecret]</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: getSecret] (CVSS 9.8, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></p>
 <ul>
@@ -232,7 +232,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2] (CVSS 9.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code></p>
 <ul>
@@ -266,7 +266,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code></li>
 <li><strong>Occurrences:</strong> 3</li>
-<li><strong>Evidence:</strong> 3 occurrence(s) in smali</li>
+<li><strong>Evidence:</strong> 3 occurrence(s) in smali (CVSS 9.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:707</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:713</code></p>
 <ul>
@@ -289,7 +289,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
-<li><strong>Evidence:</strong> android:usesCleartextTraffic=&quot;true&quot;</li>
+<li><strong>Evidence:</strong> android:usesCleartextTraffic=&quot;true&quot; (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-319</li>
 <li><strong>Description:</strong> The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.</li>
 <li><strong>Impact:</strong> Session cookies, tokens and PII readable on hostile networks; credential capture.</li>
@@ -307,7 +307,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
-<li><strong>Evidence:</strong> android:debuggable=&quot;true&quot;</li>
+<li><strong>Evidence:</strong> android:debuggable=&quot;true&quot; (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 <li><strong>CWE:</strong> CWE-489</li>
 <li><strong>Description:</strong> A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.</li>
 <li><strong>Impact:</strong> Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.</li>
@@ -325,7 +325,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SyncService]</li>
+<li><strong>Evidence:</strong> service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SyncService] (CVSS 7.1, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
@@ -344,7 +344,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.LeakyProvider]</li>
+<li><strong>Evidence:</strong> provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.LeakyProvider] (CVSS 7.1, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
@@ -381,7 +381,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:138</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: encryptEcb]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: encryptEcb] (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:138</code></p>
 <ul>
@@ -403,7 +403,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code></li>
 <li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: loadPlugin]</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: loadPlugin] (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:403</code></p>
 <ul>
@@ -425,7 +425,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:81</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: callApi]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: callApi] (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:81</code></p>
 <ul>
@@ -447,7 +447,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/BootReceiver.smali:26</code></li>
 <li><strong>Occurrences:</strong> 5</li>
-<li><strong>Evidence:</strong> 5 occurrence(s) in smali</li>
+<li><strong>Evidence:</strong> 5 occurrence(s) in smali (CVSS 7.5, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/BootReceiver.smali:26</code>, <code>smali/com/secaudit/fixture/MainActivity.smali:53</code>, <code>smali/com/secaudit/fixture/SyncService.smali:34</code>, <code>smali/com/secaudit/fixture/VulnApp$Bridge.smali:49</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code></p>
 <ul>
@@ -471,7 +471,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
 <ul>
@@ -499,7 +499,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:117</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:117</code></p>
 <ul>
@@ -520,7 +520,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
 <ul>
@@ -551,7 +551,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
-<li><strong>Evidence:</strong> android:allowBackup=&quot;true&quot;</li>
+<li><strong>Evidence:</strong> android:allowBackup=&quot;true&quot; (CVSS 4.6, <code>CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-530</li>
 <li><strong>Description:</strong> Backup-enabled apps can have their private data exported by a malicious backup transport on the device.</li>
 <li><strong>Impact:</strong> Extraction of tokens/sessions from app storage without root.</li>
@@ -569,7 +569,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> .MainActivity &lt;- secureaudit://login</li>
+<li><strong>Evidence:</strong> .MainActivity &lt;- secureaudit://login (CVSS 5.4, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-939</li>
 <li><strong>Description:</strong> URL schemes handled by exported components are attacker-reachable from a browser or another app.</li>
 <li><strong>Impact:</strong> Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.</li>
@@ -626,7 +626,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:377</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: legacyDigest]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: legacyDigest] (CVSS 5.9, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:377</code></p>
 <ul>
@@ -647,7 +647,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: storeExternalImage]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: storeExternalImage] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></p>
 <ul>
@@ -669,7 +669,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:510</code></li>
 <li><strong>Occurrences:</strong> 3</li>
-<li><strong>Evidence:</strong> 3 occurrence(s) in smali [static call site: saveToken]</li>
+<li><strong>Evidence:</strong> 3 occurrence(s) in smali [static call site: saveToken] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:510</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:517</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
@@ -696,7 +696,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code></code></li>
-<li><strong>Evidence:</strong> targetSdkVersion=30</li>
+<li><strong>Evidence:</strong> targetSdkVersion=30 (CVSS 2.9, <code>CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-1104</li>
 <li><strong>Description:</strong> minSdk/targetSdk levels that leave the app on outdated platform hardening.</li>
 <li><strong>Impact:</strong> Legacy permission model, cleartext defaults, and unpatched platform behaviors.</li>
@@ -714,7 +714,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
 <ul>
@@ -786,7 +786,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code></li>
 <li><strong>Occurrences:</strong> 3</li>
-<li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.7, <code>CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:212</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:269</code></p>
 <ul>
@@ -810,7 +810,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:204</code></li>
 <li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:204</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></p>
 <ul>
@@ -843,7 +843,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:485</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: runRootCheck]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: runRootCheck] (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:485</code></p>
 <ul>
@@ -865,7 +865,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></li>
 <li><strong>Occurrences:</strong> 5</li>
-<li><strong>Evidence:</strong> 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.5, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:19</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:450</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
@@ -890,7 +890,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code></li>
 <li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: handleIntent]</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: handleIntent] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:350</code></p>
 <ul>
@@ -912,7 +912,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:414</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: logSession]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: logSession] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:414</code></p>
 <ul>
@@ -940,7 +940,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:65</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: broadcastToken]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: broadcastToken] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:65</code></p>
 <ul>

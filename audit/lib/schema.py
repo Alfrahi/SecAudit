@@ -29,6 +29,7 @@ except ImportError as _js_exc:
 from . import common as C
 from . import finding_semantics as FS
 from . import masvs_taxonomy as MT
+from . import versioning as VER
 
 SCHEMA_VERSION = "1.0"
 # The canonical validator enforces finding-v1.1: a strict superset of v1 that
@@ -586,7 +587,7 @@ class Finding:
                 continue
             if k not in out and v is not None:
                 out[k] = _redact_value(copy.deepcopy(v))
-        for k in ("occurrences", "origin", "sdk_package", "cve", "cvss", "dependency", "version"):
+        for k in ("occurrences", "origin", "sdk_package", "cve", "cvss", "cvss_vector", "dependency", "version"):
             if k in self.attributes and self.attributes[k] is not None and k not in out:
                 if k == "occurrences" and self.attributes[k] == 1 and "occurrences" not in self.extra:
                     continue
@@ -969,7 +970,114 @@ def normalize_cvss(val: Any) -> float | None:
             return None
     else:
         return None
-    return num if math.isfinite(num) and 0.0 <= num <= 10.0 else None
+    if not (math.isfinite(num) and 0.0 <= num <= 10.0):
+        return None
+    return 0.0 if num == 0.0 else num
+
+
+def cvss_score_from_vector(vector: Any) -> float | None:
+    """Compute a finite CVSS 3.0/3.1/4.0 base score in ``[0.0, 10.0]`` via ``lib.versioning``."""
+    if not isinstance(vector, str):
+        return None
+    text = vector.strip()
+    if any(ch.isspace() or ch == "`" or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+        return None
+    if text.startswith("CVSS:4.0/"):
+        score = VER.parse_cvss4_vector(text)
+    elif text.startswith(("CVSS:3.0/", "CVSS:3.1/")):
+        score = VER.parse_cvss_vector(text)
+    else:
+        return None
+    return normalize_cvss(score)
+
+
+def normalize_cvss_vector(val: Any) -> str | None:
+    """Validate and strip a CVSS 3.0/3.1/4.0 vector string using ``lib.versioning``."""
+    if not isinstance(val, str):
+        return None
+    text = val.strip()
+    return text if cvss_score_from_vector(text) is not None else None
+
+
+def resolve_cvss_pair(
+    raw_cvss: Any,
+    raw_cvss_vector: Any,
+    *,
+    warn_context: str = "",
+) -> tuple[float | None, str | None]:
+    """Reconcile an explicit ``(cvss, cvss_vector)`` pair without contradiction.
+
+    Preserves any valid explicit numeric score (never overwritten), drops a
+    vector when ``raw_cvss`` is non-``None`` and invalid (so no orphan vector
+    synthesizes a score on round-trip), drops a vector whose computed score
+    disagrees with the explicit score by more than 0.05, and derives a score
+    from a valid vector only when ``raw_cvss`` is ``None``.
+    """
+    cvss_val = normalize_cvss(raw_cvss)
+    cvss_vec_val = normalize_cvss_vector(raw_cvss_vector)
+    if cvss_val is not None:
+        if cvss_vec_val is not None:
+            vec_score = cvss_score_from_vector(cvss_vec_val)
+            if vec_score is not None and abs(vec_score - cvss_val) > 0.05:
+                if warn_context:
+                    C.warn(
+                        f"{warn_context}: dropping contradictory cvss_vector "
+                        f"(vector scores {vec_score:.1f}, explicit cvss is {cvss_val:.1f})"
+                    )
+                cvss_vec_val = None
+        return cvss_val, cvss_vec_val
+    if raw_cvss is not None:
+        return None, None
+    if cvss_vec_val is not None:
+        return cvss_score_from_vector(cvss_vec_val), cvss_vec_val
+    return None, None
+
+
+def _cvss_severity_band(score: float) -> str:
+    """Map a numeric CVSS base score to its standard qualitative severity band."""
+    if score >= 9.0:
+        return "critical"
+    if score >= 7.0:
+        return "high"
+    if score >= 4.0:
+        return "medium"
+    if score > 0.0:
+        return "low"
+    return "info"
+
+
+def _default_rule_cvss(
+    canonical_rule: str,
+    rule_id: str,
+    severity: str,
+) -> tuple[float | None, str | None]:
+    """Look up a rule's default CVSS vector when its band matches ``severity``.
+
+    Prefers an exact rule-ID entry (including uppercase aliases such as
+    ``KT-WEBVIEW-CLIENT``) over the canonical rule ID so aliased rules keep
+    their own calibrated vector.  Refuses to attach a default whose computed
+    CVSS band disagrees with the finding's declared severity.
+    """
+    tax_entry: dict[str, Any] = {}
+    try:
+        for candidate in (rule_id, rule_id.upper(), canonical_rule):
+            if not candidate:
+                continue
+            found = MT.lookup_rule(candidate)
+            if found:
+                tax_entry = found
+                break
+    except (FileNotFoundError, OSError):
+        return None, None
+    vec = normalize_cvss_vector(tax_entry.get("cvss_vector"))
+    if vec is None:
+        return None, None
+    score = cvss_score_from_vector(vec)
+    if score is None:
+        return None, None
+    if _cvss_severity_band(score) != severity:
+        return None, None
+    return score, vec
 
 
 def _normalize_severity(raw_sev: Any) -> str:
@@ -1077,7 +1185,7 @@ _KNOWN_HANDLED_KEYS = frozenset({
     "masvs_controls",
     "source_records", "taxonomy", "entity", "provenance", "positive",
     "occurrences", "origin", "sdk_package", "reachability", "cve",
-    "cvss", "dependency", "version", "arbitration", "verification",
+    "cvss", "cvss_vector", "dependency", "version", "arbitration", "verification",
     "runtime_join_key", "correlation", "needs_review",
     "finding_kind", "verification_state", "exploitability", "evidence_quality",
     "suppressed", "suppression",
@@ -1175,16 +1283,47 @@ def _adapt_common(
     except (ValueError, TypeError):
         occ_int = 1
 
+    positive_flag = bool(raw.get("positive") or extra_dict.get("positive", False))
+    semantics = FS.derive_semantics(
+        raw,
+        engine=engine,
+        positive=positive_flag,
+        engines=sorted({s.engine for s in sources if s.engine}),
+    )
+
+    raw_cvss_present = raw.get("cvss") is not None
+    cvss_val, cvss_vec_val = resolve_cvss_pair(
+        raw.get("cvss"),
+        raw.get("cvss_vector"),
+        warn_context=f"{engine}: {rule_id}",
+    )
+    if (
+        cvss_val is None
+        and not raw_cvss_present
+        and cvss_vec_val is None
+        and not positive_flag
+        and sev != "info"
+        and engine.strip().lower() != "sca"
+        and not canonical.upper().startswith("SCA-")
+        and not rule_id.upper().startswith("SCA-")
+        and semantics["finding_kind"] not in (
+            "positive_control", "observation", "coverage_gap", "dependency_advisory"
+        )
+    ):
+        cvss_val, cvss_vec_val = _default_rule_cvss(canonical, rule_id, sev)
+
     attributes: dict[str, Any] = {
         "occurrences": occ_int,
         "origin": C.redact(str(raw.get("origin") or extra_dict.get("origin") or "app")),
         "sdk_package": C.redact(str(raw.get("sdk_package") or extra_dict.get("sdk_package") or "")),
         "reachability": C.redact(str(raw.get("reachability") or "unknown")),
         "cve": C.redact_data(raw.get("cve")),
-        "cvss": normalize_cvss(raw.get("cvss")),
+        "cvss": cvss_val,
         "dependency": C.redact_data(raw.get("dependency")),
         "version": C.redact_data(raw.get("version")),
     }
+    if cvss_vec_val is not None:
+        attributes["cvss_vector"] = cvss_vec_val
 
     arb = raw.get("arbitration")
     raw_verif = raw.get("verification")
@@ -1257,14 +1396,6 @@ def _adapt_common(
     if str(raw.get("confidence") or "").strip().lower() == "info":
         preserved_extra["_v1_confidence"] = "info"
     preserved_extra = C.redact_data(preserved_extra)
-
-    positive_flag = bool(raw.get("positive") or extra_dict.get("positive", False))
-    semantics = FS.derive_semantics(
-        raw,
-        engine=engine,
-        positive=positive_flag,
-        engines=sorted({s.engine for s in sources if s.engine}),
-    )
 
     finding = Finding(
         schema_version=SCHEMA_VERSION,

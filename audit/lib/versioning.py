@@ -165,28 +165,70 @@ def compare_versions(a: str, b: str, scheme: str = "maven") -> int:
     return 0
 
 
+_CVSS3_PREFIXES = ("CVSS:3.0/", "CVSS:3.1/")
+_CVSS3_BASE_METRICS = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
+_CVSS3_VALUE_NAMES: dict[str, frozenset[str]] = {
+    "AV": frozenset({"N", "A", "L", "P"}),
+    "AC": frozenset({"L", "H"}),
+    "PR": frozenset({"N", "L", "H"}),
+    "UI": frozenset({"N", "R"}),
+    "S": frozenset({"U", "C"}),
+    "C": frozenset({"N", "L", "H"}),
+    "I": frozenset({"N", "L", "H"}),
+    "A": frozenset({"N", "L", "H"}),
+    # Optional temporal/environmental metrics are accepted when strictly valid
+    # (they do not alter the base score computed below).
+    "E": frozenset({"X", "U", "P", "F", "H"}),
+    "RL": frozenset({"X", "O", "T", "W", "U"}),
+    "RC": frozenset({"X", "U", "R", "C"}),
+    "CR": frozenset({"X", "L", "M", "H"}),
+    "IR": frozenset({"X", "L", "M", "H"}),
+    "AR": frozenset({"X", "L", "M", "H"}),
+    "MAV": frozenset({"X", "N", "A", "L", "P"}),
+    "MAC": frozenset({"X", "L", "H"}),
+    "MPR": frozenset({"X", "N", "L", "H"}),
+    "MUI": frozenset({"X", "N", "R"}),
+    "MS": frozenset({"X", "U", "C"}),
+    "MC": frozenset({"X", "N", "L", "H"}),
+    "MI": frozenset({"X", "N", "L", "H"}),
+    "MA": frozenset({"X", "N", "L", "H"}),
+}
+
+
 def parse_cvss_vector(vector: str) -> float | None:
-    """Calculate CVSS 3.0/3.1 Base Score from a vector string."""
-    if not isinstance(vector, str) or not vector.startswith("CVSS:3."):
+    """Calculate CVSS 3.0/3.1 Base Score from a strictly validated vector string."""
+    if not isinstance(vector, str):
+        return None
+    text = vector.strip()
+    if text != vector or text.endswith("/"):
+        return None
+    prefix = next((p for p in _CVSS3_PREFIXES if text.startswith(p)), None)
+    if prefix is None:
         return None
 
-    parts = {}
-    for item in vector.split("/"):
-        if ":" in item:
-            k, v = item.split(":", 1)
-            parts[k.strip().upper()] = v.strip().upper()
+    parts: dict[str, str] = {}
+    for item in text[len(prefix):].split("/"):
+        if not item or ":" not in item:
+            return None
+        k, _, v = item.partition(":")
+        if k in parts:
+            return None
+        allowed = _CVSS3_VALUE_NAMES.get(k)
+        if allowed is None or v not in allowed:
+            return None
+        parts[k] = v
 
-    scope = parts.get("S")
-    av = parts.get("AV")
-    ac = parts.get("AC")
-    pr = parts.get("PR")
-    ui = parts.get("UI")
-    c = parts.get("C")
-    i = parts.get("I")
-    a = parts.get("A")
-
-    if not all([scope, av, ac, pr, ui, c, i, a]):
+    if any(m not in parts for m in _CVSS3_BASE_METRICS):
         return None
+
+    scope = parts["S"]
+    av = parts["AV"]
+    ac = parts["AC"]
+    pr = parts["PR"]
+    ui = parts["UI"]
+    c = parts["C"]
+    i = parts["I"]
+    a = parts["A"]
 
     av_weights = {"N": 0.85, "A": 0.62, "L": 0.55, "P": 0.2}
     ac_weights = {"L": 0.77, "H": 0.44}
@@ -195,14 +237,7 @@ def parse_cvss_vector(vector: str) -> float | None:
     ui_weights = {"N": 0.85, "R": 0.62}
     cia_weights = {"N": 0.0, "L": 0.22, "H": 0.56}
 
-    if av not in av_weights or ac not in ac_weights or ui not in ui_weights:
-        return None
-    if c not in cia_weights or i not in cia_weights or a not in cia_weights:
-        return None
-
-    pr_val = pr_weights_c.get(pr) if scope == "C" else pr_weights_u.get(pr)
-    if pr_val is None:
-        return None
+    pr_val = pr_weights_c[pr] if scope == "C" else pr_weights_u[pr]
 
     exploitability = 8.22 * av_weights[av] * ac_weights[ac] * pr_val * ui_weights[ui]
     iss = 1.0 - ((1.0 - cia_weights[c]) * (1.0 - cia_weights[i]) * (1.0 - cia_weights[a]))

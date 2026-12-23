@@ -25,7 +25,7 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 p
 | Heuristic leads (Appendix B) | 1 |
 
 **Risk score: 100/100** — no material findings
-_Population: §1 counts primary defects only (1 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 0 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
+_Population: §1 counts primary defects only (1 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 0 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
 
 ```text
 Score: 100 (no material findings)
