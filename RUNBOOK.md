@@ -647,3 +647,38 @@ app set, re-capture and commit the new baseline in a reviewed change —
 differs. Committed baselines carry that identity next to every number, and a
 family without a measured baseline has no gate ("not armed", exit 0) — no
 performance claim is made before measurement.
+
+## 12. All-in-one container image
+
+The root [`Dockerfile`](Dockerfile) packages SecAudit with its pinned Python
+virtual environment, OpenJDK 21 (`JAVA_HOME=/usr/lib/jvm/secaudit-java21`), and
+the SHA-256-verified analyzer toolchain (`tools/`, fetched via
+`scripts/fetch_tools.py` from `audit/toolchain.json`). It runs as the non-root
+`secaudit` user (UID/GID `1000`) with writable mount points at `/data/apks`,
+`/data/work`, and `/data/reports` (wired via `SECAUDIT_WORK_DIR`,
+`SECAUDIT_REPORTS_DIR`, and `/app/apks -> /data/apks`).
+
+```bash
+# Build (default base is digest-pinned python:3.12-slim with constraints.txt)
+docker build -t secaudit:local .
+
+# Build with strict pip hash verification (requires a digest-pinned CPython 3.13
+# Linux x86_64 base matching requirements-hashes.txt)
+docker build \
+  --build-arg BASE_IMAGE=python:3.13-slim \
+  --build-arg BASE_IMAGE_DIGEST=sha256:<index-digest> \
+  --build-arg PIP_REQUIRE_HASHES=1 \
+  -t secaudit:local .
+
+# Run preflight or any stage command (pass --user if host dirs use another UID)
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  -v "$PWD/apks:/data/apks:ro" \
+  -v "$PWD/work:/data/work" \
+  -v "$PWD/reports:/data/reports" \
+  secaudit:local preflight
+```
+
+If the toolchain release asset is hosted on a private repository, pass the
+token as a BuildKit secret (`--secret id=toolchain_token,env=SECAUDIT_TOOLCHAIN_TOKEN`)
+rather than an `ARG` or `ENV`.

@@ -828,6 +828,66 @@ class TestAnalyzerSidecarProvenance(unittest.TestCase):
         self.assertIn("container_image_digest", default_config()["plugins"])
 
 
+class TestAllInOneDockerfile(unittest.TestCase):
+    """Static provenance and hardening invariants for the root Dockerfile."""
+
+    DOCKERFILE = ROOT / "Dockerfile"
+    DOCKERIGNORE = ROOT / ".dockerignore"
+
+    def setUp(self):
+        self.text = self.DOCKERFILE.read_text(encoding="utf-8")
+        self.ignore_lines = {
+            ln.strip()
+            for ln in self.DOCKERIGNORE.read_text(encoding="utf-8").splitlines()
+            if ln.strip() and not ln.lstrip().startswith("#")
+        }
+
+    def test_base_image_is_digest_pinned_in_every_stage(self):
+        self.assertRegex(self.text, r"(?m)^ARG BASE_IMAGE=\S+$")
+        self.assertNotRegex(self.text, r"(?m)^ARG BASE_IMAGE=\S+:latest$")
+        digest_arg = re.search(
+            r"(?m)^ARG BASE_IMAGE_DIGEST=(sha256:[0-9a-f]{64})$", self.text
+        )
+        self.assertIsNotNone(
+            digest_arg,
+            "BASE_IMAGE_DIGEST must pin a sha256:<64 lowercase hex> index digest",
+        )
+        froms = [ln for ln in self.text.splitlines() if ln.startswith("FROM ")]
+        self.assertGreaterEqual(len(froms), 3, "expected a multi-stage build")
+        for ln in froms:
+            self.assertIn("@${BASE_IMAGE_DIGEST}", ln,
+                          f"stage FROM is not digest-pinned: {ln!r}")
+            self.assertNotRegex(ln, r"FROM \$\{BASE_IMAGE\}($|\s)", ln)
+
+    def test_toolchain_uses_verified_fetch_script_and_non_root_runtime(self):
+        self.assertIn("scripts/fetch_tools.py", self.text)
+        self.assertIn("audit/toolchain.json", self.text)
+        self.assertIn("--require-hashes", self.text)
+        self.assertIn("requirements-hashes.txt", self.text)
+        self.assertRegex(self.text, r"(?m)^USER\s+(?!root\b|0\b)\S+$")
+        self.assertIn("SECAUDIT_WORK_DIR=\"/data/work\"", self.text)
+        self.assertIn("SECAUDIT_REPORTS_DIR=\"/data/reports\"", self.text)
+        self.assertIn("ENTRYPOINT [\"/app/.venv/bin/python\", \"/app/audit/audit.py\"]", self.text)
+        self.assertNotRegex(self.text, r"(?m)^(ARG|ENV)\s+.*TOKEN\b")
+
+    def test_dockerignore_excludes_secrets_outputs_and_caches(self):
+        for pattern in (
+            ".git",
+            ".env",
+            ".env.*",
+            "*.key",
+            "*.pem",
+            ".mobsf",
+            ".zap",
+            "work",
+            "reports",
+            "TMP",
+            "__pycache__",
+            "**/__pycache__",
+        ):
+            self.assertIn(pattern, self.ignore_lines, f"missing .dockerignore entry: {pattern}")
+
+
 class TestScriptVenvReexecGuards(unittest.TestCase):
     """Several scripts re-exec into the repo venv when run with a foreign
     interpreter.  That convenience is only safe as *script* execution: the
