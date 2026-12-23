@@ -9,6 +9,12 @@
       "package": [
         "name='com.secaudit.fixture.obfuscated' versionCode='1' versionName='1.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'"
       ],
+      "versionCode": [
+        "1"
+      ],
+      "versionName": [
+        "1.0"
+      ],
       "sdkVersion": [
         "24"
       ],
@@ -36,8 +42,8 @@
       "native-code": null,
       "sdkVersion": "24",
       "targetSdkVersion": "30",
-      "versionName": null,
-      "versionCode": null
+      "versionName": "1.0",
+      "versionCode": "1"
     }
   },
   "cert": {
@@ -69,13 +75,14 @@
       "derived": []
     },
     "run": {
-      "run_id": "run-ea63c4b6a8a439fa",
-      "started_at": "2026-12-21T05:11:21+0300",
+      "run_id": "run-49c59289dfb1d94a",
+      "started_at": "2026-12-23T00:26:26+0300",
       "toolkit_version": "0.1.0",
-      "source_revision": "8c5f448e42c15d485b6b5709a474f4028a8a4a39",
-      "config_sha256": "78bfc836bf6e84f1a944797f0770b1db2a7d2b8bec6c30a25248469d44c20698",
-      "rules_sha256": "22dac1356928a6a5971f58b8a4fba8ead2e9d0e7574e38bfb221b72213be0ba4",
-      "catalog_sha256": "ca1bc360d6dd5bf5c87bf0f38b84db9734f7985b48af36cae880b9f428b5f440"
+      "source_revision": "04ff9661648f141abb1bc2dfcb249f9bf7db7a66",
+      "config_sha256": "9d265531c62abcabdd91c504ad596b8cfdd42493b66205a06a056aae74ec90f3",
+      "rules_sha256": "214a743b221bb9aa6226d14b9e4d45b45f81bb8b2309814ee9b777358be98562",
+      "catalog_sha256": "78e9b5845883807ec86279773aa4c5cc387d5a67e9fb170bd7622f8ce21ccbff",
+      "source_dirty": true
     }
   }
 }

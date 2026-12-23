@@ -4614,12 +4614,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "5003437ec217ff43_4afb0cd6f14623045714e943",
+    "key": "5003437ec217ff43_b0a9a2ff0fe73962ef540b18",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.5+0.1.0+601c9884934d",
+    "analyzer_version": "static/1.6+0.1.0+c1eca690df54",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

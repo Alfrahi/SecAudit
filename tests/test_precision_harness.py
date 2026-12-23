@@ -456,7 +456,7 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(payload_all["overall"]["mismatches"], 0)
         self.assertEqual(payload_all["overall"]["unlabelled_findings"], 0)
         self.assertEqual(payload_all["overall"]["rule_coverage"], 1.0)
-        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 184)
+        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 186)
 
         # Required TP/TN rule thresholds catch zero-TP or zero-TN rules explicitly.
         base_rep, _ = PH.run_harness()
@@ -522,8 +522,8 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertTrue(payload_merged["thresholds"]["passed"])
         ov_merged = payload_merged["overall"]
         self.assertEqual(ov_merged["fixtures"], 14)
-        self.assertEqual(ov_merged["active_rules_total"], 229)
-        self.assertEqual(ov_merged["rules_with_positive_coverage"], 228)
+        self.assertEqual(ov_merged["active_rules_total"], 231)
+        self.assertEqual(ov_merged["rules_with_positive_coverage"], 230)
         self.assertEqual(ov_merged["unlabelled_findings"], 0)
 
     def test_surface_recall_obfuscated_parity_and_cross_engine_merge(self):

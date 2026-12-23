@@ -620,6 +620,18 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
             depth = xp.get("extraction_depth")
             if isinstance(depth, dict) and depth.get("max"):
                 depth_part = f", depth={depth.get('max')}"
+            sem_part = ""
+            sem = xp.get("semantic_recovery")
+            if isinstance(sem, dict) and sem.get("enabled"):
+                states = sem.get("states") or {}
+                if states:
+                    sem_part = "; il recovery: " + ", ".join(
+                        f"{k}={v}" for k, v in sorted(states.items())
+                    )
+                if sem.get("truncated"):
+                    sem_part += " (truncated)"
+            elif isinstance(sem, dict) and sem.get("enabled") is False:
+                sem_part = "; il recovery: disabled"
             decomp_part = (
                 f", xalz_decompressed={xp.get('decompressed_bytes', 0)}B (truncated)"
                 if xp.get("decompression_truncated")
@@ -632,7 +644,7 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
                 f"binary_strings={xp.get('binary_strings_scanned_bytes', 0)}B{ext_part}, "
                 f"opaque={xp.get('opaque_bytes', 0)}B, "
                 f"cap_skipped={xp.get('skipped_cap_bytes', 0)}B"
-                f"{decomp_part}{depth_part}"
+                f"{decomp_part}{depth_part}{sem_part}"
             )
     if not notes:
         return ""
@@ -2073,6 +2085,12 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             props["preReachabilitySeverity"] = pre_reach_prop
         if corrob_prop:
             props["corroboration"] = C.redact_data(corrob_prop)
+        # Managed IL semantic provenance (extractor, assembly, type, method,
+        # IL offset, metadata token) travels with the finding so a SARIF
+        # consumer can audit exactly which recovered instructions back the claim.
+        il_prov = f.get("il_provenance") or f_extra_sarif.get("il_provenance")
+        if isinstance(il_prov, dict) and il_prov:
+            props["semanticProvenance"] = C.redact_data(il_prov)
         if tb_prop:
             props["trustBoundary"] = tb_prop
         if tb_note_prop:

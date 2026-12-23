@@ -779,7 +779,8 @@ machine-specific absolute paths.
               "graph_max_edges": 2000, // component-graph edge cap
               "crossplatform": { "max_file_bytes": 67108864,    // 64 MiB per bundle
                                  "max_total_bytes": 134217728,  // 128 MiB per app
-                                 "chunk_bytes": 1048576 },     // 1 MiB streaming chunks
+                                 "chunk_bytes": 1048576,       // 1 MiB streaming chunks
+                                 "dotnet_semantic": true },    // managed-IL recovery for .NET assemblies
               "secrets": { "min_entropy": 3.5, "min_length": 16,
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
@@ -1561,6 +1562,25 @@ runs bounded offline extractors without duplicating Java AST rules:
   decompresses `XALZ` LZ4 payloads with a bounded pure-Python LZ4 block decoder
   (`XPLAT_MAX_DECOMPRESSED_BYTES`, 64 MiB default), and scans ASCII, UTF-16LE,
   and `.NET` `BSJB` `#US` user-string heap literals while masking credentials.
+  When `scan.crossplatform.dotnet_semantic` is enabled (default), a bounded
+  pure-Python ECMA-335 semantic extractor additionally recovers managed
+  methods and calls with instruction-level provenance: PE32/PE32+ headers,
+  the CLR directory, `BSJB` streams, the `#~`/`#-` table layout for the
+  `Module`/`TypeRef`/`TypeDef`/`MethodDef`/`MemberRef` tables, and the IL
+  instruction stream (full ECMA-335 operand-size table). Two evidence-backed
+  signals fire at `potential` confidence only: a trust-all TLS certificate
+  validation callback (a delegate body provably `ldc.i4.1; ret`) and a
+  cleartext `http`/`ws` literal paired with a known network-send call in one
+  method body. Every semantic finding carries an `il_provenance` block
+  (extractor, assembly, declaring type, method, IL offset, metadata token)
+  that renders in JSON and as SARIF `semanticProvenance` properties; this is
+  method/call recovery, never decompilation, and it never replaces the
+  string-level extractors. Metadata that cannot be parsed (portable-PDB
+  tables, absurd row counts, truncated streams, non-CLI PE images) is refused
+  with an explicit per-assembly `unsupported`/`not_managed` state and reason
+  recorded in `coverage.crossplatform_scan.semantic_recovery` — unsupported
+  versions fail visibly instead of silently claiming semantic coverage, and
+  row/IL caps truncate honestly (`truncated` flags plus coverage notes).
 * **Cordova** — `res/xml/config.xml` (only when root is `<widget>`) for
   insecure `<access>`, `<allow-navigation>`, `<allow-intent>`, `<content>`, and
   cleartext/WebView `<preference>`/`<feature>` directives, plus bounded JS/HTML
@@ -1605,7 +1625,10 @@ Every artifact kind also publishes its **extraction depth** in
 fixed vocabulary — `fingerprint` (markers only), `strings/config` (string and
 configuration recovery, e.g. Flutter/Unity/Xamarin snapshots and the WebView
 configs), `api-usage` (known-API call arguments, e.g. storage keys extracted
-from JS/Hermes) — and states `control_data_flow: not_performed` explicitly.
+from JS/Hermes), `il-methods` (managed method/call recovery with instruction
+provenance — claimed for `xamarin_dll` only when the ECMA-335 semantic
+extractor actually succeeded on at least one assembly in the scan) — and
+states `control_data_flow: not_performed` explicitly.
 Binary snapshots never claim more than string-level recovery, and no
 control-flow or data-flow conclusion is drawn from strings alone.
 
@@ -1640,6 +1663,8 @@ dropped and template text does not flood the report.
 | `XPLAT-XAMARIN-ASSEMBLIES` | Xamarin / .NET assembly bundle detected | info | MASVS-RESILIENCE-1 | — |
 | `XPLAT-XAMARIN-CLEARTEXT` | Cleartext HTTP endpoint in Xamarin/.NET assemblies | medium | MASVS-NETWORK-1 | CWE-319 |
 | `XPLAT-XAMARIN-SECRET` | Credential or API token in Xamarin/.NET assemblies | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-XAMARIN-TLS-BYPASS` | Managed TLS certificate validation override in .NET assembly | medium | MASVS-NETWORK-2 | CWE-295 |
+| `XPLAT-XAMARIN-CLEARTEXT-CALL` | Cleartext URL used in managed network call | medium | MASVS-NETWORK-1 | CWE-319 |
 | `XPLAT-CORDOVA-CONFIG` | Insecure Cordova WebView or origin configuration | medium | MASVS-PLATFORM-2 | CWE-749 |
 | `XPLAT-CORDOVA-CLEARTEXT` | Cleartext HTTP endpoint in Cordova web assets | medium | MASVS-NETWORK-1 | CWE-319 |
 | `XPLAT-CORDOVA-SECRET` | Credential or API token in Cordova web assets | high | MASVS-STORAGE-2 | CWE-798 |
@@ -4197,7 +4222,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2979 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3024 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

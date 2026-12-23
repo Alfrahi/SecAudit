@@ -347,6 +347,148 @@ def seed_dotnet_us_heap_bytes() -> bytes:
     return prefix_blob + bsjb + us_heap + secret_kv_payload()
 
 
+def seed_dotnet_il_bytes() -> bytes:
+    """A structurally valid managed assembly with one signal-bearing method.
+
+    Builds the ECMA-335 layout the managed-IL semantic extractor parses: PE32
+    headers, CLR directory, BSJB streams (#~ tables + #Strings + #US), a
+    TypeDef with one method whose body loads a cleartext literal and calls a
+    MemberRef, plus a second constant-true method for delegate-proof shapes.
+    Mutations therefore reach table-layout, heap, header, and IL decoding.
+    """
+
+    def enc_uint(v: int) -> bytes:
+        if v < 0x80:
+            return bytes([v])
+        if v < 0x4000:
+            return bytes([0x80 | (v >> 8), v & 0xFF])
+        return bytes([0xC0 | (v >> 24), (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF])
+
+    strings = bytearray(b"\x00")
+
+    def s_idx(text: str) -> int:
+        i = len(strings)
+        strings.extend(text.encode("utf-8") + b"\x00")
+        return i
+
+    ns_http, ty_http = s_idx("System.Net.Http"), s_idx("HttpClient")
+    ns_net, ty_net = s_idx("System.Net"), s_idx("ServicePointManager")
+    ns_app, ty_app = s_idx("Seed.App"), s_idx("Client")
+    m_get = s_idx("GetAsync")
+    m_set = s_idx("set_ServerCertificateValidationCallback")
+    m_sync = s_idx("SyncOrders")
+    m_trust = s_idx("TrustAll")
+    m_accept = s_idx("AcceptAll")
+    mod_name = s_idx("Seed.dll")
+
+    us = bytearray(b"\x00")
+    us_entry1 = f"http://seed.dotnet-il.test/{CANARY_KV}".encode("utf-16-le") + b"\x01"
+    us.extend(enc_uint(len(us_entry1)))
+    us.extend(us_entry1)
+
+    def call(token: int) -> bytes:
+        return b"\x28" + struct.pack("<I", token)
+
+    def ldstr(token: int) -> bytes:
+        return b"\x72" + struct.pack("<I", token)
+
+    il_fetch = ldstr(0x70000001) + call(0x0A000001) + b"\x2A"
+    il_trust = b"\xFE\x06" + struct.pack("<I", 0x06000003) + call(0x0A000002) + b"\x2A"
+    il_accept = b"\x17\x2A"
+
+    tables = bytearray(struct.pack("<IBBBB", 0, 1, 1, 0, 0))
+    valid = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 6) | (1 << 0x0A)
+    tables.extend(struct.pack("<Q", valid))
+    tables.extend(struct.pack("<Q", 0))
+    for _table, _count in ((0x00, 1), (0x01, 2), (0x02, 1), (0x06, 3), (0x0A, 2)):
+        tables.extend(struct.pack("<I", _count))
+    tables.extend(struct.pack("<HH", 0, mod_name) + b"\x00" * 6)  # Module (10 B)
+    # TypeRef rows: ResolutionScope, Name, Namespace (ECMA-335 II.22.32).
+    tables.extend(struct.pack("<HHH", 0, ty_http, ns_http))  # TypeRef 1
+    tables.extend(struct.pack("<HHH", 0, ty_net, ns_net))  # TypeRef 2
+    # TypeDef row: Flags(4) Name(2) Namespace(2) Extends(2) FieldList(2) MethodList(2)
+    tables.extend(struct.pack("<IHHHHH", 0, ty_app, ns_app, 0, 1, 1))
+    # MethodDef rows: RVAs patched after body layout, names assigned here.
+    mdef_rel = len(tables)
+    for name_idx in (m_sync, m_trust, m_accept):
+        tables.extend(struct.pack("<IHHHHH", 0, 0, 0, name_idx, 0, 1))
+    tables.extend(struct.pack("<HH", (1 << 2) | 1, m_get))  # MemberRef 1
+    tables.extend(struct.pack("<HH", (2 << 2) | 1, m_set))  # MemberRef 2
+
+    bodies = bytearray()
+    body_rel_offsets: list[int] = []
+
+    def append_body(il: bytes) -> None:
+        pad = (-len(bodies)) % 4
+        bodies.extend(b"\x00" * pad)
+        body_rel_offsets.append(len(bodies))
+        bodies.extend(bytes([(len(il) << 2) | 0x02]) + il)
+
+    append_body(il_fetch)
+    append_body(il_trust)
+    append_body(il_accept)
+    # MethodDef RVAs are absolute: bodies sit after the BSJB blob, whose size
+    # is computable from the stream layout before anything is assembled.
+    ver_len = len(b"v4.0.30319\x00\x00")
+    stream_hdr = sum(8 + ((len(n) + 1 + 3) & ~3) for n in ("#~", "#Strings", "#US"))
+    hdr_len = 16 + ver_len + 4 + stream_hdr
+    body_base_file = (
+        0x250
+        + hdr_len
+        + ((len(tables) + 3) & ~3)
+        + ((len(strings) + 3) & ~3)
+        + ((len(us) + 3) & ~3)
+    )
+    base_rva = 0x2000 + (body_base_file - 0x200)
+    for i, rel in enumerate(body_rel_offsets):
+        struct.pack_into("<I", tables, mdef_rel + i * 14, base_rva + rel)
+
+    ver = b"v4.0.30319\x00\x00"
+    streams = [("#~", bytes(tables)), ("#Strings", bytes(strings)), ("#US", bytes(us))]
+    hdr_len = 16 + len(ver) + 4 + sum(8 + ((len(n) + 1 + 3) & ~3) for n, _ in streams)
+    cursor = hdr_len
+    hdr = bytearray(b"BSJB" + struct.pack("<HHII", 1, 1, 0, len(ver)) + ver + struct.pack("<HH", 0, len(streams)))
+    payloads = bytearray()
+    for name, data in streams:
+        hdr.extend(struct.pack("<II", cursor, len(data)))
+        raw = name.encode("ascii") + b"\x00"
+        hdr.extend(raw + b"\x00" * ((-len(raw)) % 4))
+        payloads.extend(data)
+        cursor += len(data)
+        cursor = (cursor + 3) & ~3
+        payloads.extend(b"\x00" * ((-len(payloads)) % 4))
+    bsjb = bytes(hdr) + bytes(payloads)
+
+    cli_off = 0x200
+    meta_off = 0x250
+    text = bytearray(72)
+    struct.pack_into("<I", text, 0, 72)
+    struct.pack_into("<HH", text, 4, 2, 5)
+    struct.pack_into("<II", text, 8, 0x2050, len(bsjb))
+    struct.pack_into("<I", text, 16, 0x1)
+    text.extend(b"\x00" * (meta_off - cli_off - len(text)))
+    text.extend(bsjb)
+    body_base = meta_off + len(bsjb)
+    body_base = (body_base + 3) & ~3
+    text.extend(b"\x00" * (body_base - cli_off - len(text)))
+    text.extend(bodies)
+
+    dos = bytearray(0x40)
+    dos[0:2] = b"MZ"
+    struct.pack_into("<I", dos, 0x3C, 0x40)
+    pe = bytearray(b"PE\x00\x00" + struct.pack("<HHIIIHH", 0x014C, 1, 0, 0, 0, 224, 0x2102))
+    opt = bytearray(224)
+    struct.pack_into("<H", opt, 0, 0x10B)
+    struct.pack_into("<I", opt, 92, 16)
+    struct.pack_into("<II", opt, 96 + 14 * 8, 0x2000, 72)
+    sect = bytearray(40)
+    sect[0:6] = b".text\x00"
+    struct.pack_into("<IIII", sect, 8, len(text), 0x2000, len(text), cli_off)
+    blob = bytes(dos) + bytes(pe) + bytes(opt) + bytes(sect)
+    blob += b"\x00" * (cli_off - len(blob))
+    return blob + bytes(text)
+
+
 def seed_plugin_artefact_bytes() -> bytes:
     """A plugin artefact document shaped like the plugin host expects."""
     finding = {

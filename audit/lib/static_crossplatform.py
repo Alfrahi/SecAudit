@@ -25,8 +25,12 @@ from urllib.parse import urlparse
 from . import common as C
 from . import rules_manifest as RM
 from . import secrets
+from . import xplat_dotnet_il as XDI
 
 from .static_common import _cov_sink, _effective_cfg, _evidence_locations_cap, _get_secrets_config
+# ECMA-335 metadata primitives live in the standalone semantic-extractor leaf
+# so the bounded BSJB/table readers have a single owner.
+from .xplat_dotnet_il import _parse_dotnet_bsjb_streams, _read_compressed_uint
 
 XPLAT_MAX_FILE_BYTES = 64 * 1024 * 1024
 XPLAT_MAX_TOTAL_BYTES = 128 * 1024 * 1024
@@ -181,11 +185,12 @@ _VENDOR_MINIFIED_NAME_RE = re.compile(
 _WEB_ASSET_EXTS = (".js", ".mjs", ".cjs", ".html", ".htm", ".json")
 
 # Published extraction-depth vocabulary, ordered weakest to strongest. The
-# extractors here stop at ``api-usage``: string/config recovery plus known-API
-# call arguments (e.g. storage keys). ``control/data-flow`` is listed so the
-# ceiling is visible; it is never claimed from strings alone and semantic
-# recovery is explicitly out of scope for this module.
-_XPLAT_DEPTH_ORDER = ("fingerprint", "strings/config", "api-usage", "control/data-flow")
+# extractors stop at ``il-methods``: string/config recovery, known-API call
+# arguments (e.g. storage keys), and — only for managed .NET assemblies whose
+# ECMA-335 metadata parses cleanly — evidence-backed method/call recovery with
+# instruction-level provenance. ``control/data-flow`` is listed so the ceiling
+# is visible; it is never claimed and full decompilation is out of scope.
+_XPLAT_DEPTH_ORDER = ("fingerprint", "strings/config", "api-usage", "il-methods", "control/data-flow")
 _XPLAT_DEPTH_BY_KIND: dict[str, str] = {
     "rn_bundle": "api-usage",
     "flutter_so": "strings/config",
@@ -199,6 +204,10 @@ _XPLAT_DEPTH_BY_KIND: dict[str, str] = {
     "capacitor_config": "strings/config",
     "capacitor_web": "api-usage",
 }
+# Kind depth is upgraded to ``il-methods`` for a scan only when managed IL
+# recovery actually succeeded on at least one assembly of that kind (loose
+# DLLs and assemblies unpacked from XABA stores both count).
+_XPLAT_SEMANTIC_DEPTH_KINDS = frozenset({"xamarin_dll", "xamarin_blob"})
 
 CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
     "XPLAT-RN-HERMES": {
@@ -448,6 +457,54 @@ CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
         "impact": "Managed .NET assemblies can be decompiled directly to C# source.",
         "remediation": "Remove client-side secrets from managed assemblies and rotate exposed tokens.",
         "verify": "Confirm the credential literal is removed from packaged assemblies.",
+    },
+    "XPLAT-XAMARIN-TLS-BYPASS": {
+        "title": "Managed TLS certificate validation override in .NET assembly",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-2",
+        "cwe": "CWE-295",
+        "description": (
+            "IL method recovery found a managed method installing a certificate "
+            "validation callback (ServicePointManager.ServerCertificateValidationCallback "
+            "or HttpClientHandler.ServerCertificateCustomValidationCallback) whose "
+            "delegate body is provably constant-true (ldc.i4.1; ret) — the IL shape "
+            "of a trust-all certificate validator."
+        ),
+        "impact": (
+            "TLS server certificates are accepted without validation, so "
+            "machine-in-the-middle attackers can intercept or tamper with "
+            "traffic the app believes is secured."
+        ),
+        "remediation": (
+            "Remove the trust-all callback and validate certificates with the "
+            "platform defaults (chain and hostname validation); investigate any "
+            "conditional bypass left in release builds."
+        ),
+        "verify": (
+            "Confirm the callback delegate no longer returns a constant value "
+            "and dynamic traffic capture shows invalid certificates being rejected."
+        ),
+    },
+    "XPLAT-XAMARIN-CLEARTEXT-CALL": {
+        "title": "Cleartext URL used in managed network call",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-1",
+        "cwe": "CWE-319",
+        "description": (
+            "IL method recovery paired a cleartext http:// or ws:// string "
+            "literal with a call to a known network-send member (HttpClient, "
+            "HttpWebRequest, WebClient, FtpWebRequest) inside one managed "
+            "method body."
+        ),
+        "impact": (
+            "Managed code demonstrably transmits to a cleartext endpoint, "
+            "exposing the request and its payload to interception and tampering."
+        ),
+        "remediation": "Migrate the endpoint to HTTPS and enforce TLS in the managed network layer.",
+        "verify": (
+            "Capture the app's managed network traffic and confirm the "
+            "previously-cleartext endpoint is contacted over TLS."
+        ),
     },
     "XPLAT-CORDOVA-CONFIG": {
         "title": "Insecure Cordova WebView or origin configuration",
@@ -1031,65 +1088,6 @@ def _extract_ascii_strings(blob: bytes) -> list[str]:
 
 def _extract_utf16le_strings(blob: bytes) -> list[str]:
     return [m.group(0).decode("utf-16-le", errors="replace") for m in _PRINTABLE_UTF16LE_RE.finditer(blob)]
-
-
-def _read_compressed_uint(buf: bytes, pos: int) -> tuple[int, int] | None:
-    """Decode an ECMA-335 compressed unsigned integer from ``buf[pos:]``."""
-    if pos >= len(buf):
-        return None
-    b0 = buf[pos]
-    if (b0 & 0x80) == 0:
-        return b0, pos + 1
-    if (b0 & 0xC0) == 0x80 and pos + 1 < len(buf):
-        return ((b0 & 0x3F) << 8) | buf[pos + 1], pos + 2
-    if (b0 & 0xE0) == 0xC0 and pos + 3 < len(buf):
-        val = ((b0 & 0x1F) << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3]
-        return val, pos + 4
-    return None
-
-
-def _parse_dotnet_bsjb_streams(
-    blob: bytes,
-    bsjb_off: int,
-    *,
-    clamp_to_blob: bool = True,
-) -> dict[str, tuple[int, int]]:
-    """Return ``{stream_name: (offset_in_blob, size)}`` for a .NET ``BSJB`` metadata header."""
-    if bsjb_off < 0 or bsjb_off + 20 > len(blob) or blob[bsjb_off : bsjb_off + 4] != _DOTNET_BSJB_MAGIC:
-        return {}
-    ver_len = struct.unpack_from("<I", blob, bsjb_off + 12)[0]
-    if ver_len > 256:
-        return {}
-    aligned_ver = (ver_len + 3) & ~3
-    hdr_off = bsjb_off + 16 + aligned_ver
-    if hdr_off + 4 > len(blob):
-        return {}
-    _flags, stream_count = struct.unpack_from("<HH", blob, hdr_off)
-    if stream_count == 0 or stream_count > 32:
-        return {}
-
-    streams: dict[str, tuple[int, int]] = {}
-    cur = hdr_off + 4
-    for _ in range(stream_count):
-        if cur + 8 > len(blob):
-            break
-        s_off, s_size = struct.unpack_from("<II", blob, cur)
-        cur += 8
-        nul = blob.find(b"\x00", cur, min(len(blob), cur + 32))
-        if nul < 0:
-            break
-        name = blob[cur:nul].decode("ascii", errors="replace")
-        name_padded = ((nul - cur + 1) + 3) & ~3
-        cur += name_padded
-        abs_off = bsjb_off + s_off
-        if s_size == 0 or abs_off < bsjb_off:
-            continue
-        if clamp_to_blob:
-            if s_off <= len(blob) and abs_off < len(blob):
-                streams[name] = (abs_off, min(s_size, len(blob) - abs_off))
-        else:
-            streams[name] = (abs_off, s_size)
-    return streams
 
 
 def _parse_us_heap_bytes(us_blob: bytes) -> list[str]:
@@ -2061,6 +2059,8 @@ def _scan_xaba_blob(
     cap_locs: int,
     stats_out: dict[str, int] | None = None,
     decomp_budget: dict[str, int] | None = None,
+    semantic_runner: Any = None,
+    deadline: C.StageDeadline | None = None,
 ) -> tuple[list[RM.Finding], int, int]:
     """Unpack a Xamarin/MAUI ``XABA`` assembly store safely under bounded caps.
 
@@ -2068,6 +2068,8 @@ def _scan_xaba_blob(
     ``remaining`` (aggregate expanded-output budget), ``total`` (bytes
     decompressed so far) and ``truncated`` (entries skipped because the
     aggregate budget ran out). Per-entry caps still apply on top of it.
+    ``semantic_runner`` (when provided) receives each decompressed user
+    assembly blob for optional managed-IL recovery.
 
     Returns ``(findings, raw_bytes_scanned, skipped_cap_bytes)``.
     """
@@ -2229,6 +2231,10 @@ def _scan_xaba_blob(
                     min_len=min_len,
                     cap_locs=cap_locs,
                 )
+                if semantic_runner is not None:
+                    entry_findings += semantic_runner(
+                        pe_blob, f"{rel_path}:{entry_name}", deadline
+                    )
     except OSError:
         return [], raw_scanned, max(0, f_size - raw_scanned)
 
@@ -2743,6 +2749,83 @@ def _collect_xplat_artifacts(root: Path, framework: dict | None = None) -> list[
     return out
 
 
+def _dotnet_semantic_findings(
+    result: Any,
+    *,
+    rel_path: str,
+    cap_locs: int,
+) -> list[RM.Finding]:
+    """Convert evidence-backed IL signals into ``potential`` XPLAT findings.
+
+    Every finding carries an ``il_provenance`` block (extractor, assembly,
+    declaring type, method, IL offset, metadata token) so the claim is tied to
+    recovered instructions, and stays at ``potential`` confidence: managed IL
+    recovery is a static heuristic, never a confirmed exploit proof.
+    """
+    out: list[RM.Finding] = []
+    for sig in result.signals or []:
+        kind = str(sig.get("kind") or "")
+        type_name = str(sig.get("type") or "")
+        method_name = str(sig.get("method") or "")
+        member = str(sig.get("member") or "")
+        il_off = int(sig.get("il_offset") or 0)
+        provenance: dict[str, Any] = {
+            "extractor": "dotnet-il",
+            "assembly": rel_path,
+            "module": result.module_name,
+            "metadata_version": result.metadata_version,
+            "type": type_name,
+            "method": method_name,
+            "il_offset": il_off,
+            "method_rva": int(sig.get("method_rva") or 0),
+            "member": member,
+            "token": f"0x{int(sig.get('token') or 0):08x}",
+        }
+        if kind == "tls_validation_bypass":
+            cb_name = str(sig.get("callback_method_name") or "")
+            cb_type = str(sig.get("callback_type") or "")
+            provenance.update({
+                "always_accepts": True,
+                "callback_method": f"{cb_type}.{cb_name}" if cb_type else cb_name,
+                "callback_method_rva": int(sig.get("callback_rva") or 0),
+                "callback_il_offset": int(sig.get("callback_il_offset") or 0),
+            })
+            out.append(_mk_xplat(
+                "XPLAT-XAMARIN-TLS-BYPASS",
+                "potential",
+                (
+                    f"trust-all certificate validation callback in {type_name}::{method_name} "
+                    f"at IL_0x{il_off:04x}: installs {member}; delegate body "
+                    f"{cb_type}::{cb_name} is constant-true (ldc.i4.1; ret)"
+                ),
+                location=rel_path,
+                extra={"il_provenance": provenance, "occurrences": 1},
+            ))
+        elif kind == "cleartext_network_call":
+            url = str(sig.get("url") or "")
+            url_off = int(sig.get("url_il_offset") or 0)
+            provenance.update({
+                "url": url,
+                "url_il_offset": url_off,
+                "is_constructor": bool(sig.get("is_constructor")),
+            })
+            out.append(_mk_xplat(
+                "XPLAT-XAMARIN-CLEARTEXT-CALL",
+                "potential",
+                (
+                    f"cleartext endpoint {url} loaded at IL_0x{url_off:04x} and used by "
+                    f"{member} in {type_name}::{method_name} at IL_0x{il_off:04x}"
+                ),
+                location=rel_path,
+                extra={
+                    "il_provenance": provenance,
+                    "occurrences": 1,
+                    "urls": [url][:cap_locs],
+                },
+            ))
+    return out
+
+
 def scan_crossplatform(
     ap: Path | None,
     framework: dict | None = None,
@@ -2764,6 +2847,8 @@ def scan_crossplatform(
     max_file_bytes, max_total_bytes, chunk_bytes, max_decomp, max_total_decomp = _xplat_caps(c)
     min_ent, min_len, _, _ = _get_secrets_config(c)
     cap_locs = _evidence_locations_cap(c)
+    xplat_cfg = c.get("scan.crossplatform", {}) or {}
+    dotnet_semantic_enabled = bool(xplat_cfg.get("dotnet_semantic", True)) if isinstance(xplat_cfg, dict) else True
     # Scan-wide aggregate budget for expanded XALZ output; shared by the XABA
     # store unpacker and every standalone XALZ assembly so thousands of
     # compressed entries cannot multiply the intended resource profile.
@@ -2860,6 +2945,55 @@ def scan_crossplatform(
         _release_web_budget(k, f_sz, scanned_b)
 
     deadline_interrupted = False
+    # Managed IL semantic recovery (optional, bounded): per-assembly coverage
+    # records stay capped so a store with thousands of assemblies cannot bloat
+    # the coverage document; aggregates always count every considered assembly.
+    semantic_records: list[dict[str, Any]] = []
+    semantic_records_truncated = 0
+    semantic_states: dict[str, int] = {}
+    semantic_totals = {
+        "methods_recovered": 0,
+        "calls_recovered": 0,
+        "strings_recovered": 0,
+        "signals": 0,
+        "signals_truncated": 0,
+        "tls_callbacks_unproven": 0,
+    }
+    semantic_truncated = False
+    semantic_ok = False
+
+    def _record_semantic(rel_path: str, cov_entry: dict[str, Any]) -> None:
+        nonlocal semantic_records_truncated, semantic_truncated, semantic_ok
+        state = str(cov_entry.get("state") or "unknown")
+        semantic_states[state] = semantic_states.get(state, 0) + 1
+        if cov_entry.get("truncated"):
+            semantic_truncated = True
+        if state == "ok":
+            semantic_ok = True
+        for key in semantic_totals:
+            semantic_totals[key] += int(cov_entry.get(key) or 0)
+        if len(semantic_records) < 8:
+            semantic_records.append({"artifact": rel_path, **cov_entry})
+        else:
+            semantic_records_truncated += 1
+
+    def _run_dotnet_semantic(pe_blob: bytes, rel_path: str, dl: C.StageDeadline | None) -> list[RM.Finding]:
+        """Optional bounded managed-IL recovery for one user assembly blob."""
+        if not dotnet_semantic_enabled:
+            return []
+        result = XDI.extract_dotnet_semantics(pe_blob, url_validator=_valid_cleartext_url, deadline=dl)
+        cov_entry = result.to_coverage()
+        _record_semantic(rel_path, cov_entry)
+        if result.state == "unsupported":
+            C.warn(f"managed IL recovery unavailable for {rel_path}: {result.reason}")
+        if result.state == "interrupted" and cov_sink is not None:
+            # Mid-assembly deadline expiry must reach the stage-level
+            # interruption contract even when this was the last artifact.
+            cov_sink.setdefault("interrupted", (
+                "stage deadline exceeded while scanning cross-platform artifacts "
+                f"({artifacts_scanned}/{len(sized_artifacts)} scanned)"))
+        return _dotnet_semantic_findings(result, rel_path=rel_path, cap_locs=cap_locs)
+
     for kind, rel, path, f_size in sized_artifacts:
         # Between-units cancellation: a spent stage deadline leaves the
         # remaining cross-platform artifacts unscanned and recorded as such.
@@ -3102,6 +3236,8 @@ def scan_crossplatform(
                     cap_locs=cap_locs,
                     stats_out=bstats,
                     decomp_budget=decomp_budget,
+                    semantic_runner=_run_dotnet_semantic if dotnet_semantic_enabled else None,
+                    deadline=deadline,
                 )
                 _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0), skip_b=blob_skipped)
                 if any(f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" for f in blob_findings):
@@ -3199,6 +3335,7 @@ def scan_crossplatform(
                         min_len=min_len,
                         cap_locs=cap_locs,
                     )
+                    findings += _run_dotnet_semantic(pe_blob, rel, deadline)
                 _record_binary(kind, f_size, scanned, extracted_xalz)
                 if xalz_err:
                     for f in findings:
@@ -3222,6 +3359,10 @@ def scan_crossplatform(
                     max_decompressed_bytes=max_decomp,
                     stats_out=bstats,
                 )
+                if dotnet_semantic_enabled:
+                    asm_blob, _, _ = _read_bounded(path, cap_for_file)
+                    if asm_blob:
+                        bin_findings += _run_dotnet_semantic(asm_blob, rel, deadline)
                 _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
                 if not xamarin_reported:
                     xamarin_reported = True
@@ -3343,24 +3484,75 @@ def scan_crossplatform(
         }
         # Depth is published for artifact kinds that were actually scanned;
         # found-but-unscanned kinds (budget/deadline skips) claim nothing.
+        # ``il-methods`` is claimed for a kind only when managed IL recovery
+        # actually succeeded there; otherwise the kind stays at its string-level.
         scanned_kinds = sorted(k for k, bucket in by_kind.items() if bucket.get("artifacts_scanned"))
+        kind_depths = {
+            k: ("il-methods" if (semantic_ok and k in _XPLAT_SEMANTIC_DEPTH_KINDS) else _XPLAT_DEPTH_BY_KIND[k])
+            for k in scanned_kinds
+        }
         depths_scanned = sorted(
-            {_XPLAT_DEPTH_BY_KIND[k] for k in scanned_kinds},
+            set(kind_depths.values()),
             key=_XPLAT_DEPTH_ORDER.index,
         )
         cov["crossplatform_scan"]["decompressed_bytes"] = decomp_budget["total"]
         cov["crossplatform_scan"]["decompression_truncated"] = bool(decomp_budget["truncated"])
         cov["crossplatform_scan"]["extraction_depth"] = {
             "max": depths_scanned[-1] if depths_scanned else "fingerprint",
-            "by_kind": {k: _XPLAT_DEPTH_BY_KIND[k] for k in scanned_kinds},
+            "by_kind": kind_depths,
             "control_data_flow": "not_performed",
             "vocabulary": list(_XPLAT_DEPTH_ORDER),
         }
+        if dotnet_semantic_enabled and (semantic_states or semantic_ok):
+            cov["crossplatform_scan"]["semantic_recovery"] = {
+                "enabled": True,
+                "extractors": ["dotnet-il"],
+                "assemblies_considered": sum(semantic_states.values()),
+                "states": dict(sorted(semantic_states.items())),
+                "records_truncated": semantic_records_truncated,
+                "assemblies": semantic_records,
+                "truncated": semantic_truncated,
+                **semantic_totals,
+            }
+        elif not dotnet_semantic_enabled and any(k in by_kind for k in _XPLAT_SEMANTIC_DEPTH_KINDS):
+            cov["crossplatform_scan"]["semantic_recovery"] = {
+                "enabled": False,
+                "extractors": [],
+                "assemblies_considered": 0,
+                "states": {},
+                "records_truncated": 0,
+                "assemblies": [],
+                "truncated": False,
+                **{k: 0 for k in semantic_totals},
+            }
         if decomp_budget["truncated"]:
             cov.setdefault("notes", []).append(
                 f"cross-platform XALZ aggregate decompression truncated: "
                 f"{decomp_budget['truncated']} entr(y/ies) skipped at the "
                 f"{max_total_decomp}-byte expanded-output cap"
+            )
+        if semantic_states:
+            state_summary = ", ".join(f"{k}={v}" for k, v in sorted(semantic_states.items()))
+            cov.setdefault("notes", []).append(
+                f"managed IL recovery ({fw_name}): {sum(semantic_states.values())} assembly(a/s) "
+                f"[{state_summary}], methods={semantic_totals['methods_recovered']}, "
+                f"calls={semantic_totals['calls_recovered']}, signals={semantic_totals['signals']}"
+                + (", truncated" if semantic_truncated else "")
+            )
+        unsupported_records = [r for r in semantic_records if r.get("state") == "unsupported"]
+        for rec in unsupported_records[:3]:
+            cov.setdefault("notes", []).append(
+                f"managed IL recovery unavailable for {rec.get('artifact')}: {rec.get('reason')}"
+            )
+        if semantic_records_truncated:
+            cov.setdefault("notes", []).append(
+                f"managed IL recovery coverage records truncated: "
+                f"{semantic_records_truncated} more assembly(a/s) not listed"
+            )
+        if not dotnet_semantic_enabled and any(k in by_kind for k in _XPLAT_SEMANTIC_DEPTH_KINDS):
+            cov.setdefault("notes", []).append(
+                "managed IL recovery disabled by scan.crossplatform.dotnet_semantic=false; "
+                "managed assemblies stay at string-level extraction depth"
             )
         if deadline_interrupted:
             cov.setdefault("notes", []).append(

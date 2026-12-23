@@ -2961,6 +2961,18 @@ RULE_META = {
         "impact": "Managed .NET assemblies can be decompiled directly to C# source.",
         "note": "Credential-shaped token format detected in Xamarin/.NET user assembly ASCII or UTF-16LE (#US) strings.",
     },
+    "XPLAT-XAMARIN-TLS-BYPASS": {
+        "remediation": "Remove the trust-all callback and validate certificates with the platform defaults (chain and hostname validation); investigate any conditional bypass left in release builds.",
+        "verify": "Confirm the callback delegate no longer returns a constant value and dynamic traffic capture shows invalid certificates being rejected.",
+        "impact": "TLS server certificates are accepted without validation, so machine-in-the-middle attackers can intercept or tamper with traffic the app believes is secured.",
+        "note": "Managed IL recovery: certificate-validation callback installed with a provably constant-true delegate body (instruction-level provenance).",
+    },
+    "XPLAT-XAMARIN-CLEARTEXT-CALL": {
+        "remediation": "Migrate the endpoint to HTTPS and enforce TLS in the managed network layer.",
+        "verify": "Capture the app's managed network traffic and confirm the previously-cleartext endpoint is contacted over TLS.",
+        "impact": "Managed code demonstrably transmits to a cleartext endpoint, exposing the request and its payload to interception and tampering.",
+        "note": "Managed IL recovery: cleartext http/ws string literal paired with a known network-send call in one method body (instruction-level provenance).",
+    },
     "XPLAT-CORDOVA-CONFIG": {
         "remediation": "Restrict <access origin> and <allow-navigation> to explicit https:// origins, scope <allow-intent> tightly, disable AndroidInsecureFileModeEnabled and AllowUntrustedCerts, and remove cleartext plugins/preferences.",
         "verify": "Inspect res/xml/config.xml for <access>, <allow-navigation>, <allow-intent>, <content>, and security <preference> directives.",

@@ -90,6 +90,14 @@
       "expected": "silent",
       "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
     },
+    "XPLAT-XAMARIN-TLS-BYPASS": {
+      "expected": "silent",
+      "reason": "The clean managed assembly installs a certificate-validation callback whose delegate body performs real validation work (multi-instruction, not constant-true), so the trust-all shape is absent; managed IL recovery must not claim a bypass."
+    },
+    "XPLAT-XAMARIN-CLEARTEXT-CALL": {
+      "expected": "silent",
+      "reason": "The clean managed assembly contacts only an https:// endpoint, so no cleartext literal is paired with a network-send call."
+    },
     "MANIFEST-FRAMEWORK": {
       "expected": "fire",
       "severity": "info",

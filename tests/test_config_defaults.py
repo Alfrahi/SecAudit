@@ -138,8 +138,8 @@ class TestConfigDefaultsDrift(unittest.TestCase):
         )
         self.assertEqual(
             reported,
-            ["scan.crossplatform.chunk_bytes", "scan.crossplatform.max_file_bytes",
-             "scan.crossplatform.max_total_bytes"],
+            ["scan.crossplatform.chunk_bytes", "scan.crossplatform.dotnet_semantic",
+             "scan.crossplatform.max_file_bytes", "scan.crossplatform.max_total_bytes"],
         )
 
     def test_informational_keys_need_no_default(self):

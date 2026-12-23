@@ -778,6 +778,10 @@ def validate_config(cfg: dict) -> list[str]:
                         warnings.append(
                             f"scan.crossplatform.{xk} expected positive integer, got {xv!r}"
                         )
+            if "dotnet_semantic" in xplat_cfg and not isinstance(xplat_cfg["dotnet_semantic"], bool):
+                warnings.append(
+                    f"scan.crossplatform.dotnet_semantic expected boolean, got {xplat_cfg['dotnet_semantic']!r}"
+                )
 
     dyn_cfg = cfg.get("dynamic")
     if isinstance(dyn_cfg, dict):
@@ -1016,6 +1020,10 @@ def default_config() -> dict:
                 "max_file_bytes": 67108864,
                 "max_total_bytes": 134217728,
                 "chunk_bytes": 1048576,
+                # Optional managed-IL semantic recovery for Xamarin/.NET MAUI
+                # assemblies (bounded ECMA-335 metadata/IL parsing); the
+                # string-level extractors always run regardless of this flag.
+                "dotnet_semantic": True,
             },
         },
         "native": {"enabled": True},

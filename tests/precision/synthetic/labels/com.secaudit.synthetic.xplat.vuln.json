@@ -112,6 +112,18 @@
       "severity": "high",
       "confidence": "potential"
     },
+    "XPLAT-XAMARIN-TLS-BYPASS": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Managed IL recovery pins a trust-all certificate-validation callback: InstallTrustAll installs ServicePointManager.ServerCertificateValidationCallback with delegate AcceptAll whose body is constant-true (ldc.i4.1; ret); no string literal participates."
+    },
+    "XPLAT-XAMARIN-CLEARTEXT-CALL": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Managed IL recovery pairs the cleartext http:// literal with an HttpClient.GetAsync call inside one method body (SyncOrders), proving usage rather than mere string presence."
+    },
     "SECRET-ASSIGN": {
       "expected": "fire",
       "severity": "high",

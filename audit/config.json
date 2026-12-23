@@ -114,7 +114,8 @@
     "crossplatform": {
       "max_file_bytes": 67108864,
       "max_total_bytes": 134217728,
-      "chunk_bytes": 1048576
+      "chunk_bytes": 1048576,
+      "dotnet_semantic": true
     }
   },
   "native": {

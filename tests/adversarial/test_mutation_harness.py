@@ -105,6 +105,22 @@ class TestMutationGenerator(unittest.TestCase):
                         seeds.seed_dex_apk_bytes, seeds.seed_osv_db_zip_bytes):
             self.assertTrue(MUT.valid_zip(builder()), builder.__name__)
 
+    def test_dotnet_il_seed_is_signal_bearing(self):
+        # The dotnet_il seed promises mutations reach IL-body decoding and the
+        # signal paths; that only holds while its MethodDef RVAs, row counts,
+        # and delegate references are internally consistent.  Assert the
+        # unparsed seed actually decodes and carries both signal kinds.
+        from lib import xplat_dotnet_il as XDI
+
+        result = XDI.extract_dotnet_semantics(seeds.seed_dotnet_il_bytes())
+        self.assertEqual(result.state, "ok", result.reason)
+        self.assertEqual(len(result.methods_recovered), 3)
+        self.assertTrue(all(m.decoded for m in result.methods_recovered))
+        self.assertEqual(
+            sorted(s["kind"] for s in result.signals),
+            ["cleartext_network_call", "tls_validation_bypass"],
+        )
+
     def test_zip_ops_survive_truncated_headers(self):
         """Every zip op applies without raising even when a header signature
         sits at (or past) the buffer end - a truncated archive must never

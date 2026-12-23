@@ -30,6 +30,7 @@ from lib import osv as OSV
 from lib import sbom as SB
 from lib import schema as SC
 from lib import static_crossplatform as SX
+from lib import xplat_dotnet_il as XDI
 from lib.ios import ipa as IPA
 from lib.ios import macho as MACHO
 
@@ -98,6 +99,25 @@ def _check_json_vocabulary(result: Any) -> str:
         confidence = str(finding.get("confidence") or "")
         if confidence not in ("confirmed", "likely", "potential"):
             return f"finding {idx} confidence {confidence!r} outside the canonical vocabulary"
+    return ""
+
+
+def _check_dotnet_il(run: Run, result: Any) -> str:
+    """Honesty invariants for the managed-IL extractor summary."""
+    if not isinstance(result, dict):
+        return f"extractor returned {type(result).__name__}, expected dict"
+    if result["state"] not in ("ok", "unsupported", "not_managed", "interrupted"):
+        return f"state {result['state']!r} outside the published vocabulary"
+    if result["state"] in ("unsupported", "not_managed") and result["signals"]:
+        return f"state {result['state']!r} must not carry signals"
+    if len(result["signals"]) > XDI.DOTNET_SEMANTIC_MAX_SIGNALS:
+        return f"{len(result['signals'])} signals exceed the published cap"
+    if result["methods"] > XDI.DOTNET_SEMANTIC_MAX_METHOD_ROWS:
+        return f"{result['methods']} recovered methods exceed the published cap"
+    if len(result["module_name"]) > XDI.DOTNET_SEMANTIC_MAX_NAME_CHARS:
+        return "module name exceeds the published length cap"
+    if result["state"] == "unsupported" and not result["reason"]:
+        return "unsupported state without a recorded reason"
     return ""
 
 
@@ -172,6 +192,19 @@ def _invoke_dotnet_us_heap(run: Run) -> Any:
     return {
         "us_strings": SX._extract_dotnet_user_strings(run.data),
         "module_name": SX._extract_dotnet_module_name(run.data),
+    }
+
+
+def _invoke_dotnet_il(run: Run) -> Any:
+    result = XDI.extract_dotnet_semantics(run.data)
+    return {
+        "state": result.state,
+        "reason": result.reason,
+        "module_name": result.module_name,
+        "methods": len(result.methods_recovered),
+        "calls": result.calls_recovered,
+        "signals": [str(s.get("kind")) for s in result.signals],
+        "signals_truncated": result.signals_truncated,
     }
 
 
@@ -435,6 +468,16 @@ TARGETS: tuple[Target, ...] = (
         build_seed=seeds.seed_dotnet_us_heap_bytes,
         invoke=_invoke_dotnet_us_heap,
         canary_result=False,  # raw extracted strings; findings redact on scan
+    ),
+    Target(
+        name="crossplatform.dotnet_il",
+        family="xplat",
+        description="Bounded managed-IL semantic extractor (PE/CLR/BSJB tables + IL decode)",
+        input_name="assembly-il.dll",
+        build_seed=seeds.seed_dotnet_il_bytes,
+        invoke=_invoke_dotnet_il,
+        check=_check_dotnet_il,
+        canary_result=False,  # signals carry raw #US strings; findings redact on scan
     ),
     Target(
         name="artifact_health.read_artefact",
