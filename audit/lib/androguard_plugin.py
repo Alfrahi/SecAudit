@@ -14,7 +14,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -259,16 +258,17 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
                 cand_bins.append(alt_py)
             for cand_py in cand_bins:
                 try:
-                    pr = subprocess.run(
+                    pr = C.run_bounded(
                         [
                             cand_py,
                             "-c",
                             "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('androguard') else 1)",
                         ],
-                        capture_output=True,
                         timeout=5,
+                        env=_subprocess_env(cfg),
+                        max_output_bytes=4096,
                     )
-                    if pr.returncode == 0:
+                    if not pr.timed_out and pr.returncode == 0:
                         return cand_py
                 except Exception:
                     pass

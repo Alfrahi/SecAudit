@@ -166,7 +166,7 @@ class TestR2FridaPlugin(unittest.TestCase):
         fake_proc.wait.side_effect = [subprocess.TimeoutExpired(cmd=["r2"], timeout=5), -9]
 
         with mock.patch("subprocess.Popen", return_value=fake_proc) as mpopen, \
-             mock.patch.object(R2F, "_kill_tree") as mkill:
+             mock.patch("lib.common.exec._kill_tree") as mkill:
             with self.assertRaises(R2F.R2FridaStageError) as ctx:
                 R2F._run_r2frida("frida://spawn/usb//com.example.app", "/usr/bin/r2", 5.0, 1024, cfg=self._cfg())
             self.assertEqual(ctx.exception.outcome, "timeout")
@@ -187,6 +187,7 @@ class TestR2FridaPlugin(unittest.TestCase):
                 + "x" * 350
             ).encode("utf-8")
         )
+        unavail_proc.returncode = 1
         unavail_proc.wait.return_value = 1
         with mock.patch("subprocess.Popen", return_value=unavail_proc):
             with self.assertRaises(R2F.R2FridaStageError) as uctx:
@@ -199,9 +200,10 @@ class TestR2FridaPlugin(unittest.TestCase):
         big_proc.pid = 737373
         big_proc.stdout = io.BytesIO(b"{" + b"A" * 512)
         big_proc.stderr = io.BytesIO(b"")
+        big_proc.returncode = 0
         big_proc.wait.return_value = 0
         with mock.patch("subprocess.Popen", return_value=big_proc), \
-             mock.patch.object(R2F, "_kill_tree") as mkill_big:
+             mock.patch("lib.common.exec._kill_tree") as mkill_big:
             with self.assertRaises(R2F.R2FridaStageError) as cap_ctx:
                 R2F._run_r2frida("frida://spawn/usb//com.example.app", "/usr/bin/r2", 5.0, 256, cfg=self._cfg())
             self.assertEqual(cap_ctx.exception.outcome, "error")

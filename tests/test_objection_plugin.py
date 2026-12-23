@@ -234,23 +234,25 @@ class TestObjectionPlugin(unittest.TestCase):
         # CLI probe detects version, legacy -g vs 1.12+ -n, and --spawn/--no-pause flags
         def fake_sub_run_111(cmd, **kwargs):
             if "--help" in cmd:
-                return SimpleNamespace(returncode=0, stdout="  -g, --gadget TEXT  Name", stderr="")
-            return SimpleNamespace(returncode=0, stdout="objection: 1.11.0\n", stderr="")
+                return C.BoundedResult(0, "  -g, --gadget TEXT  Name", "", False, 0.01)
+            return C.BoundedResult(0, "objection: 1.11.0\n", "", False, 0.01)
 
-        with mock.patch("subprocess.run", side_effect=fake_sub_run_111):
+        with mock.patch.object(C, "run_bounded", side_effect=fake_sub_run_111):
             ver, flag, can_spawn, can_no_pause = OBJ._probe_cli_capabilities("/usr/bin/objection", cfg=self._cfg())
         self.assertEqual((ver, flag, can_spawn, can_no_pause), ("1.11.0", "-g", False, False))
 
         def fake_sub_run_112(cmd, **kwargs):
             if "--help" in cmd:
-                return SimpleNamespace(
-                    returncode=0,
-                    stdout="  -n, --name TEXT  Name\n  -s, --spawn\n  -p, --no-pause",
-                    stderr="",
+                return C.BoundedResult(
+                    0,
+                    "  -n, --name TEXT  Name\n  -s, --spawn\n  -p, --no-pause",
+                    "",
+                    False,
+                    0.01,
                 )
-            return SimpleNamespace(returncode=0, stdout="Objection version 1.12.5\n", stderr="")
+            return C.BoundedResult(0, "Objection version 1.12.5\n", "", False, 0.01)
 
-        with mock.patch("subprocess.run", side_effect=fake_sub_run_112):
+        with mock.patch.object(C, "run_bounded", side_effect=fake_sub_run_112):
             ver12, flag12, spawn12, nopause12 = OBJ._probe_cli_capabilities("/usr/bin/objection", cfg=self._cfg())
         self.assertEqual((ver12, flag12, spawn12, nopause12), ("1.12.5", "-n", True, True))
 
@@ -567,6 +569,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
             proc = mock.MagicMock()
             proc.stdout = io.BytesIO(out.encode("utf-8"))
             proc.stderr = io.BytesIO(b"")
+            proc.returncode = 0
             proc.wait.return_value = 0
             return proc
 
@@ -610,6 +613,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
             proc = mock.MagicMock()
             proc.stdout = io.BytesIO(b"")
             proc.stderr = io.BytesIO(f"{sec_val} {'y' * 350} Unable to connect to frida-server".encode("utf-8"))
+            proc.returncode = 1
             proc.wait.return_value = 1
             return proc
 
@@ -639,7 +643,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
                 mock.patch.object(D, "is_emulator", return_value=True), \
                 mock.patch.object(OBJ, "_prepare_live_target", return_value={"installed_here": False, "launched_here": False}), \
                 mock.patch("subprocess.Popen", side_effect=fake_popen_timeout), \
-                mock.patch.object(OBJ, "_kill_tree") as m_kill:
+                mock.patch("lib.common.exec._kill_tree") as m_kill:
             with self.assertRaises(OBJ.ObjectionStageError) as ctx_to:
                 OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
             self.assertEqual(ctx_to.exception.outcome, "timeout")
@@ -1161,6 +1165,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
                 proc = mock.MagicMock()
                 proc.stdout = io.BytesIO(b"")
                 proc.stderr = io.BytesIO(stderr_text.encode("utf-8"))
+                proc.returncode = 1
                 proc.wait.return_value = 1
                 return proc
             return fake_popen
@@ -1200,12 +1205,14 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
                 if not calls:
                     proc.stdout = io.BytesIO(b"")
                     proc.stderr = io.BytesIO(failure_stderr.encode("utf-8"))
+                    proc.returncode = 1
                     proc.wait.return_value = 1
                 else:
                     proc.stdout = io.BytesIO(
                         b"Documents Path       /data/user/0/com.example.objapp/files\n"
                     )
                     proc.stderr = io.BytesIO(b"")
+                    proc.returncode = 0
                     proc.wait.return_value = 0
                 calls.append(cmd)
                 return proc

@@ -670,6 +670,7 @@ class TestMitmproxyPlugin(unittest.TestCase):
             proc = mock.MagicMock()
             proc.stdout = io.BytesIO(b"")
             proc.stderr = io.BytesIO(b"")
+            proc.returncode = 0
             proc.wait.return_value = 0
             return proc
 
@@ -699,7 +700,7 @@ class TestMitmproxyPlugin(unittest.TestCase):
         with mock.patch.object(MP, "mitmdump_bin", return_value="/usr/bin/mitmdump"), \
                 mock.patch.object(MP, "mitmdump_version", return_value="12.3.1"), \
                 mock.patch("subprocess.Popen", side_effect=fake_popen_timeout), \
-                mock.patch.object(MP, "_kill_tree") as m_kill:
+                mock.patch("lib.common.exec._kill_tree") as m_kill:
             with self.assertRaises(MP.MitmproxyStageError) as ctx:
                 MP.scan_apk(self.apk, wd, cfg=self._cfg())
             self.assertEqual(ctx.exception.outcome, "timeout")
@@ -712,6 +713,7 @@ class TestMitmproxyPlugin(unittest.TestCase):
             proc = mock.MagicMock()
             proc.stdout = io.BytesIO(b"")
             proc.stderr = io.BytesIO(f"{secret_tok} {'x' * 350} fatal parse error".encode("utf-8"))
+            proc.returncode = 1
             proc.wait.return_value = 1
             return proc
 
@@ -730,6 +732,7 @@ class TestMitmproxyPlugin(unittest.TestCase):
             proc = mock.MagicMock()
             proc.stdout = io.BytesIO(b"")
             proc.stderr = io.BytesIO(b"")
+            proc.returncode = 0
             proc.wait.return_value = 0
             return proc
 

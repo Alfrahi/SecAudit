@@ -76,7 +76,6 @@ import json
 import os
 import secrets
 import shutil
-import subprocess
 import sys
 import tempfile
 from functools import lru_cache
@@ -334,16 +333,15 @@ def _find_unshare() -> str | None:
 def _unshare_form_works(unshare_bin: str, form: tuple[str, ...]) -> bool:
     """True when ``unshare <form> true`` runs successfully (a probe child)."""
     try:
-        res = subprocess.run(
+        res = C.run_bounded(
             [unshare_bin, *form, "true"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
             timeout=5,
-            check=False,
+            env=C.child_env(),
+            max_output_bytes=1024,
         )
-    except (OSError, subprocess.SubprocessError):
+    except OSError:
         return False
-    return res.returncode == 0
+    return (not res.timed_out) and res.returncode == 0
 
 
 @lru_cache(maxsize=1)

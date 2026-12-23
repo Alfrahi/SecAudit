@@ -653,6 +653,30 @@ class TestRunBounded(unittest.TestCase):
         self.assertIn("output truncated", res.stdout)
         self.assertIn("output truncated", res.stderr)
 
+        # Independent stderr cap, raw unannotated truncation, and abort-on-overflow + on_kill.
+        killed_count = 0
+
+        def _on_kill() -> None:
+            nonlocal killed_count
+            killed_count += 1
+
+        res_raw = C.run_bounded(
+            [sys.executable, "-c",
+             "import sys; sys.stderr.buffer.write(b'E' * 4096); sys.stderr.flush(); "
+             "sys.stdout.buffer.write(b'A' * 65536)"],
+            max_output_bytes=128,
+            max_stderr_bytes=64,
+            abort_on_stdout_overflow=True,
+            annotate_truncation=False,
+            on_kill=_on_kill,
+        )
+        self.assertTrue(res_raw.stdout_truncated)
+        self.assertEqual(len(res_raw.stdout), 128)
+        self.assertNotIn("output truncated", res_raw.stdout)
+        self.assertNotIn("output truncated", res_raw.stderr)
+        self.assertLessEqual(len(res_raw.stderr), 64)
+        self.assertEqual(killed_count, 1)
+
     def test_timeout_kills_the_whole_process_group(self):
         # The child writes its own pid (it is its own session leader, so its
         # pid is the process-group id) plus a grandchild pid, then blocks.

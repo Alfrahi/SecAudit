@@ -244,9 +244,10 @@ class TestRizinPlugin(unittest.TestCase):
         mkill.assert_called_once()
 
         # Non-POSIX fallback avoids AttributeError
+        from lib.common import exec as _exec
         fake_nonposix = mock.MagicMock()
         with mock.patch("os.name", "nt"):
-            RZ._kill_tree(fake_nonposix)
+            _exec._kill_tree(fake_nonposix)
         fake_nonposix.kill.assert_called_once()
 
         # Streaming pipe cap kills runaway process once >= max_bytes is reached
@@ -263,13 +264,46 @@ class TestRizinPlugin(unittest.TestCase):
             return p
 
         with mock.patch("subprocess.Popen", side_effect=_write_exact_or_larger_stdout), \
-             mock.patch.object(RZ, "_kill_tree") as mkill_cap:
+             mock.patch("lib.common.exec._kill_tree") as mkill_cap:
             res_big = RZ._run_rizin_on_so(
                 so_valid, "lib/arm64-v8a/libok.so", "/usr/bin/rizin", 5.0, 256, cfg=self._cfg()
             )
         self.assertIn("scanner_error", res_big)
         self.assertIn("max_output_bytes", res_big["scanner_error"])
         mkill_cap.assert_called_once()
+
+        # Raw invalid UTF-8 bytes below max_bytes must not expand past max_bytes on re-encode
+        def _write_invalid_utf8_under_cap(_cmd, **_kw):
+            p = mock.MagicMock()
+            p.pid = 88889
+            p.stdout = io.BytesIO(b"\xff" * 120)  # 120 raw bytes < 256, but 360 UTF-8 bytes decoded
+            p.stderr = io.BytesIO(b"")
+            p.returncode = 0
+            p.wait.return_value = 0
+            return p
+
+        with mock.patch("subprocess.Popen", side_effect=_write_invalid_utf8_under_cap):
+            res_utf8 = RZ._run_rizin_on_so(
+                so_valid, "lib/arm64-v8a/libok.so", "/usr/bin/rizin", 5.0, 256, cfg=self._cfg()
+            )
+        self.assertIn("scanner_error", res_utf8)
+        self.assertNotIn("max_output_bytes", res_utf8["scanner_error"])
+
+        # Stdout pipe read error surfaces explicitly instead of masquerading as malformed JSON
+        broken_pipe = mock.MagicMock(spec=["read", "close"])
+        broken_pipe.read.side_effect = OSError("broken pipe")
+        bad_pipe_proc = mock.MagicMock()
+        bad_pipe_proc.pid = 88890
+        bad_pipe_proc.stdout = broken_pipe
+        bad_pipe_proc.stderr = io.BytesIO(b"")
+        bad_pipe_proc.returncode = 0
+        bad_pipe_proc.wait.return_value = 0
+        with mock.patch("subprocess.Popen", return_value=bad_pipe_proc):
+            res_rerr = RZ._run_rizin_on_so(
+                so_valid, "lib/arm64-v8a/libok.so", "/usr/bin/rizin", 5.0, 256, cfg=self._cfg()
+            )
+        self.assertIn("scanner_error", res_rerr)
+        self.assertIn("failed reading rizin stdout", res_rerr["scanner_error"])
 
     def test_extract_native_libs_blocks_zip_slip_symlinks_dups_versioned_sdk_and_caps(self):
         self.assertTrue(RZ._is_thirdparty_so("libflutter.so"))

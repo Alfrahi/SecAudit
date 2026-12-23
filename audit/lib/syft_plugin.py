@@ -15,9 +15,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
-import subprocess
-import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -39,7 +36,6 @@ DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 DEFAULT_MAX_FINDINGS = 500
 DEFAULT_TIMEOUT_SEC = 180
 SAMPLE_LOC_CAP = 15
-_READ_CHUNK = 65536
 _MAX_STDERR_BYTES = 65536
 
 PLUGIN_LICENSE_NOTE = (
@@ -215,58 +211,6 @@ def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, s
     return env
 
 
-def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
-    """Terminate child and its process group cleanly on timeout or output overflow."""
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:  # pragma: no cover - non-POSIX
-            proc.kill()
-    except (ProcessLookupError, OSError):
-        try:
-            proc.kill()
-        except Exception:
-            pass
-
-
-def _read_pipe_bounded(
-    pipe: Any,
-    limit: int,
-    chunks: list[bytes],
-    state: dict[str, Any],
-    on_exceed: Callable[[], None] | None = None,
-    *,
-    drain_after_cap: bool = False,
-) -> None:
-    """Read bytes from ``pipe`` up to ``limit``, detecting overflow in one read pass."""
-    total = 0
-    try:
-        while True:
-            chunk = pipe.read(_READ_CHUNK)
-            if not chunk:
-                break
-            if not state.get("capped") and total + len(chunk) > limit:
-                remaining = max(0, limit - total)
-                if remaining > 0:
-                    chunks.append(chunk[:remaining])
-                    total += remaining
-                state["capped"] = True
-                if on_exceed is not None:
-                    on_exceed()
-                if not drain_after_cap:
-                    break
-            elif not state.get("capped"):
-                chunks.append(chunk)
-                total += len(chunk)
-    except (OSError, ValueError) as exc:
-        state["read_error"] = str(exc)
-    finally:
-        try:
-            pipe.close()
-        except Exception:
-            pass
-
-
 def _run_syft(
     apk_path: Path,
     binary: str,
@@ -291,17 +235,22 @@ def _run_syft(
         )
     else:
         cmd = [binary, "scan", "-q", "-o", "syft-json", f"file:{os.path.abspath(str(apk_path))}"]
-    popen_kwargs: dict[str, Any] = {
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "stdin": subprocess.DEVNULL,
-        "env": env,
-    }
-    if os.name == "posix":
-        popen_kwargs["start_new_session"] = True
+
+    def _cleanup_container() -> None:
+        if container_name:
+            C.docker_rm_force(container_name)
 
     try:
-        proc = subprocess.Popen(cmd, **popen_kwargs)
+        res = C.run_bounded(
+            cmd,
+            timeout=timeout,
+            env=env,
+            max_output_bytes=max_bytes,
+            max_stderr_bytes=_MAX_STDERR_BYTES,
+            abort_on_stdout_overflow=True,
+            annotate_truncation=False,
+            on_kill=_cleanup_container if container_name else None,
+        )
     except FileNotFoundError as exc:
         raise SyftStageError(
             f"syft binary not found: {C.redact(str(exc))}",
@@ -313,67 +262,29 @@ def _run_syft(
             outcome="error",
         ) from exc
 
-    out_chunks: list[bytes] = []
-    err_chunks: list[bytes] = []
-    out_state: dict[str, Any] = {"capped": False, "read_error": ""}
-    err_state: dict[str, Any] = {"capped": False, "read_error": ""}
-
-    def _on_overflow() -> None:
-        _kill_tree(proc)
-        if container_name:
-            C.docker_rm_force(container_name)
-
-    t_out = threading.Thread(
-        target=_read_pipe_bounded,
-        args=(proc.stdout, max_bytes, out_chunks, out_state, _on_overflow),
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_read_pipe_bounded,
-        args=(proc.stderr, _MAX_STDERR_BYTES, err_chunks, err_state, None),
-        kwargs={"drain_after_cap": True},
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
-
-    try:
-        rc = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _kill_tree(proc)
-        if container_name:
-            C.docker_rm_force(container_name)
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        t_out.join(timeout=1)
-        t_err.join(timeout=1)
+    if res.timed_out:
         raise SyftStageError(
             f"syft timed out scanning {apk_path.name}",
             outcome="timeout",
-        ) from exc
-
-    t_out.join(timeout=2)
-    t_err.join(timeout=2)
-
-    if out_state.get("capped"):
+        )
+    if res.stdout_truncated:
         raise SyftStageError(
             f"syft output exceeded max_output_bytes ({max_bytes})",
             outcome="error",
         )
-    if out_state.get("read_error"):
+    if res.stdout_error:
         raise SyftStageError(
-            f"failed reading syft stdout: {C.redact(str(out_state['read_error']))}",
+            f"failed reading syft stdout: {C.redact(res.stdout_error)}",
             outcome="error",
         )
-    if err_state.get("read_error"):
-        C.warn(f"syft: stderr read error: {C.redact(str(err_state['read_error']))}")
-    if err_state.get("capped"):
+    if res.stderr_error:
+        C.warn(f"syft: stderr read error: {C.redact(res.stderr_error)}")
+    if res.stderr_truncated:
         C.warn(f"syft: stderr output exceeded {_MAX_STDERR_BYTES} bytes and was truncated")
 
-    raw_out = b"".join(out_chunks).decode("utf-8", errors="replace")
-    raw_err = C.redact(b"".join(err_chunks).decode("utf-8", errors="replace").strip()[-300:])
+    raw_out = res.stdout
+    raw_err = C.redact(res.stderr.strip()[-300:])
+    rc = res.returncode
 
     if rc == 124:
         raise SyftStageError(

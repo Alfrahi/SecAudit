@@ -730,11 +730,11 @@ class TestAndroguardPlugin(unittest.TestCase):
         ag_py.parent.mkdir(parents=True)
         ag_py.write_text("#!/bin/sh\n", encoding="utf-8")
         ag_py.chmod(0o755)
-        ok_proc = mock.MagicMock(returncode=0)
+        ok_proc = C.BoundedResult(0, "", "", False, 0.01)
         with mock.patch.object(C, "ROOT", fake_root), \
              mock.patch.object(AG.os, "access", return_value=True), \
              mock.patch.object(AG.importlib.util, "find_spec", return_value=None), \
-             mock.patch.object(AG.subprocess, "run", return_value=ok_proc):
+             mock.patch.object(C, "run_bounded", return_value=ok_proc):
             resolved = AG.resolve_python_bin({"analyzers": {"androguard": {"enabled": True}}})
         self.assertEqual(resolved, str(ag_py))
 

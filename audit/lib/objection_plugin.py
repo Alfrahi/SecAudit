@@ -27,8 +27,6 @@ import math
 import os
 import re
 import shlex
-import signal
-import subprocess
 import tempfile
 import threading
 import time
@@ -424,35 +422,32 @@ def _probe_cli_capabilities(
     with tempfile.TemporaryDirectory(prefix="secaudit-obj-probe-") as td:
         env = _subprocess_env(cfg, tmpdir=Path(td))
         try:
-            res_help = subprocess.run(
+            res_help = C.run_bounded(
                 [binary, "--help"],
-                capture_output=True,
-                text=True,
-                errors="replace",
                 timeout=_sub_timeout(),
                 env=env,
+                max_output_bytes=256 * 1024,
             )
-            help_text = (res_help.stdout or "") + "\n" + (res_help.stderr or "")
-            if "-n," in help_text or "--name" in help_text:
-                name_flag = "-n"
-            elif "-g," in help_text or "--gadget" in help_text:
-                name_flag = "-g"
-            supports_spawn = ("--spawn" in help_text) or ("-s," in help_text)
-            supports_no_pause = ("--no-pause" in help_text) or ("-p," in help_text)
+            if not res_help.timed_out:
+                help_text = (res_help.stdout or "") + "\n" + (res_help.stderr or "")
+                if "-n," in help_text or "--name" in help_text:
+                    name_flag = "-n"
+                elif "-g," in help_text or "--gadget" in help_text:
+                    name_flag = "-g"
+                supports_spawn = ("--spawn" in help_text) or ("-s," in help_text)
+                supports_no_pause = ("--no-pause" in help_text) or ("-p," in help_text)
         except ObjectionStageError:
             raise
         except Exception:
             pass
         try:
-            res_ver = subprocess.run(
+            res_ver = C.run_bounded(
                 [binary, "version"],
-                capture_output=True,
-                text=True,
-                errors="replace",
                 timeout=_sub_timeout(),
                 env=env,
+                max_output_bytes=64 * 1024,
             )
-            if res_ver.returncode == 0:
+            if not res_ver.timed_out and res_ver.returncode == 0:
                 text = C.redact((res_ver.stdout or "") + "\n" + (res_ver.stderr or ""))
                 m = _VERSION_RE.search(text)
                 if m:
@@ -676,61 +671,6 @@ def _resolve_package(
             outcome="error",
         )
     return pkg
-
-
-def _kill_tree(proc: subprocess.Popen[Any]) -> None:
-    if os.name == "posix":
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        except OSError:
-            pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
-    try:
-        proc.wait()
-    except Exception:
-        pass
-    for pipe in (proc.stdout, proc.stderr):
-        if pipe is not None:
-            try:
-                pipe.close()
-            except Exception:
-                pass
-
-
-def _stream_reader(stream: Any, chunks: list[str], total_cap: int, truncated_flag: list[bool]) -> None:
-    if stream is None:
-        return
-    collected = 0
-    try:
-        while True:
-            piece = stream.read(8192)
-            if not piece:
-                break
-            if isinstance(piece, (bytes, bytearray)):
-                piece_str = piece.decode("utf-8", errors="replace")
-            else:
-                piece_str = str(piece)
-            if collected >= total_cap:
-                truncated_flag[0] = True
-                continue
-            remaining = total_cap - collected
-            if len(piece_str) > remaining:
-                chunks.append(piece_str[:remaining])
-                collected += remaining
-                truncated_flag[0] = True
-            else:
-                chunks.append(piece_str)
-                collected += len(piece_str)
-    except Exception:
-        pass
-    finally:
-        try:
-            stream.close()
-        except Exception:
-            pass
 
 
 @contextmanager
@@ -1243,13 +1183,12 @@ def _run_single_command(
     with tempfile.TemporaryDirectory(prefix="secaudit-obj-run-") as td:
         env = _subprocess_env(cfg, tmpdir=Path(td))
         try:
-            proc = subprocess.Popen(
+            res = C.run_bounded(
                 argv,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                timeout=max(1.0, float(timeout)),
                 env=env,
-                start_new_session=True,
+                max_output_bytes=max_output,
+                annotate_truncation=False,
             )
         except FileNotFoundError as exc:
             raise ObjectionStageError(
@@ -1262,34 +1201,15 @@ def _run_single_command(
                 outcome="error",
             ) from exc
 
-        out_chunks: list[str] = []
-        err_chunks: list[str] = []
-        out_trunc = [False]
-        err_trunc = [False]
-        t_out = threading.Thread(
-            target=_stream_reader, args=(proc.stdout, out_chunks, max_output, out_trunc), daemon=True
-        )
-        t_err = threading.Thread(
-            target=_stream_reader, args=(proc.stderr, err_chunks, max_output, err_trunc), daemon=True
-        )
-        t_out.start()
-        t_err.start()
-
-        try:
-            rc = proc.wait(timeout=max(1.0, float(timeout)))
-        except subprocess.TimeoutExpired as exc:
-            _kill_tree(proc)
-            t_out.join(timeout=2.0)
-            t_err.join(timeout=2.0)
+        if res.timed_out:
             raise ObjectionStageError(
                 f"objection timed out running '{' '.join(argv[argv.index('run') + 1:])}'",
                 outcome="timeout",
-            ) from exc
+            )
 
-        t_out.join(timeout=2.0)
-        t_err.join(timeout=2.0)
-        raw_out = "".join(out_chunks)
-        raw_err = C.redact("".join(err_chunks).strip())
+        raw_out = res.stdout
+        raw_err = C.redact(res.stderr.strip())
+        rc = res.returncode
         if rc != 0:
             msg = f"objection exited {rc}"
             detail = _extract_cli_error_detail(raw_out, raw_err)
@@ -1301,7 +1221,7 @@ def _run_single_command(
             # filtered idund noise never contributes a token.
             classify_src = _clean_cli_stderr(raw_err) or C.redact(raw_out[-300:])
             raise _classify_cli_failure(classify_src, msg, classify_src=classify_src)
-        if out_trunc[0]:
+        if res.stdout_truncated:
             C.warn("objection: command output truncated at max_output_bytes")
         return raw_out, raw_err
 

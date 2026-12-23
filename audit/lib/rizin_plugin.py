@@ -18,11 +18,8 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import stat
-import subprocess
 import tempfile
-import threading
 import time
 import zipfile
 from pathlib import Path
@@ -387,24 +384,6 @@ def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, s
     return env
 
 
-def _kill_tree(proc: subprocess.Popen[Any]) -> None:
-    """Terminate child and its process group cleanly without orphaning processes."""
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:  # pragma: no cover - non-POSIX
-            proc.kill()
-    except (ProcessLookupError, OSError, AttributeError):
-        try:
-            proc.kill()
-        except Exception:
-            pass
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
-
-
 def _is_safe_so_member(info: zipfile.ZipInfo) -> tuple[str, str, str] | None:
     """Validate an APK ZIP entry as ``lib/<abi>/<name>.so`` without symlinks or traversal.
 
@@ -591,40 +570,6 @@ def _looks_like_valid_elf(so_path: Path) -> bool:
         return False
 
 
-def _read_pipe_bounded(
-    stream: Any,
-    limit: int,
-    on_overflow: Callable[[], None] | None = None,
-) -> tuple[bytes, bool]:
-    """Read *stream* in chunks up to *limit*; trigger *on_overflow* immediately if hit."""
-    if stream is None:
-        return b"", False
-    buf = bytearray()
-    overflowed = False
-    try:
-        while True:
-            chunk = stream.read(_READ_CHUNK)
-            if not chunk:
-                break
-            if len(buf) + len(chunk) >= limit:
-                overflowed = True
-                remaining = max(0, limit - len(buf))
-                if remaining:
-                    buf.extend(chunk[:remaining])
-                if on_overflow is not None:
-                    on_overflow()
-                break
-            buf.extend(chunk)
-    except OSError:
-        pass
-    finally:
-        try:
-            stream.close()
-        except Exception:
-            pass
-    return bytes(buf), overflowed
-
-
 def _run_rizin_on_so(
     so_path: Path,
     member_path: str,
@@ -671,71 +616,51 @@ def _run_rizin_on_so(
             "ij;iij",
             str(so_path),
         ]
-    popen_kwargs: dict[str, Any] = {
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "env": _subprocess_env(cfg),
-    }
-    if os.name == "posix":
-        popen_kwargs["start_new_session"] = True
+    def _cleanup_container() -> None:
+        if container_name:
+            C.docker_rm_force(container_name)
+
     try:
-        proc = subprocess.Popen(cmd, **popen_kwargs)
+        res = C.run_bounded(
+            cmd,
+            timeout=timeout,
+            env=_subprocess_env(cfg),
+            max_output_bytes=max(1, max_bytes - 1),
+            max_stderr_bytes=_MAX_STDERR_BYTES,
+            abort_on_stdout_overflow=True,
+            annotate_truncation=False,
+            on_kill=_cleanup_container if container_name else None,
+        )
     except OSError as exc:
         raise RizinStageError(
             f"cannot run rizin binary: {C.redact(str(exc))}",
             outcome="unavailable",
         ) from exc
 
-    out_result: list[tuple[bytes, bool]] = []
-    err_result: list[tuple[bytes, bool]] = []
-
-    def _on_overflow() -> None:
-        _kill_tree(proc)
-        if container_name:
-            C.docker_rm_force(container_name)
-
-    def _stdout_worker() -> None:
-        out_result.append(
-            _read_pipe_bounded(proc.stdout, max_bytes, on_overflow=_on_overflow)
-        )
-
-    def _stderr_worker() -> None:
-        err_result.append(_read_pipe_bounded(proc.stderr, _MAX_STDERR_BYTES))
-
-    t_out = threading.Thread(target=_stdout_worker, daemon=True)
-    t_err = threading.Thread(target=_stderr_worker, daemon=True)
-    t_out.start()
-    t_err.start()
-
-    try:
-        proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _kill_tree(proc)
-        if container_name:
-            C.docker_rm_force(container_name)
-        t_out.join(timeout=2)
-        t_err.join(timeout=2)
+    if res.timed_out:
         raise RizinStageError(
             f"rizin timed out analyzing {member_path}",
             outcome="timeout",
-        ) from exc
+        )
 
-    t_out.join(timeout=5)
-    t_err.join(timeout=5)
+    stderr_s = C.redact(res.stderr.strip())[-240:]
+    raw_out = res.stdout
 
-    stdout_bytes, stdout_overflow = out_result[0] if out_result else (b"", False)
-    stderr_bytes, _ = err_result[0] if err_result else (b"", False)
-    stderr_s = C.redact(stderr_bytes.decode("utf-8", errors="replace").strip())[:240]
-
-    if stdout_overflow or len(stdout_bytes) >= max_bytes:
+    if res.stdout_truncated:
+        return {
+            "scanner_error": f"rizin output for {member_path} reached max_output_bytes ({max_bytes})",
+        }
+    if res.stdout_error:
+        return {
+            "scanner_error": f"failed reading rizin stdout for {member_path}: {C.redact(res.stdout_error)}",
+        }
+    if max_bytes <= 1 and len(raw_out) > 0:
         return {
             "scanner_error": f"rizin output for {member_path} reached max_output_bytes ({max_bytes})",
         }
 
-    raw_out = stdout_bytes.decode("utf-8", errors="replace")
-    if proc.returncode != 0 and not raw_out.strip():
-        msg = f"rizin exited {proc.returncode} on {member_path}: {stderr_s or 'parse failure'}"
+    if res.returncode != 0 and not raw_out.strip():
+        msg = f"rizin exited {res.returncode} on {member_path}: {stderr_s or 'parse failure'}"
         if not _looks_like_valid_elf(so_path):
             return {"elf_error": msg}
         return {"scanner_error": msg}
@@ -747,8 +672,8 @@ def _run_rizin_on_so(
             return {"elf_error": f"non-ELF or corrupt header in {member_path}"}
         return {"scanner_error": f"rizin returned malformed JSON on {member_path}: {exc}"}
 
-    if proc.returncode != 0 and not parsed.get("info") and not parsed.get("imports"):
-        msg = f"rizin failed on {member_path} (exit {proc.returncode}): {stderr_s}"
+    if res.returncode != 0 and not parsed.get("info") and not parsed.get("imports"):
+        msg = f"rizin failed on {member_path} (exit {res.returncode}): {stderr_s}"
         if not _looks_like_valid_elf(so_path):
             return {"elf_error": msg}
         return {"scanner_error": msg}

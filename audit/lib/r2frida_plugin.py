@@ -15,9 +15,6 @@ import json
 import os
 import re
 import shutil
-import signal
-import subprocess
-import threading
 from pathlib import Path
 from typing import Any, Callable
 
@@ -36,7 +33,6 @@ TRUNCATED_RULE_ID = "R2FRIDA-FINDINGS-TRUNCATED"
 DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 DEFAULT_MAX_FINDINGS = 500
 DEFAULT_TIMEOUT_SEC = 180
-_READ_CHUNK = 65536
 _MAX_STDERR_BYTES = 65536
 # A version banner is a short line; anything longer is not a banner.
 _ENGINE_VERSION_BANNER_MAX_CHARS = 200
@@ -385,58 +381,6 @@ def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, s
     return env
 
 
-def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
-    """Terminate child and its process group cleanly on timeout or overflow."""
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:  # pragma: no cover - non-POSIX
-            proc.kill()
-    except (ProcessLookupError, OSError):
-        try:
-            proc.kill()
-        except Exception:
-            pass
-
-
-def _read_pipe_bounded(
-    pipe: Any,
-    limit: int,
-    chunks: list[bytes],
-    state: dict[str, Any],
-    on_exceed: Callable[[], None] | None = None,
-    *,
-    drain_after_cap: bool = False,
-) -> None:
-    """Read bytes from ``pipe`` up to ``limit``, detecting overflow without extra peek blocks."""
-    total = 0
-    try:
-        while True:
-            chunk = pipe.read(_READ_CHUNK)
-            if not chunk:
-                break
-            if not state.get("capped") and total + len(chunk) > limit:
-                remaining = max(0, limit - total)
-                if remaining > 0:
-                    chunks.append(chunk[:remaining])
-                    total += remaining
-                state["capped"] = True
-                if on_exceed is not None:
-                    on_exceed()
-                if not drain_after_cap:
-                    break
-            elif not state.get("capped"):
-                chunks.append(chunk)
-                total += len(chunk)
-    except (OSError, ValueError) as exc:
-        state["read_error"] = str(exc)
-    finally:
-        try:
-            pipe.close()
-        except Exception:
-            pass
-
-
 def _run_r2frida(
     target_uri: str,
     binary: str,
@@ -457,17 +401,17 @@ def _run_r2frida(
         target_uri,
     ]
     env = _subprocess_env(cfg)
-    popen_kwargs: dict[str, Any] = {
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "stdin": subprocess.DEVNULL,
-        "env": env,
-    }
-    if os.name == "posix":
-        popen_kwargs["start_new_session"] = True
 
     try:
-        proc = subprocess.Popen(cmd, **popen_kwargs)
+        res = C.run_bounded(
+            cmd,
+            timeout=timeout,
+            env=env,
+            max_output_bytes=max_bytes,
+            max_stderr_bytes=_MAX_STDERR_BYTES,
+            abort_on_stdout_overflow=True,
+            annotate_truncation=False,
+        )
     except FileNotFoundError as exc:
         raise R2FridaStageError(
             f"radare2 binary not found: {C.redact(str(exc))}",
@@ -479,75 +423,32 @@ def _run_r2frida(
             outcome="error",
         ) from exc
 
-    out_chunks: list[bytes] = []
-    err_chunks: list[bytes] = []
-    out_state: dict[str, Any] = {"capped": False, "read_error": ""}
-    err_state: dict[str, Any] = {"capped": False, "read_error": ""}
-
-    t_out = threading.Thread(
-        target=_read_pipe_bounded,
-        args=(proc.stdout, max_bytes, out_chunks, out_state, lambda: _kill_tree(proc)),
-        daemon=True,
-    )
-    t_err = threading.Thread(
-        target=_read_pipe_bounded,
-        args=(proc.stderr, _MAX_STDERR_BYTES, err_chunks, err_state, None),
-        kwargs={"drain_after_cap": True},
-        daemon=True,
-    )
-    t_out.start()
-    t_err.start()
-
-    try:
-        rc = proc.wait(timeout=timeout)
-    except subprocess.TimeoutExpired as exc:
-        _kill_tree(proc)
-        try:
-            proc.wait(timeout=5)
-        except Exception:
-            pass
-        t_out.join(timeout=1)
-        t_err.join(timeout=1)
-        for pipe, thr in ((proc.stdout, t_out), (proc.stderr, t_err)):
-            if pipe is not None and not thr.is_alive():
-                try:
-                    pipe.close()
-                except OSError:
-                    pass
+    if res.timed_out:
         raise R2FridaStageError(
             f"r2frida timed out instrumenting {target_uri}",
             outcome="timeout",
-        ) from exc
-
-    t_out.join(timeout=2)
-    t_err.join(timeout=2)
-    for pipe, thr in ((proc.stdout, t_out), (proc.stderr, t_err)):
-        if pipe is not None and not thr.is_alive():
-            try:
-                pipe.close()
-            except OSError:
-                pass
-
-    if out_state.get("capped"):
+        )
+    if res.stdout_truncated:
         raise R2FridaStageError(
             f"r2frida output exceeded max_output_bytes ({max_bytes})",
             outcome="error",
         )
-    if out_state.get("read_error"):
+    if res.stdout_error:
         raise R2FridaStageError(
-            f"failed reading r2frida stdout: {C.redact(str(out_state['read_error']))}",
+            f"failed reading r2frida stdout: {C.redact(res.stdout_error)}",
             outcome="error",
         )
-    if err_state.get("read_error"):
-        C.warn(f"r2frida: stderr read error: {C.redact(str(err_state['read_error']))}")
-    if err_state.get("capped"):
+    if res.stderr_error:
+        C.warn(f"r2frida: stderr read error: {C.redact(res.stderr_error)}")
+    if res.stderr_truncated:
         C.warn(f"r2frida: stderr output exceeded {_MAX_STDERR_BYTES} bytes and was truncated")
 
-    raw_out = b"".join(out_chunks).decode("utf-8", errors="replace")
+    raw_out = res.stdout
     # Redact full stderr before token checks or tail slicing so earlier secrets cannot leak.
-    full_err = C.redact(b"".join(err_chunks).decode("utf-8", errors="replace").strip())
+    full_err = C.redact(res.stderr.strip())
     err_lower = full_err.lower()
     raw_err = full_err[-300:]
+    rc = res.returncode
 
     if any(tok in err_lower for tok in _UNAVAILABLE_STDERR_TOKENS):
         raise R2FridaStageError(

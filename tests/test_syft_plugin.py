@@ -178,7 +178,7 @@ class TestSyftPlugin(unittest.TestCase):
         fake_proc.wait.side_effect = [subprocess.TimeoutExpired(cmd=["syft"], timeout=5), -9]
 
         with mock.patch("subprocess.Popen", return_value=fake_proc) as mpopen, \
-             mock.patch.object(SY, "_kill_tree") as mkill:
+             mock.patch("lib.common.exec._kill_tree") as mkill:
             with self.assertRaises(SY.SyftStageError) as ctx:
                 SY._run_syft(self.apk, "/usr/bin/syft", 5.0, 1024, cfg=self._cfg())
             self.assertEqual(ctx.exception.outcome, "timeout")
@@ -194,9 +194,10 @@ class TestSyftPlugin(unittest.TestCase):
         big_proc.pid = 515151
         big_proc.stdout = io.BytesIO(b"{" + b"A" * 512)
         big_proc.stderr = io.BytesIO(b"")
+        big_proc.returncode = 0
         big_proc.wait.return_value = 0
         with mock.patch("subprocess.Popen", return_value=big_proc), \
-             mock.patch.object(SY, "_kill_tree") as mkill_big:
+             mock.patch("lib.common.exec._kill_tree") as mkill_big:
             with self.assertRaises(SY.SyftStageError) as cap_ctx:
                 SY._run_syft(self.apk, "/usr/bin/syft", 5.0, 256, cfg=self._cfg())
             self.assertEqual(cap_ctx.exception.outcome, "error")
@@ -208,6 +209,7 @@ class TestSyftPlugin(unittest.TestCase):
         exact_proc.pid = 525252
         exact_proc.stdout = io.BytesIO(exact_payload)
         exact_proc.stderr = io.BytesIO(b"W" * (SY._MAX_STDERR_BYTES + 100))
+        exact_proc.returncode = 0
         exact_proc.wait.return_value = 0
         with mock.patch("subprocess.Popen", return_value=exact_proc), \
              mock.patch("lib.common.warn") as mwarn_err:
@@ -216,12 +218,13 @@ class TestSyftPlugin(unittest.TestCase):
         self.assertTrue(any("stderr" in str(c.args[0]) for c in mwarn_err.call_args_list if c.args))
 
         # Pipe read error surfaces cleanly instead of being silently swallowed
-        broken_pipe = mock.MagicMock()
+        broken_pipe = mock.MagicMock(spec=["read", "close"])
         broken_pipe.read.side_effect = OSError("broken pipe")
         bad_pipe_proc = mock.MagicMock()
         bad_pipe_proc.pid = 535353
         bad_pipe_proc.stdout = broken_pipe
         bad_pipe_proc.stderr = io.BytesIO(b"")
+        bad_pipe_proc.returncode = 0
         bad_pipe_proc.wait.return_value = 0
         with mock.patch("subprocess.Popen", return_value=bad_pipe_proc):
             with self.assertRaises(SY.SyftStageError) as rerr_ctx:
@@ -234,6 +237,7 @@ class TestSyftPlugin(unittest.TestCase):
         sig_proc.pid = 545454
         sig_proc.stdout = io.BytesIO(b"")
         sig_proc.stderr = io.BytesIO(b"")
+        sig_proc.returncode = -9
         sig_proc.wait.return_value = -9
         with mock.patch("subprocess.Popen", return_value=sig_proc):
             with self.assertRaises(SY.SyftStageError) as sig_ctx:
@@ -256,6 +260,7 @@ class TestSyftPlugin(unittest.TestCase):
         err_proc.pid = 616161
         err_proc.stdout = io.BytesIO(b"")
         err_proc.stderr = io.BytesIO(b"fatal error")
+        err_proc.returncode = 2
         err_proc.wait.return_value = 2
         with mock.patch("subprocess.Popen", return_value=err_proc):
             with self.assertRaises(SY.SyftStageError) as err_ctx:

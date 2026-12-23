@@ -393,17 +393,15 @@ def mitmdump_version(
 ) -> str:
     """Return external ``mitmdump --version`` string cleanly, or empty on failure."""
     try:
-        res = subprocess.run(
+        res = C.run_bounded(
             [binary, "--version"],
-            capture_output=True,
-            text=True,
-            errors="replace",
             timeout=timeout,
             env=_subprocess_env(cfg),
+            max_output_bytes=64 * 1024,
         )
     except Exception:
         return ""
-    if res.returncode != 0:
+    if res.timed_out or res.returncode != 0:
         return ""
     text = C.redact((res.stdout or "") + "\n" + (res.stderr or ""))
     m = _VERSION_RE.search(text)
@@ -414,30 +412,6 @@ def mitmdump_version(
         if s:
             return s[:40]
     return ""
-
-
-def _kill_tree(proc: subprocess.Popen[Any]) -> None:
-    """Terminate an external child process group cleanly without leaving zombies."""
-    if os.name == "posix":
-        try:
-            pgid = os.getpgid(proc.pid)
-            os.killpg(pgid, signal.SIGKILL)
-        except OSError:
-            pass
-    try:
-        proc.kill()
-    except OSError:
-        pass
-    try:
-        proc.wait()
-    except Exception:
-        pass
-    for pipe in (proc.stdout, proc.stderr):
-        if pipe is not None:
-            try:
-                pipe.close()
-            except Exception:
-                pass
 
 
 def _stream_reader(stream: Any, chunks: list[str], total_cap: int, truncated_flag: list[bool]) -> None:
@@ -1055,13 +1029,12 @@ def decode_mitm_capture(
             str(addon),
         ]
         try:
-            proc = subprocess.Popen(
+            res = C.run_bounded(
                 cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                timeout=max(1.0, eff_timeout),
                 env=env,
-                start_new_session=True,
+                max_output_bytes=max_output,
+                annotate_truncation=False,
             )
         except FileNotFoundError as exc:
             raise MitmproxyStageError(
@@ -1074,34 +1047,15 @@ def decode_mitm_capture(
                 outcome="error",
             ) from exc
 
-        out_chunks: list[str] = []
-        err_chunks: list[str] = []
-        out_trunc = [False]
-        err_trunc = [False]
-        t_out = threading.Thread(
-            target=_stream_reader, args=(proc.stdout, out_chunks, max_output, out_trunc), daemon=True
-        )
-        t_err = threading.Thread(
-            target=_stream_reader, args=(proc.stderr, err_chunks, max_output, err_trunc), daemon=True
-        )
-        t_out.start()
-        t_err.start()
-
-        try:
-            rc = proc.wait(timeout=max(1.0, eff_timeout))
-        except subprocess.TimeoutExpired as exc:
-            _kill_tree(proc)
-            t_out.join(timeout=2.0)
-            t_err.join(timeout=2.0)
+        if res.timed_out:
             raise MitmproxyStageError(
                 f"mitmdump timed out decoding {capture_path.name} after {eff_timeout:.0f}s",
                 outcome="timeout",
-            ) from exc
+            )
 
-        t_out.join(timeout=2.0)
-        t_err.join(timeout=2.0)
-        raw_err = C.redact("".join(err_chunks).strip())
+        raw_err = C.redact(res.stderr.strip())
         short_err = _concise_error_tail(raw_err)
+        rc = res.returncode
 
         if rc != 0:
             msg = f"mitmdump failed reading {capture_path.name} (exit {rc})"
@@ -1437,13 +1391,12 @@ def _start_live_session(
         "-s", str(addon),
     ]
     try:
-        proc = subprocess.Popen(
+        proc = C.spawn_detached(
             cmd,
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=env,
-            start_new_session=True,
         )
     except FileNotFoundError as exc:
         td_obj.cleanup()
@@ -1566,7 +1519,7 @@ def _stop_live_session(
             try:
                 proc.wait(timeout=4.0)
             except subprocess.TimeoutExpired:
-                _kill_tree(proc)
+                C.kill_process_tree(proc)
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
         for pipe in (proc.stdout, proc.stderr):

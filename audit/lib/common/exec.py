@@ -35,6 +35,7 @@ import subprocess
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -200,12 +201,31 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
-def _pump(stream, limit: int, *, tail: bool) -> tuple[str, bool]:
+def kill_process_tree(proc: subprocess.Popen[Any], *, wait_timeout: float = 5.0) -> None:
+    """Terminate ``proc`` and its process group, then reap it up to ``wait_timeout``s."""
+    _kill_tree(proc)
+    if wait_timeout > 0:
+        try:
+            proc.wait(timeout=wait_timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+
+
+def _pump(
+    stream,
+    limit: int,
+    *,
+    tail: bool,
+    annotate_truncation: bool = True,
+    on_overflow: Callable[[], None] | None = None,
+) -> tuple[str, bool]:
     """Read ``stream`` to EOF, retaining at most ``limit`` bytes.
 
     ``tail=False`` keeps the head (stdout: deterministic prefix for parsers);
     ``tail=True`` keeps the last bytes (stderr: the diagnostic is at the end).
-    Reading continues past the cap so the child never blocks on a full pipe.
+    Reading continues past the cap so the child never blocks on a full pipe,
+    unless ``on_overflow`` is supplied on a head-capped stream to terminate
+    and stop draining a runaway child immediately.
     """
     chunks: deque[bytes] = deque()
     kept = 0
@@ -227,6 +247,9 @@ def _pump(stream, limit: int, *, tail: bool) -> tuple[str, bool]:
             if room > 0:
                 chunks.append(chunk[:room])
                 kept += room
+            if on_overflow is not None:
+                on_overflow()
+                break
             continue
         chunks.append(chunk)
         kept += len(chunk)
@@ -237,14 +260,24 @@ def _pump(stream, limit: int, *, tail: bool) -> tuple[str, bool]:
             chunks[0] = chunks[0][excess:]
             kept -= excess
     text = b"".join(chunks).decode("utf-8", errors="replace")
-    if not truncated:
-        return text, False
+    if not truncated or not annotate_truncation:
+        return text, truncated
     note = f"output truncated at {limit} bytes"
     return (f"... ({note}; showing tail)\n{text}" if tail else f"{text}\n... ({note})"), True
 
 
-def _capture(stream, results: dict[str, tuple[str, bool]], name: str,
-             limit: int, *, tail: bool, label: str = "command") -> None:
+def _capture(
+    stream,
+    results: dict[str, tuple[str, bool]],
+    name: str,
+    limit: int,
+    *,
+    tail: bool,
+    label: str = "command",
+    annotate_truncation: bool = True,
+    on_overflow: Callable[[], None] | None = None,
+    errors: dict[str, str] | None = None,
+) -> None:
     """Read one stream to EOF into ``results[name]``.
 
     A failed read must not silently erase the stream: the caller is warned and
@@ -253,12 +286,20 @@ def _capture(stream, results: dict[str, tuple[str, bool]], name: str,
     """
     from .. import common as C
     try:
-        results[name] = _pump(stream, limit, tail=tail)
+        results[name] = _pump(
+            stream,
+            limit,
+            tail=tail,
+            annotate_truncation=annotate_truncation,
+            on_overflow=on_overflow,
+        )
     except Exception as exc:
         # label and the exception text are app/tool-sourced; a command line can
         # carry a `--nvdApiKey <key>` or URL credentials, so both are masked.
-        C.warn(f"failed to capture {name} of {C.redact(label)}: "
-               f"{type(exc).__name__}: {C.redact(str(exc))}")
+        err_msg = f"{type(exc).__name__}: {C.redact(str(exc))}"
+        C.warn(f"failed to capture {name} of {C.redact(label)}: {err_msg}")
+        if errors is not None:
+            errors[name] = err_msg
         results[name] = (f"... (capture of {name} failed: {type(exc).__name__})", False)
 
 
@@ -492,6 +533,8 @@ class BoundedResult:
     duration_sec: float
     stdout_truncated: bool = False
     stderr_truncated: bool = False
+    stdout_error: str = ""
+    stderr_error: str = ""
 
 
 def _feed_stdin(stream, payload: bytes) -> None:
@@ -523,6 +566,10 @@ def run_bounded(
     env: dict[str, str] | None = None,
     cwd=None,
     max_output_bytes: int = _MAX_CAPTURE_BYTES,
+    max_stderr_bytes: int | None = None,
+    abort_on_stdout_overflow: bool = False,
+    annotate_truncation: bool = True,
+    on_kill: Callable[[], None] | None = None,
 ) -> BoundedResult:
     """Run ``cmd`` with hard memory bounds on everything the host retains.
 
@@ -535,8 +582,14 @@ def run_bounded(
     worker thread (so a child that never reads it cannot deadlock the pipe),
     and on timeout (or Ctrl-C) the whole process group is killed so no
     grandchild outlives the call.  Retained output never exceeds
-    ``max_output_bytes`` per stream; reading continues past the cap so the
-    child never blocks on a full pipe.
+    ``max_output_bytes`` on stdout (or ``max_stderr_bytes`` on stderr,
+    defaulting to ``max_output_bytes``); reading continues past the cap so the
+    child never blocks on a full pipe unless ``abort_on_stdout_overflow=True``
+    requests immediate process-group termination when stdout overflows.
+    When ``annotate_truncation=False``, truncated stream text is returned
+    without appending/prepending truncation marker lines.  ``on_kill``, if
+    provided, runs once immediately after ``_kill_tree`` on timeout, overflow,
+    or interrupt (for example, to force-remove an ephemeral container).
 
     ``deadline`` is an absolute ``time.monotonic()`` stamp; an
     already-expired deadline degrades to ``_DEADLINE_FLOOR`` like
@@ -554,6 +607,7 @@ def run_bounded(
         timeout = remaining if timeout is None else min(float(timeout), remaining)
     e = _prepare_env(env)
     limit = max(1, int(max_output_bytes))
+    stderr_limit = limit if max_stderr_bytes is None else max(1, int(max_stderr_bytes))
     payload: bytes | None = None
     if input is not None:
         payload = input if isinstance(input, bytes) else str(input).encode("utf-8")
@@ -574,30 +628,66 @@ def run_bounded(
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
     results: dict[str, tuple[str, bool]] = {}
+    errors: dict[str, str] = {}
     workers: list[threading.Thread] = []
     proc: subprocess.Popen | None = None
     timed_out = False
+    kill_lock = threading.Lock()
+    kill_done = False
+
+    def _reap_child() -> None:
+        nonlocal kill_done
+        if proc is None:
+            return
+        with kill_lock:
+            if kill_done:
+                return
+            kill_done = True
+            _kill_tree(proc)
+            if on_kill is not None:
+                try:
+                    on_kill()
+                except Exception as exc:
+                    C.warn(
+                        f"on_kill cleanup failed for {shown_log}: "
+                        f"{type(exc).__name__}: {C.redact(str(exc))}"
+                    )
+
+    stream_workers: list[tuple[str, threading.Thread]] = []
     try:
         proc = subprocess.Popen(cmd, **popen_kwargs)
-        for name, tail in (("stdout", False), ("stderr", True)):
+        for name, tail, stream_limit, overflow_cb in (
+            ("stdout", False, limit, _reap_child if abort_on_stdout_overflow else None),
+            ("stderr", True, stderr_limit, None),
+        ):
             stream = getattr(proc, name)
             if stream is None:  # pragma: no cover - both pipes are requested
                 continue
             th = threading.Thread(
-                target=_capture, args=(stream, results, name, limit),
-                kwargs={"tail": tail, "label": shown_log}, daemon=True,
+                target=_capture,
+                args=(stream, results, name, stream_limit),
+                kwargs={
+                    "tail": tail,
+                    "label": shown_log,
+                    "annotate_truncation": annotate_truncation,
+                    "on_overflow": overflow_cb,
+                    "errors": errors,
+                },
+                daemon=True,
             )
             th.start()
             workers.append(th)
+            stream_workers.append((name, th))
         if payload is not None and proc.stdin is not None:
             wt = threading.Thread(target=_feed_stdin, args=(proc.stdin, payload), daemon=True)
             wt.start()
             workers.append(wt)
+            stream_workers.append(("stdin", wt))
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _kill_tree(proc)
+            _reap_child()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:  # pragma: no cover - unkillable child
@@ -606,7 +696,7 @@ def run_bounded(
         # The child is in its own session, so the terminal's SIGINT reaches
         # only us; reap the group before propagating the interrupt.
         if proc is not None:
-            _kill_tree(proc)
+            _reap_child()
             try:
                 proc.wait(timeout=5)
             except (subprocess.TimeoutExpired, OSError):
@@ -622,6 +712,16 @@ def run_bounded(
             if th.is_alive():
                 C.warn(f"capture thread for {shown_log} did not finish within "
                        f"{_READER_JOIN_TIMEOUT}s; captured output may be incomplete")
+        if proc is not None:
+            for sname, sth in stream_workers:
+                if sth.is_alive():
+                    continue
+                pipe = getattr(proc, sname, None)
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except Exception:
+                        pass
 
     out_text, out_trunc = results.get("stdout", ("", False))
     err_text, err_trunc = results.get("stderr", ("", False))
@@ -634,6 +734,8 @@ def run_bounded(
         duration_sec=round(time.monotonic() - started, 6),
         stdout_truncated=bool(out_trunc),
         stderr_truncated=bool(err_trunc),
+        stdout_error=errors.get("stdout", ""),
+        stderr_error=errors.get("stderr", ""),
     )
 
 

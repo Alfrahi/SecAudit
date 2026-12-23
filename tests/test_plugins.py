@@ -966,33 +966,28 @@ class TestPluginNetworkIsolation(unittest.TestCase):
         self.assertEqual(res["network_isolation"], "netns")
 
     def test_probe_selects_plain_net_for_privileged_sessions(self):
-        import subprocess as _sp
-
-        with mock.patch.object(PR.subprocess, "run",
-                               return_value=_sp.CompletedProcess([], 0)) as srun:
+        with mock.patch.object(
+                PR.C, "run_bounded",
+                return_value=PR.C.BoundedResult(0, "", "", False, 0.01)) as srun:
             prefix = PR._unshare_launch_prefix("/usr/bin/unshare")
         self.assertEqual(prefix, ("--net",))
         self.assertEqual(srun.call_args.args[0],
                          ["/usr/bin/unshare", "--net", "true"])
 
     def test_probe_selects_rootless_form_when_plain_net_is_refused(self):
-        import subprocess as _sp
-
         def eperm_then_ok(cmd, **kwargs):
             if "--user" in cmd:
-                return _sp.CompletedProcess(cmd, 0)
-            return _sp.CompletedProcess(cmd, 1)
+                return PR.C.BoundedResult(0, "", "", False, 0.01)
+            return PR.C.BoundedResult(1, "", "", False, 0.01)
 
-        with mock.patch.object(PR.subprocess, "run", side_effect=eperm_then_ok):
+        with mock.patch.object(PR.C, "run_bounded", side_effect=eperm_then_ok):
             prefix = PR._unshare_launch_prefix("/usr/bin/unshare")
         self.assertEqual(prefix, ("--user", "--map-root-user", "--net"))
 
     def test_probe_returns_none_when_both_forms_are_refused(self):
-        import subprocess as _sp
-
         with mock.patch.object(
-                PR.subprocess, "run",
-                return_value=_sp.CompletedProcess([], 1)) as srun:
+                PR.C, "run_bounded",
+                return_value=PR.C.BoundedResult(1, "", "", False, 0.01)) as srun:
             prefix = PR._unshare_launch_prefix("/usr/bin/unshare")
         self.assertIsNone(prefix)
         self.assertEqual(srun.call_count, len(PR._UNSHARE_FORMS))
@@ -1083,8 +1078,6 @@ class TestPluginNetworkIsolation(unittest.TestCase):
         self.assertEqual(second, [], second)
 
     def test_probe_verdict_is_cached_per_process(self):
-        import subprocess as _sp
-
         m1 = self._make_plugin("cached1")
         m2 = self._make_plugin("cached2")
         cfg = {"analyzers": {"cached1": {"enabled": True},
@@ -1096,8 +1089,8 @@ class TestPluginNetworkIsolation(unittest.TestCase):
         with mock.patch.object(PR, "_launch", side_effect=fake_launch), \
              mock.patch.object(PR, "_find_unshare",
                                return_value="/usr/bin/unshare"), \
-             mock.patch.object(PR.subprocess, "run",
-                               return_value=_sp.CompletedProcess([], 0)) as srun:
+             mock.patch.object(PR.C, "run_bounded",
+                               return_value=PR.C.BoundedResult(0, "", "", False, 0.01)) as srun:
             PR.run_plugin(m1, apk=self.apk, cfg=cfg, workdir=self.work,
                           plugins_root=self.root)
             PR.run_plugin(m2, apk=self.apk, cfg=cfg, workdir=self.work,
