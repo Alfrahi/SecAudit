@@ -13,6 +13,35 @@
 
 _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 18 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._
 
+## Executive summary
+
+**Risk posture:** risk score 5/100 — critical. Highest CVSS base score among the reported findings: 9.8 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`).
+
+**Priority actions:**
+
+- **Hardcoded Stripe live secret key** (SECRET-STRIPE-KEY) — Critical severity, confirmed confidence, CVSS 9.8 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`) — `com/secaudit/fixture/KotlinSample.java:17` — Remediation: Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
+- **Hardcoded Stripe live secret key** (SECRET-STRIPE-KEY) — Critical severity, confirmed confidence, CVSS 9.8 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`) — `res/values/strings.xml:3` — Remediation: Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
+- **Hardcoded symmetric key in code** (CRYPTO-HARDCODED-KEY) — Critical severity, confirmed confidence, CVSS 9.1 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`) — `com/secaudit/fixture/VulnApp.java:90` — Remediation: Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.
+- **TLS trust manager accepts any certificate** (NET-TRUST-ALL) — Critical severity, likely confidence, CVSS 9.1 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`) — `com/secaudit/fixture/VulnApp.java:52` — Remediation: Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.
+- **WebView proceeds through TLS errors** (WEB-SSL-ERROR) — Critical severity, likely confidence, CVSS 9.1 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`) — `com/secaudit/fixture/KotlinSample.java:21` — Remediation: Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.
+
+_26 further finding(s) are itemised in §4._
+
+**MASVS domain readiness:**
+
+| Domain | Defects | Worst severity | Controls observed |
+|---|---|---|---|
+| MASVS-NETWORK | 8 | Critical | 1 |
+| MASVS-STORAGE | 6 | Critical | 0 |
+| MASVS-CRYPTO | 4 | Critical | 0 |
+| MASVS-PLATFORM | 9 | High | 0 |
+| MASVS-RESILIENCE | 3 | High | 0 |
+| MASVS-CODE | 1 | Low | 0 |
+
+_Readiness is per observed domain only: a domain with no defect was not proven safe, and domains absent here were not exercised by this assessment (see §2 for the per-control detail)._
+
+**Assessment coverage:** 2 of 6 assessment stages ran (inventory, static); not run: dynamic — the app was not exercised at runtime, so behaviour that only appears while it runs was not observed; mobsf — the second static engine's independent cross-check did not run; sca — bundled libraries were not checked against known vulnerability databases; zap — network traffic was not observed through the passive proxy. A stage that did not run leaves its surfaces untested — the absence of findings there is not evidence of safety.
+
 ## 1. Summary
 
 | Severity | Count |

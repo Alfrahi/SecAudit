@@ -13,6 +13,26 @@
 
 _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._
 
+## Executive summary
+
+**Risk posture:** risk score 100/100 — no material findings.
+
+**Priority actions:** none — no findings at an actionable severity were reported (informational entries, if any, are itemised in §4).
+
+**MASVS domain readiness:**
+
+| Domain | Defects | Worst severity | Controls observed |
+|---|---|---|---|
+| MASVS-PLATFORM | 1 | Informational | 0 |
+| MASVS-NETWORK | 0 | — | 1 |
+| MASVS-PRIVACY | 0 | — | 1 |
+| MASVS-RESILIENCE | 0 | — | 1 |
+| MASVS-STORAGE | 0 | — | 1 |
+
+_Readiness is per observed domain only: a domain with no defect was not proven safe, and domains absent here were not exercised by this assessment (see §2 for the per-control detail)._
+
+**Assessment coverage:** 2 of 6 assessment stages ran (inventory, static); not run: dynamic — the app was not exercised at runtime, so behaviour that only appears while it runs was not observed; mobsf — the second static engine's independent cross-check did not run; sca — bundled libraries were not checked against known vulnerability databases; zap — network traffic was not observed through the passive proxy. A stage that did not run leaves its surfaces untested — the absence of findings there is not evidence of safety.
+
 ## 1. Summary
 
 | Severity | Count |

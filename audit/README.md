@@ -493,11 +493,14 @@ session through the same `lib.common.paths` implementation.
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`). `--hook` (repeatable) appends confined custom hook scripts after the built-ins — see *Custom Frida hooks* |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
+| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html, opt-in pdf) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes\|-y]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs |
+| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs. `--format pdf` is opt-in and needs an installed PDF backend |
 
-`--format` accepts `markdown` (default), `json`, `sarif` or `html`.
+`--format` accepts `markdown` (default), `json`, `sarif` or `html`. The opt-in
+`pdf` format re-renders the sanitized HTML report through an installed PDF
+backend (see *Reports*); without one the report is refused with installation
+guidance instead of writing an empty or placeholder file.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
 dimension `--fail-on-coverage` evaluates, and `--coverage-profile NAME`
 narrows the stage gate (and the staleness pre-check) to an assessment
@@ -979,7 +982,7 @@ broken — keep that property.
 | `mobsf` | `mobsf.py` | `.apk` or `.ipa` upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `patch-gadget` | `gadget.py` | APK + `libfrida-gadget.so` | `gadget/gadget.json` + `<slug>-gadget-signed.apk` |
 | `dynamic` | `dynamic/__init__.py` (facade) + `dynamic/hooks.py`, `dynamic/events.py`, `dynamic/exercise.py`, `dynamic/session.py`, `dynamic/run.py`, `dynamic/common.py`, `ios/events.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py`, `mitmproxy_plugin.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/`, `findings.mitmproxy.json` |
-| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
+| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}` (opt-in `pdf`), `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common/` provides config/env loading, paths, subprocess, logging
@@ -3045,7 +3048,8 @@ device and no external network.
 
 ## Reports
 
-`report` renders, per app: `reports/<slug>-report.{md,json,sarif,html}` (format selected via `--format`),
+`report` renders, per app: `reports/<slug>-report.{md,json,sarif,html}` (format selected via `--format`;
+`pdf` is also accepted, opt-in, and writes `reports/<slug>-report.pdf`),
 `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
 cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts — the same
 population §1 counts — total with `+N leads` / `+N sdk` / `+N arbitrated` annotations,
@@ -3059,6 +3063,41 @@ report — with or without `--compact-json` — carries the `sdk_findings`,
 `findings`/`leads`/`suppressed` (plus `leads_folded_count`, the number of
 leads `--include-potential` folded into the primary findings), so a snapshot
 archived for `--compare` records the app's full population.
+
+**Executive summary.** The Markdown and HTML reports open with an
+**Executive summary** section written for non-developer stakeholders, derived
+strictly from the populations the report already counts — it adds ordering
+and plain-language caveats, never invented claims or assurances of safety:
+
+- **Risk posture** — the §1 risk score/100 and rating, plus the highest CVSS
+  base score among the reported findings when the findings carry one.
+- **Priority actions** — up to five primary findings at an actionable
+  severity (informational entries stay in §4), ordered by severity, then
+  CVSS, then confidence, each with its location, resolved CVSS vector when
+  present, and remediation guidance.
+- **MASVS domain readiness** — the §1/§3 populations rolled up per MASVS v2
+  domain (defect count, worst severity, observed positive controls), with the
+  explicit caveat that an unexercised domain is untested, not safe.
+- **Assessment coverage** — plain-language restatement of the §1.1 stage
+  table: which stages ran, which did not (with the consequence of the gap),
+  which failed, and which results are stale.
+
+**Opt-in PDF export (`--format pdf`).** The `pdf` format renders the same
+sanitized, self-contained HTML report (inline CSS, `Content-Security-Policy`
+`default-src 'none'`, print stylesheet) through an installed backend and
+writes `reports/<slug>-report.pdf`. It is deliberately not a core dependency:
+install either the Python renderer (`pip install 'secaudit[pdf]'` — WeasyPrint,
+which additionally needs the system Pango libraries) or have a
+Chromium/Chrome browser on PATH (`chromium`, `chromium-browser`,
+`google-chrome`, `google-chrome-stable`, or `chrome`). When no backend is
+installed, the report is refused with that installation guidance — no empty
+or placeholder `.pdf` is ever written — and the run exits non-zero like any
+other refused render. External resource loading is refused in both backends:
+WeasyPrint runs behind a fetcher that rejects every non-`data:` URL, and the
+headless browser is launched through the toolkit's argv-only subprocess
+contract (never a shell) with networking and background fetches disabled and
+its sandbox intact (no `--no-sandbox`); a non-zero browser exit, a timeout, or
+output without a PDF header is an honest failure, never a partial file.
 
 **One population, built once.** Every format (Markdown, JSON, SARIF, HTML, the
 SUMMARY row, and the compare/history consumers) is rendered from one immutable
@@ -3118,6 +3157,7 @@ Per-app report anatomy:
 | § | Section | Content |
 |---|---|---|
 | — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
+| — | Executive summary | non-technical opening section: risk posture (score/rating + highest CVSS), top priority actions, MASVS domain readiness, plain-language coverage caveat — derived only from the populations below |
 | 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage (per-stage *Raw items* counts entries in each stage's result file before cross-engine dedupe and §1 partitioning — they can legitimately exceed §1's totals), §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
 | 3 | Positive controls | controls observed in the app (`CertificatePinner`, encrypted DataStore, …) |
@@ -4309,7 +4349,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3216 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3235 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

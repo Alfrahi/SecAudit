@@ -193,9 +193,12 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("service", choices=["mobsf", "zap"],
                     help="service to start: mobsf or zap")
     rep = add("report", "render findings reports", apk=True, platform=True)
-    rep.add_argument("--format", choices=["markdown", "json", "sarif", "html"],
+    rep.add_argument("--format", choices=["markdown", "json", "sarif", "html", "pdf"],
                      default="markdown",
-                     help="report format: markdown, json, sarif, html (default: markdown)")
+                     help="report format: markdown, json, sarif, html (default: markdown); "
+                          "pdf is opt-in and needs an installed backend (weasyprint or "
+                          "Chromium/Chrome) — without one the report is refused with "
+                          "installation guidance")
     rep.add_argument("--compact-json", action="store_true",
                      help="with --format json: omit pre-rendered markdown strings from metadata and expose structured sections")
     rep.add_argument("--fail-on-coverage", action="store_true",
@@ -223,9 +226,12 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--bundle", default=None, metavar="OUT_ZIP",
                      help="export JSON artefacts and SHA-256 manifest into a zip evidence bundle")
     allp = add("all", "full pipeline", apk=True, pkg=True, platform=True)
-    allp.add_argument("--format", choices=["markdown", "json", "sarif", "html"],
+    allp.add_argument("--format", choices=["markdown", "json", "sarif", "html", "pdf"],
                       default="markdown",
-                      help="report format: markdown, json, sarif, html (default: markdown)")
+                      help="report format: markdown, json, sarif, html (default: markdown); "
+                           "pdf is opt-in and needs an installed backend (weasyprint or "
+                           "Chromium/Chrome) — without one the report is refused with "
+                           "installation guidance")
     allp.add_argument("--compact-json", action="store_true",
                       help="with --format json: omit pre-rendered markdown strings from metadata and expose structured sections")
     allp.add_argument("--fail-on-coverage", action="store_true",
@@ -1353,7 +1359,8 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
         if bundle_arg and apks and not primary_failed:
             wd = C.workdir_for(apks[0], cfg=cfg)
             slug = wd.name
-            ext = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}.get(fmt.lower(), "md")
+            ext = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif",
+                   "html": "html", "pdf": "pdf"}.get(fmt.lower(), "md")
             rep_file = C.reports_dir(cfg=cfg) / f"{slug}-report.{ext}"
             if not rep_file.is_file():
                 C.die(f"bundle: rendered report not found: {rep_file}")

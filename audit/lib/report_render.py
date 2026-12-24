@@ -1,9 +1,11 @@
 """Report format renderers: compatibility facade over per-format modules.
 
 Re-exports the per-format renderers and helpers from ``report_render_common``,
-``report_render_md``, ``report_render_json``, ``report_render_sarif``, and
-``report_render_html`` behind a single stable surface for ``report.py`` and
-external callers/tests.
+``report_render_md``, ``report_render_json``, ``report_render_sarif``,
+``report_render_html``, and ``report_render_pdf`` behind a single stable
+surface for ``report.py`` and external callers/tests.  ``render()`` dispatches
+the text formats (markdown/json/sarif/html); the opt-in ``pdf`` format returns
+bytes and is dispatched by ``report.render_app`` through :func:`render_pdf`.
 """
 from __future__ import annotations
 
@@ -64,9 +66,16 @@ from .report_render_md import (
     _thirdparty_section,
     _zap_capture_boundary_note,
     _zap_scope_note,
+    executive_summary,
     render_analyst_review_section,
     render_endpoint_section,
     render_markdown,
+)
+from .report_render_pdf import (
+    PdfBackendUnavailable,
+    PdfRenderError,
+    find_chromium,
+    render_pdf,
 )
 from .report_render_sarif import (
     SarifValidationError,
@@ -137,7 +146,11 @@ def render(
     *,
     compact_json: bool = False,
 ) -> str:
-    """Render findings behind a unified format dispatch."""
+    """Render findings behind a unified format dispatch.
+
+    Text formats only: the opt-in ``pdf`` format returns PDF bytes and is
+    dispatched by ``report.render_app`` through :func:`render_pdf`.
+    """
     norm_findings = [_as_v1(f) for f in findings]
     fmt_norm = str(fmt).lower().strip()
     if fmt_norm in ("markdown", "md"):
@@ -148,11 +161,15 @@ def render(
         return render_sarif(norm_findings, context=context)
     elif fmt_norm == "html":
         return render_html(norm_findings, context=context, cfg=cfg)
-    raise ValueError(f"unsupported report format: '{fmt}' (supported: markdown, json, sarif, html)")
+    raise ValueError(
+        f"unsupported report format: '{fmt}' (supported: markdown, json, sarif, html; "
+        "pdf is dispatched by the report stage via render_pdf)")
 
 
 __all__ = [
     "IOS_TEMPLATE",
+    "PdfBackendUnavailable",
+    "PdfRenderError",
     "RenderResult",
     "SARIF_SCHEMA",
     "SarifValidationError",
@@ -209,6 +226,8 @@ __all__ = [
     "_validate_sarif",
     "_zap_capture_boundary_note",
     "_zap_scope_note",
+    "executive_summary",
+    "find_chromium",
     "json",
     "redact_finding",
     "render",
@@ -217,5 +236,6 @@ __all__ = [
     "render_html",
     "render_json",
     "render_markdown",
+    "render_pdf",
     "render_sarif",
 ]

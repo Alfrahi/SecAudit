@@ -838,6 +838,22 @@ class TestCliHelpExamples(unittest.TestCase):
         cl = next(p for c, p in by_cmd if c == "clean")
         self.assertTrue(cl.yes)
 
+    def test_pdf_is_an_accepted_opt_in_format(self):
+        from io import StringIO
+
+        parser = A.build_parser()
+        for cmd in ("report", "all"):
+            args = parser.parse_args([cmd, "--format", "pdf"])
+            self.assertEqual(args.format, "pdf")
+        # The parser help states the backend requirement so a missing optional
+        # dependency is never a surprise.
+        for cmd in ("report", "all"):
+            buf = StringIO()
+            with mock.patch("sys.stdout", buf), self.assertRaises(SystemExit) as cm:
+                parser.parse_args([cmd, "--help"])
+            self.assertEqual(cm.exception.code, 0)
+            self.assertIn("pdf is opt-in", buf.getvalue())
+
     def test_main_help_exits_zero_with_examples(self):
         out = io.StringIO()
         with mock.patch("sys.stdout", out):

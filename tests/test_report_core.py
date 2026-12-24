@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "audit"))
 from lib import common as C
 from lib import coverage as COV
 from lib import report as R
+from lib import report_render_pdf as P
 from lib import report_view as RV
 from lib import rules_code as RC
 
@@ -2100,6 +2101,343 @@ class TestReportRenderers(unittest.TestCase):
                 res = R.render_app(apk, cfg=cfg, fmt=fmt)
                 self.assertTrue(res.path.name.endswith(f".{ext}"))
                 self.assertTrue(res.path.exists())
+
+
+class TestExecutiveSummary(unittest.TestCase):
+    """Executive summary derivation: strictly report data, plain language."""
+
+    def _finding(self, rid, sev, conf, *, cvss=None, vec=None, masvs="MASVS-NETWORK-1",
+                 title=None, remediation=None):
+        f = {
+            "rule_id": rid, "title": title or rid, "severity": sev,
+            "confidence": conf, "masvs": masvs, "evidence": f"evidence {rid}",
+            "location": f"src/{rid}.java:1",
+        }
+        if cvss is not None:
+            f["cvss"] = cvss
+        if vec is not None:
+            f["cvss_vector"] = vec
+        if remediation is not None:
+            f["remediation"] = remediation
+        return f
+
+    def _status(self, **stages):
+        out = {}
+        for stage, patch in stages.items():
+            entry = {"stage": stage, "ran": True, "stale": False, "status": "ok"}
+            entry.update(patch)
+            out[stage] = entry
+        return out
+
+    def test_empty_findings_states_score_and_no_priority_actions(self):
+        es = R.executive_summary(
+            [], 100, "no material findings",
+            self._status(static={"ran": True}, dynamic={"ran": False}))
+        self.assertIn("## Executive summary", es)
+        self.assertIn("risk score 100/100 — no material findings", es)
+        self.assertNotIn("Highest CVSS", es)
+        self.assertIn("**Priority actions:** none", es)
+        self.assertIn("dynamic", es)
+        self.assertIn("not evidence of safety", es)
+
+    def test_critical_findings_rank_by_severity_cvss_confidence(self):
+        findings = [
+            self._finding("HIGH-1", "high", "confirmed", cvss=6.0),
+            self._finding("CRIT-VEC", "critical", "likely", cvss=9.1,
+                          vec="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"),
+            self._finding("INFO-1", "info", "confirmed"),
+            self._finding("CRIT-PLAIN", "critical", "confirmed"),
+        ]
+        es = R.executive_summary(findings, 12, "critical", self._status(static={}))
+        item_lines = [ln for ln in es.splitlines() if ln.startswith("- ")]
+        self.assertEqual(len(item_lines), 3, "informational entries are not priority actions")
+        # Order is severity, then CVSS descending, then confidence: the
+        # CVSS-bearing critical first, then the CVSS-less critical, then the
+        # confirmed high.
+        self.assertIn("CRIT-VEC", item_lines[0])
+        self.assertIn("9.1", item_lines[0])
+        self.assertIn("CVSS:3.1/", item_lines[0])
+        self.assertIn("CRIT-PLAIN", item_lines[1])
+        self.assertIn("HIGH-1", item_lines[2])
+
+    def test_priority_items_capped_with_pointer_to_section4(self):
+        findings = [
+            self._finding(f"RULE-{i}", "high", "likely", masvs=f"MASVS-CODE-{i % 4 + 1}")
+            for i in range(9)
+        ]
+        es = R.executive_summary(findings, 40, "poor", self._status(static={}),
+                                 max_priority_items=3)
+        items = [ln for ln in es.splitlines() if ln.startswith("- ")]
+        self.assertEqual(len(items), 3)
+        self.assertIn("6 further finding(s) are itemised in §4", es)
+
+    def test_partial_stage_coverage_caveat_names_gaps_in_plain_language(self):
+        status = self._status(
+            inventory={},
+            static={"ran": True, "stale": True},
+            sca={"ran": False, "status": "error", "reason": "dependency-check exited 2"},
+            mobsf={"ran": False},
+            dynamic={"ran": False},
+            zap={"ran": False},
+        )
+        es = R.executive_summary([], 100, "no material findings", status)
+        self.assertIn("2 of 6 assessment stages ran", es)
+        self.assertIn("failed: sca", es)
+        self.assertIn("bundled libraries were not checked", es)
+        self.assertIn("the app was not exercised at runtime", es)
+        self.assertIn("results for static are older than 30 days", es)
+        self.assertIn("the absence of findings there is not evidence of safety", es)
+
+    def test_highest_cvss_line_uses_resolved_pair(self):
+        # A contradictory cvss/vector pair resolves to the explicit score with
+        # the vector dropped, and the summary must agree with that resolution.
+        findings = [
+            self._finding("A", "high", "likely", cvss=7.4,
+                          vec="CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"),
+        ]
+        es = R.executive_summary(findings, 55, "poor", self._status(static={}))
+        self.assertIn("Highest CVSS base score among the reported findings: 7.4", es)
+        self.assertNotIn("CVSS:3.1/", es)
+
+    def test_domain_rollup_counts_defects_and_positive_controls(self):
+        findings = [
+            self._finding("A", "high", "likely", masvs="MASVS-NETWORK-1"),
+            self._finding("B", "medium", "likely", masvs="MASVS-NETWORK-2"),
+            self._finding("C", "critical", "confirmed", masvs="MASVS-STORAGE-1"),
+        ]
+        positives = [self._finding("P", "info", "confirmed", masvs="MASVS-NETWORK-3")]
+        es = R.executive_summary(findings, 20, "critical", self._status(static={}),
+                                  positives=positives)
+        self.assertIn("| MASVS-NETWORK | 2 | High | 1 |", es)
+        self.assertIn("| MASVS-STORAGE | 1 | Critical | 0 |", es)
+        self.assertIn("was not proven safe", es)
+
+    def test_render_app_carries_section_in_markdown_and_html_not_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.exec"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json",
+                         {"package": "com.example.exec", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {"package": "com.example.exec", "findings": [
+                {"rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP",
+                 "severity": "high", "confidence": "likely",
+                 "masvs": "MASVS-NETWORK-1", "evidence": "http://api.example.test",
+                 "location": "com/example/A.java:1"},
+            ]})
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+
+            md = R.render_app(apk, cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+            self.assertIn("## Executive summary", md)
+            self.assertLess(md.index("## Executive summary"), md.index("## 1. Summary"))
+            self.assertIn("**Priority actions:**", md)
+            self.assertIn("Cleartext HTTP", md.split("## Executive summary", 1)[1]
+                          .split("## 1. Summary", 1)[0])
+
+            html_doc = R.render_app(apk, cfg=cfg, fmt="html").path.read_text(encoding="utf-8")
+            self.assertIn('<h2 id="executive-summary">Executive summary</h2>', html_doc)
+
+            doc = json.loads(R.render_app(apk, cfg=cfg, fmt="json").path.read_text(encoding="utf-8"))
+            self.assertNotIn("executive_summary", doc["metadata"])
+            compact = json.loads(R.render_app(apk, cfg=cfg, fmt="json", compact_json=True)
+                                 .path.read_text(encoding="utf-8"))
+            self.assertNotIn("executive_summary", compact["metadata"])
+
+    def test_domain_rows_capped_with_overflow_note(self):
+        # Non-MASVS control ids group verbatim, so a pathological population
+        # can mint many domain rows; the rollup must stay bounded and name
+        # the overflow instead of rendering an unbounded table.
+        findings = [
+            self._finding(f"R{i}", "high", "likely", masvs=f"custom-control-{i + 1}")
+            for i in range(15)
+        ]
+        es = R.executive_summary(findings, 40, "poor", self._status(static={}))
+        displayed = [ln for ln in es.splitlines() if ln.startswith("| custom-control-")]
+        self.assertEqual(len(displayed), 12)
+        self.assertIn("(+3 further domain(s) in §2)", es)
+
+
+class TestPdfExport(unittest.TestCase):
+    """Opt-in PDF export: backend dispatch, honest failure, safe subprocess."""
+
+    def setUp(self):
+        self._orig_config = copy.deepcopy(C.CONFIG)
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def _apk_in(self, p: Path, pkg: str = "com.example.pdf") -> Path:
+        work = p / "work"
+        reports = p / "reports"
+        work.mkdir(exist_ok=True)
+        reports.mkdir(exist_ok=True)
+        app_dir = work / pkg
+        app_dir.mkdir(exist_ok=True)
+        apk = p / "app.apk"
+        apk.write_bytes(b"PK")
+        (app_dir / "apk.path").write_text(str(apk))
+        C.write_json(app_dir / "inventory.json", {"package": pkg, "sha256": "abc"})
+        C.write_json(app_dir / "static.json", {"package": pkg, "findings": []})
+        return apk
+
+    def test_render_pdf_dispatches_to_injected_backend_with_html(self):
+        seen: dict[str, object] = {}
+
+        def fake_backend(html_text: str) -> bytes:
+            seen["html"] = html_text
+            return b"%PDF-1.7 mocked"
+
+        data = P.render_pdf(
+            [{"rule_id": "R1", "title": "T", "severity": "high",
+              "confidence": "likely", "evidence": "e", "location": "A.java"}],
+            context={"pkg": "com.example.app", "sev_table": "| High | 1 |"},
+            backends=[fake_backend],
+        )
+        self.assertEqual(data, b"%PDF-1.7 mocked")
+        html_text = str(seen["html"])
+        self.assertIn("Content-Security-Policy", html_text)
+        self.assertIn("com.example.app", html_text)
+
+    def test_render_pdf_falls_back_when_first_backend_fails(self):
+        calls: list[str] = []
+
+        def broken(_html: str) -> bytes:
+            calls.append("broken")
+            raise RuntimeError("renderer exploded")
+
+        def working(_html: str) -> bytes:
+            calls.append("working")
+            return b"%PDF-1.7 fallback"
+
+        data = P.render_pdf([], context={"pkg": "x"}, backends=[broken, working])
+        self.assertEqual(data, b"%PDF-1.7 fallback")
+        self.assertEqual(calls, ["broken", "working"])
+
+    def test_render_pdf_refuses_non_pdf_output(self):
+        with self.assertRaises(P.PdfRenderError):
+            P.render_pdf([], context={"pkg": "x"}, backends=[lambda _h: b"not a pdf"])
+
+    def test_render_pdf_refuses_empty_output(self):
+        with self.assertRaises(P.PdfRenderError):
+            P.render_pdf([], context={"pkg": "x"}, backends=[lambda _h: b""])
+
+    def test_no_backend_fails_with_actionable_guidance_and_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk = self._apk_in(p)
+            cfg = C.Config({"paths": {"work": str(p / "work"), "reports": str(p / "reports")}})
+            with mock.patch.object(P, "_weasyprint_available", return_value=False), \
+                 mock.patch.object(P, "find_chromium", return_value=None):
+                with self.assertRaises(P.PdfBackendUnavailable) as cm:
+                    R.render_app(apk, cfg=cfg, fmt="pdf")
+            msg = str(cm.exception)
+            self.assertIn("secaudit[pdf]", msg)
+            self.assertIn("weasyprint", msg)
+            self.assertIn("Chromium", msg)
+            self.assertIn("No report file was written", msg)
+            self.assertFalse((p / "reports" / "com.example.pdf-report.pdf").exists())
+
+    def test_report_run_refuses_pdf_and_exits_nonzero_without_backend(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk = self._apk_in(p, "com.example.pdfgate")
+            cfg = C.Config({"paths": {"work": str(p / "work"), "reports": str(p / "reports")}})
+            with mock.patch.object(P, "_weasyprint_available", return_value=False), \
+                 mock.patch.object(P, "find_chromium", return_value=None):
+                rc = R.run([apk], fmt="pdf", cfg=cfg)
+            self.assertEqual(rc, 1)
+            self.assertFalse((p / "reports" / "com.example.pdfgate-report.pdf").exists())
+            # The per-target outcome records the refusal honestly; the stored
+            # reason is capped, so the leading actionable part must survive.
+            outcomes = getattr(rc, "outcomes", ())
+            self.assertEqual(len(outcomes), 1)
+            self.assertEqual(outcomes[0].status, "error")
+            self.assertIn("none is installed", outcomes[0].reason)
+            self.assertIn("weasyprint", outcomes[0].reason)
+
+    def test_chromium_backend_uses_argv_list_and_safe_headless_flags(self):
+        from subprocess import CompletedProcess
+
+        captured: dict[str, object] = {}
+
+        def fake_run(cmd, *args, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            dst = next(a for a in cmd if str(a).startswith("--print-to-pdf="))
+            Path(str(dst).split("=", 1)[1]).write_bytes(b"%PDF-1.4 headless")
+            return CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            browser = str(Path(td) / "chromium-bin")
+            with mock.patch.object(P.C, "run", side_effect=fake_run), \
+                 mock.patch.object(P, "find_chromium", return_value=browser), \
+                 mock.patch.object(P, "_weasyprint_available", return_value=False):
+                data = P.render_pdf([], context={"pkg": "x"})
+        self.assertEqual(data, b"%PDF-1.4 headless")
+        cmd = captured["cmd"]
+        self.assertIsInstance(cmd, list)
+        self.assertEqual(cmd[0], browser)
+        self.assertIn("--headless", cmd)
+        self.assertIn("--disable-background-networking", cmd)
+        self.assertIn("--no-pdf-header-footer", cmd)
+        self.assertNotIn("--no-sandbox", cmd)
+        self.assertTrue(any(str(a).startswith("--print-to-pdf=") for a in cmd))
+        self.assertTrue(cmd[-1].startswith("file://"))
+        kwargs = captured["kwargs"]
+        self.assertNotIn("shell", kwargs)
+        self.assertEqual(kwargs.get("timeout"), P._CHROMIUM_TIMEOUT_SEC)
+
+    def test_chromium_backend_refuses_non_pdf_output_file(self):
+        from subprocess import CompletedProcess
+
+        def fake_run(cmd, *args, **kwargs):
+            dst = next(a for a in cmd if str(a).startswith("--print-to-pdf="))
+            Path(str(dst).split("=", 1)[1]).write_bytes(b"<html>not a pdf</html>")
+            return CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(P.C, "run", side_effect=fake_run), \
+             mock.patch.object(P, "find_chromium", return_value="/usr/bin/chromium"), \
+             mock.patch.object(P, "_weasyprint_available", return_value=False):
+            with self.assertRaises(P.PdfRenderError) as cm:
+                P.render_pdf([], context={"pkg": "x"})
+        self.assertIn("not a PDF document", str(cm.exception))
+
+    def test_chromium_backend_names_failure_on_nonzero_exit(self):
+        from subprocess import CompletedProcess
+
+        def fake_run(cmd, *args, **kwargs):
+            return CompletedProcess(cmd, 3, "", "profile lock error")
+
+        with mock.patch.object(P.C, "run", side_effect=fake_run), \
+             mock.patch.object(P, "find_chromium", return_value="/usr/bin/chromium"), \
+             mock.patch.object(P, "_weasyprint_available", return_value=False):
+            with self.assertRaises(P.PdfRenderError) as cm:
+                P.render_pdf([], context={"pkg": "x"})
+        self.assertIn("exit 3", str(cm.exception))
+        self.assertIn("profile lock error", str(cm.exception))
+
+    def test_external_url_fetcher_blocked_and_data_allowed(self):
+        with self.assertRaises(ValueError):
+            P._deny_external_fetcher("https://evil.example/tracker.png")
+        with self.assertRaises(ValueError):
+            P._deny_external_fetcher("file:///etc/passwd")
+        try:
+            import weasyprint  # noqa: F401
+        except Exception:
+            self.skipTest("weasyprint not installed")
+        # A data: URL is resolved inline by WeasyPrint's own fetcher (no
+        # network); only the scheme gate is asserted here.
+        result = P._deny_external_fetcher("data:text/plain,hello")
+        self.assertIsNotNone(result)
 
 
 class TestDeduplicationLogging(unittest.TestCase):

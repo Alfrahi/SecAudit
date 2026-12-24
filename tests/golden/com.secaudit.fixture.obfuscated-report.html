@@ -396,7 +396,7 @@ li { overflow-wrap: anywhere; }
 </style>
 </head>
 <body>
-<nav class="toc"><strong>Contents</strong><ul><li><a href="#1-summary">1. Summary</a></li><li><a href="#2-coverage-by-masvs-control">2. Coverage by MASVS control</a></li><li><a href="#3-positive-controls-public-configuration">3. Positive controls / public configuration</a></li><li><a href="#4-findings">4. Findings</a></li><li><a href="#5-methodology">5. Methodology</a></li><li><a href="#6-limitations">6. Limitations</a></li><li><a href="#software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</a></li><li><a href="#appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</a></li></ul></nav>
+<nav class="toc"><strong>Contents</strong><ul><li><a href="#executive-summary">Executive summary</a></li><li><a href="#1-summary">1. Summary</a></li><li><a href="#2-coverage-by-masvs-control">2. Coverage by MASVS control</a></li><li><a href="#3-positive-controls-public-configuration">3. Positive controls / public configuration</a></li><li><a href="#4-findings">4. Findings</a></li><li><a href="#5-methodology">5. Methodology</a></li><li><a href="#6-limitations">6. Limitations</a></li><li><a href="#software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</a></li><li><a href="#appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</a></li></ul></nav>
 <h1 id="security-assessment-report-com-secaudit-fixture-obfuscated">Security Assessment Report — com.secaudit.fixture.obfuscated</h1>
 <p><strong>Target:</strong> com.secaudit.fixture.obfuscated (1.0)<br>
 <strong>APK:</strong> <code>apks/sec-fixture-obfuscated.apk</code><br>
@@ -407,6 +407,31 @@ li { overflow-wrap: anywhere; }
 <strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
 <p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
+<h2 id="executive-summary">Executive summary</h2>
+<p><strong>Risk posture:</strong> risk score 5/100 — critical. Highest CVSS base score among the reported findings: 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>).</p>
+<p><strong>Priority actions:</strong></p>
+<ul>
+<li><strong>Hardcoded Stripe live secret key</strong> (SECRET-STRIPE-KEY) — Critical severity, confirmed confidence, CVSS 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>) — <code>res/values/strings.xml:3</code> — Remediation: Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
+<li><strong>Hardcoded Stripe live secret key</strong> (SECRET-STRIPE-KEY) — Critical severity, confirmed confidence, CVSS 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>) — <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code> — Remediation: Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
+<li><strong>Hardcoded symmetric key in code</strong> (CRYPTO-HARDCODED-KEY) — Critical severity, confirmed confidence, CVSS 9.1 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>) — <code>smali/com/secaudit/fixture/VulnApp.smali:147</code> — Remediation: Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.</li>
+<li><strong>TLS trust manager accepts any certificate</strong> (NET-TRUST-ALL) — Critical severity, likely confidence, CVSS 9.1 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>) — <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code> — Remediation: Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
+<li><strong>WebView proceeds through TLS errors</strong> (WEB-SSL-ERROR) — Critical severity, likely confidence, CVSS 9.1 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>) — <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code> — Remediation: Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.</li>
+</ul>
+<p>_22 further finding(s) are itemised in §4._</p>
+<p><strong>MASVS domain readiness:</strong></p>
+<div class="table-wrap">
+<table>
+<tr><th>Domain</th><th>Defects</th><th>Worst severity</th><th>Controls observed</th></tr>
+<tr><td>MASVS-STORAGE</td><td>6</td><td>Critical</td><td>0</td></tr>
+<tr><td>MASVS-NETWORK</td><td>5</td><td>Critical</td><td>0</td></tr>
+<tr><td>MASVS-CRYPTO</td><td>3</td><td>Critical</td><td>0</td></tr>
+<tr><td>MASVS-PLATFORM</td><td>10</td><td>High</td><td>0</td></tr>
+<tr><td>MASVS-RESILIENCE</td><td>2</td><td>High</td><td>1</td></tr>
+<tr><td>MASVS-CODE</td><td>1</td><td>Low</td><td>0</td></tr>
+</table>
+</div>
+<p>_Readiness is per observed domain only: a domain with no defect was not proven safe, and domains absent here were not exercised by this assessment (see §2 for the per-control detail)._</p>
+<p><strong>Assessment coverage:</strong> 2 of 6 assessment stages ran (inventory, static); not run: dynamic — the app was not exercised at runtime, so behaviour that only appears while it runs was not observed; mobsf — the second static engine&#x27;s independent cross-check did not run; sca — bundled libraries were not checked against known vulnerability databases; zap — network traffic was not observed through the passive proxy. A stage that did not run leaves its surfaces untested — the absence of findings there is not evidence of safety.</p>
 <h2 id="1-summary">1. Summary</h2>
 <div class="table-wrap">
 <table>

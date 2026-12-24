@@ -67,6 +67,10 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     # metadata.analyst_reviews, so a metadata copy of the markdown blob
     # would duplicate it.
     "analyst_review_section",
+    # Pre-rendered markdown only: the executive summary is a presentation
+    # rollup of the same populations the JSON carries structured (findings,
+    # score, coverage), so a metadata copy would duplicate them.
+    "executive_summary",
 })
 
 

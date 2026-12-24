@@ -130,7 +130,11 @@ from .report_render import (
     _table,
     _thirdparty_section,
     _zap_scope_note,
+    PdfBackendUnavailable,
+    PdfRenderError,
     RenderResult,
+    executive_summary,
+    find_chromium,
     redact_finding,
     render,
     render_endpoint_section,
@@ -138,6 +142,7 @@ from .report_render import (
     render_html,
     render_json,
     render_markdown,
+    render_pdf,
     render_sarif,
     SarifValidationError,
     SARIF_SCHEMA,
@@ -753,11 +758,30 @@ def render_app(apk: Path, include_potential: bool = False,
         ),
     }
     curated_findings = primary
-    text = render(curated_findings, fmt=fmt, context=context, cfg=c, compact_json=compact_json)
-    ext_map = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}
-    ext = ext_map.get(fmt.lower(), "md")
-    out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
-    out.write_text(text, encoding="utf-8")
+    # Executive summary (additive): a non-technical opening section derived
+    # strictly from the populations already counted above — §1 primary
+    # defects, the §1 score line, the §1.1 stage table, and §3 positive
+    # controls.  Rendered as Markdown ahead of §1 so the Markdown report and
+    # the HTML print layout (which converts the same Markdown) carry it; the
+    # JSON report deliberately omits it (its consumers read the structured
+    # populations directly).
+    context["executive_summary"] = executive_summary(
+        primary, vm.score, vm.rating, status, pos, cfg=c,
+    )
+    if str(fmt).lower().strip() == "pdf":
+        # Opt-in PDF export: bytes, not text.  A missing backend raises
+        # PdfBackendUnavailable (handled per target in run() like a refused
+        # render); a failing one raises PdfRenderError.  Nothing is written
+        # by the exporter itself until a complete PDF document exists.
+        pdf_bytes = render_pdf(curated_findings, context=context, cfg=c)
+        out = C.reports_dir(cfg=c) / f"{slug}-report.pdf"
+        out.write_bytes(pdf_bytes)
+    else:
+        text = render(curated_findings, fmt=fmt, context=context, cfg=c, compact_json=compact_json)
+        ext_map = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}
+        ext = ext_map.get(fmt.lower(), "md")
+        out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
+        out.write_text(text, encoding="utf-8")
     redacted_all = [redact_finding(f) for f in raw_findings]
     C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", redacted_all)
     # Persist findings.all.json through the same write-time redaction boundary.
@@ -977,11 +1001,14 @@ def run(apks: list[Path], fail_on: str | None = None,
                 coverage_profile=profile,
                 required_stages=app_required,
             )
-        except SarifValidationError as exc:
+        except (SarifValidationError, PdfBackendUnavailable, PdfRenderError) as exc:
             # A schema-invalid SARIF document is a defect in *this* app's
-            # findings, so nothing is written for it - but one bad finding must
-            # not abort reporting for every other app in the run, and the
-            # operator must be told which app refused to render and why.
+            # findings; a missing or failing PDF backend is an environment gap
+            # for the requested output format.  Both refuse this app's render:
+            # nothing is written for it - but one bad finding (or one missing
+            # optional backend) must not abort reporting for every other app
+            # in the run, and the operator must be told which app refused to
+            # render and why.
             reason = C.redact(str(exc))[:_RENDER_REFUSAL_REASON_CAP]
             outcomes.append(ReportTargetOutcome(
                 target=apk, path=None, status="error", findings=0, reason=reason))
@@ -1425,7 +1452,9 @@ __all__ = [
     "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
     "render_endpoint_section", "render_analyst_review_section",
-    "render_html", "SarifValidationError", "SARIF_SCHEMA", "run", "build_json_report_doc",
+    "render_html", "render_pdf", "PdfBackendUnavailable", "PdfRenderError", "find_chromium",
+    "executive_summary",
+    "SarifValidationError", "SARIF_SCHEMA", "run", "build_json_report_doc",
     "compare_reports", "format_compare_text", "export_evidence_bundle",
     "DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES",
     "explain_score", "format_explain_score_text",

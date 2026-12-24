@@ -25,6 +25,13 @@ dependencies = [
 sec-audit = "audit.audit:main"
 
 [project.optional-dependencies]
+# Opt-in PDF report export backend (audit/lib/report_render_pdf.py).  Kept out
+# of the core dependencies on purpose: the toolkit is fully functional without
+# it, and the PDF renderer pulls native imaging/Pango bindings.  Requires the
+# system Pango libraries at runtime (weasyprint's own prerequisite).
+pdf = [
+    "weasyprint==70.0",
+]
 test = [
     "iniconfig==2.3.1",
     "jsonschema==4.26.0",

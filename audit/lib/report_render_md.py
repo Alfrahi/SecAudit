@@ -7,9 +7,11 @@ from __future__ import annotations
 import re
 
 from . import common as C
+from . import coverage as COV
 from . import rules_code as RC
 from . import schema as SC
 from .report_common import (
+    CONF_RANK,
     _canonical_rule_id,
     _clean_cell,
     _clean_prose,
@@ -33,7 +35,7 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 {framework}{engagement}
 _{honesty_note}_
 
-## 1. Summary
+{executive_summary}## 1. Summary
 
 | Severity | Count |
 |---|---|
@@ -101,7 +103,7 @@ IOS_TEMPLATE = """# Security Assessment Report — {pkg}
 {framework}{engagement}
 _{honesty_note}_
 
-## 1. Summary
+{executive_summary}## 1. Summary
 
 | Severity | Count |
 |---|---|
@@ -575,31 +577,34 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
     return "".join(f"- Static coverage limitation: {C.redact(n)}.\n" for n in notes)
 
 
+def _controls_of(f: dict) -> list[str]:
+    """The (cleaned) MASVS control ids a finding reports against.
+
+    A finding mapped to several MASVS controls counts under each of them:
+    flattening to a single control under-counted every other control the rule
+    covers (``to_v1`` preserves the full list in ``masvs_controls``).
+    """
+    raw = [str(f.get("masvs") or "").strip()]
+    raw.extend(str(x).strip() for x in (f.get("masvs_controls") or []) if str(x).strip())
+    # CLEANED control ids so plugin-supplied values that differ only by
+    # whitespace/newline/pipe render (and count) as one row, and a
+    # whitespace-only value takes the `unmapped` bucket, not a bare "" cell.
+    out: list[str] = []
+    for r in raw:
+        key = _clean_cell(r or "unmapped")
+        if key and key not in out:
+            out.append(key)
+    return out or ["unmapped"]
+
+
 def _masvs_table(findings: list[dict]) -> str:
     """Findings grouped by MASVS control with the worst severity per control.
 
     Controls whose only findings were suppressed are still listed, marked
     `accepted risk`, so the table mirrors what was tested and decided.
-
-    A finding mapped to several MASVS controls is counted under each of them:
-    flattening to a single control under-counted every other control the rule
-    covers (``to_v1`` preserves the full list in ``masvs_controls``).
     """
     active_by: dict[str, list[dict]] = {}
     suppressed_by: dict[str, list[dict]] = {}
-
-    def _controls_of(f: dict) -> list[str]:
-        raw = [str(f.get("masvs") or "").strip()]
-        raw.extend(str(x).strip() for x in (f.get("masvs_controls") or []) if str(x).strip())
-        # CLEANED control ids so plugin-supplied values that differ only by
-        # whitespace/newline/pipe render (and count) as one row, and a
-        # whitespace-only value takes the `unmapped` bucket, not a bare "" cell.
-        out: list[str] = []
-        for r in raw:
-            key = _clean_cell(r or "unmapped")
-            if key and key not in out:
-                out.append(key)
-        return out or ["unmapped"]
 
     for f in findings:
         for control_key in _controls_of(f):
@@ -650,6 +655,269 @@ def _masvs_table(findings: list[dict]) -> str:
         rows.append(f"| {control} | {len(defects)} | {C.SEV_LABEL.get(worst, worst)} "
                     f"| {verdict} | {examples} |")
     return "\n".join(rows)
+
+
+# Executive summary bounds: a stakeholder-facing opening section must stay
+# scannable, so the priority list and the domain rollup are capped.
+_PRIORITY_ITEMS_SHOWN = 5
+_PRIORITY_REMEDIATION_CHARS = 240
+_DOMAIN_ROWS_SHOWN = 12
+
+# MASVS v2 control ids carry their domain as the prefix (MASVS-NETWORK-1);
+# anything else (plugin-supplied or legacy shapes) is grouped verbatim so no
+# value is silently dropped from the readiness rollup.
+_MASVS_DOMAIN_RE = re.compile(r"^(MASVS-[A-Z]+)-\d+$", re.IGNORECASE)
+
+# Plain-language consequence of a stage not running, for non-developer
+# readers.  Each phrase restates what the stage covers (``coverage.py:
+# STAGE_COVERS``) as the gap its absence leaves; it never asserts a result.
+_STAGE_GAP_PHRASES = {
+    "inventory": "the app's identity and signing metadata were not verified",
+    "static": "the app's code, manifest, resources and native libraries were not scanned",
+    "sca": "bundled libraries were not checked against known vulnerability databases",
+    "mobsf": "the second static engine's independent cross-check did not run",
+    "dynamic": "the app was not exercised at runtime, so behaviour that only appears while it runs was not observed",
+    "zap": "network traffic was not observed through the passive proxy",
+}
+
+
+def _masvs_domain(control: str) -> str:
+    """The MASVS v2 domain of a control id (``MASVS-NETWORK-1`` -> ``MASVS-NETWORK``)."""
+    m = _MASVS_DOMAIN_RE.match(control.strip())
+    return m.group(1) if m else control
+
+
+def _highest_cvss(findings: list[dict]) -> tuple[float, str | None] | None:
+    """The highest resolved CVSS base score in ``findings``, with its vector."""
+    best: tuple[float, str | None] | None = None
+    for f in findings:
+        cvss, vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+        if cvss is not None and (best is None or cvss > best[0]):
+            best = (cvss, vec)
+    return best
+
+
+def _exec_priority_sort_key(f: dict) -> tuple:
+    """Priority order for remediation items: severity, CVSS, confidence, rule id."""
+    cvss, _vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    conf = str(f.get("confidence", "potential")).lower()
+    return (
+        -C.SEV_ORDER.get(str(f.get("severity", "info")), 0),
+        -(cvss if cvss is not None else -1.0),
+        -CONF_RANK.get(conf, CONF_RANK.get("info", 0)),
+        _clean_prose(f.get("rule_id")),
+    )
+
+
+def _exec_priority_item(f: dict) -> str:
+    """One priority-action bullet for the executive summary.
+
+    A single Markdown list item by contract: the HTML converter folds
+    consecutive paragraph lines into one run, so the item (and its
+    remediation guidance) must live on one line to keep its structure in
+    both output formats.
+    """
+    f = redact_finding(f)
+    sev = str(f.get("severity", "info"))
+    sev_label = C.SEV_LABEL.get(sev, sev)
+    conf = str(f.get("confidence", "potential"))
+    cvss, vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    bits = [f"{sev_label} severity", f"{_clean_prose(conf)} confidence"]
+    if cvss is not None:
+        bits.append(f"CVSS {cvss:.1f}" + (f" (`{_prose_code(vec)}`)" if vec else ""))
+    rid = _prose_code(f.get("rule_id"))
+    title = _clean_cell(f.get("title"))
+    if title in ("n/a", ""):
+        title = "Untitled finding"
+    # The bits are each built from fixed vocabulary, cleaned prose, numeric
+    # scores, or code-spanned vectors already; a second _clean_cell pass here
+    # would strip the vector's backtick span, so they join directly.
+    line = f"- **{title}** ({_clean_cell(rid)}) — " + ", ".join(bits)
+    loc = _prose_code(f.get("location"))
+    if loc:
+        line += f" — `{loc}`"
+    rem = _clean_prose(f.get("remediation"))
+    if rem:
+        if len(rem) > _PRIORITY_REMEDIATION_CHARS:
+            rem = rem[:_PRIORITY_REMEDIATION_CHARS].rstrip() + "… (truncated)"
+        line += f" — Remediation: {rem}"
+    return line
+
+
+def _exec_domain_rows(
+    primary: list[dict],
+    positives: list[dict],
+) -> list[tuple[str, int, str, int]]:
+    """Roll the §1/§3 populations up into per-domain readiness rows.
+
+    Returns ``(domain, defects, worst raw severity, observed controls)``
+    tuples sorted by worst severity, then defect count, then domain name —
+    the same ordering principle the report uses everywhere (worst first).
+    The raw severity is kept unlabelled so the sort cannot confuse the
+    display label with the ordering value.
+    """
+    defects_by: dict[str, list[dict]] = {}
+    positive_domains: dict[str, int] = {}
+    for f in primary:
+        for control in _controls_of(f):
+            defects_by.setdefault(_masvs_domain(control), []).append(f)
+    for f in positives:
+        for control in _controls_of(f):
+            domain = _masvs_domain(control)
+            positive_domains[domain] = positive_domains.get(domain, 0) + 1
+    rows: list[tuple[str, int, str, int]] = []
+    for domain in sorted(set(defects_by) | set(positive_domains)):
+        defects = defects_by.get(domain, [])
+        worst = max(
+            (str(f.get("severity", "info")) for f in defects),
+            key=lambda s: C.SEV_ORDER.get(s, 0),
+            default="info",
+        )
+        rows.append((domain, len(defects), worst, positive_domains.get(domain, 0)))
+    rows.sort(key=lambda r: (
+        -C.SEV_ORDER.get(r[2], 0), -r[1], _clean_cell(r[0])))
+    return rows
+
+
+def _coverage_caveat(coverage_status: dict | None, stale_days: int) -> str:
+    """Plain-language sentence on which assessment stages ran and which did not.
+
+    Restates the §1.1 stage table for non-developer readers: ran/not-run,
+    failed, and stale stages, each with the consequence of the gap.  Never
+    asserts a result — a stage that did not run is a gap, not a pass.
+    """
+    status = coverage_status if isinstance(coverage_status, dict) else {}
+    if not status:
+        return "Stage-coverage information was not available for this run."
+    ran = [str(s["stage"]) for s in status.values()
+           if s.get("ran") and isinstance(s.get("stage"), str)]
+    not_run: list[str] = []
+    failed: list[str] = []
+    for s in status.values():
+        if s.get("ran") or not isinstance(s.get("stage"), str):
+            continue
+        st = s.get("status")
+        reason = _clean_cell(COV._clean_reason(s.get("reason"), escape_pipes=False)) \
+            if s.get("reason") else ""
+        if st in ("error", "timeout", "unavailable"):
+            failed.append(f"{s['stage']} ({reason})" if reason else s["stage"])
+        else:
+            not_run.append(s["stage"])
+    stale = [str(s["stage"]) for s in status.values()
+             if s.get("stale") and isinstance(s.get("stage"), str)]
+    parts: list[str] = []
+    if ran:
+        parts.append(
+            f"{len(ran)} of {len(status)} assessment stages ran ({', '.join(sorted(ran))})"
+        )
+    if not_run:
+        gaps = "; ".join(
+            f"{stage} — {_STAGE_GAP_PHRASES.get(stage, 'its surfaces were not assessed')}"
+            for stage in sorted(not_run))
+        parts.append(f"not run: {gaps}")
+    if failed:
+        gaps = "; ".join(
+            f"{stage} — {_STAGE_GAP_PHRASES.get(stage.split(' (')[0], 'its surfaces were not assessed')}"
+            for stage in failed)
+        parts.append(f"failed: {gaps}")
+    if stale:
+        parts.append(
+            f"results for {', '.join(sorted(stale))} are older than {stale_days} days "
+            f"and may no longer describe this build"
+        )
+    sentence = "; ".join(parts) + "." if parts else \
+        f"no assessment stage results were available (staleness window: {stale_days} days)."
+    return (
+        f"{sentence} A stage that did not run leaves its surfaces untested — "
+        "the absence of findings there is not evidence of safety."
+    )
+
+
+def executive_summary(
+    primary: list[dict],
+    score: int,
+    rating: str,
+    coverage_status: dict | None,
+    positives: list[dict] | None = None,
+    cfg: C.Config | dict | None = None,
+    *,
+    max_priority_items: int = _PRIORITY_ITEMS_SHOWN,
+) -> str:
+    """Render the executive summary section for non-developer stakeholders.
+
+    Every value is derived from populations the report already counts:
+    ``primary`` is the §1 defect population, ``score``/``rating`` the §1 risk
+    line, ``coverage_status`` the §1.1 stage table, and ``positives`` the §3
+    positive controls.  The prose adds ordering and plain-language caveats
+    only — it never invents findings, severities, or assurances of safety.
+    Rendered as Markdown ahead of §1 so both the Markdown report and the
+    HTML print layout (which converts the same Markdown) carry it.
+    """
+    primary = [f for f in (primary or []) if isinstance(f, dict)]
+    positives = [f for f in (positives or []) if isinstance(f, dict)]
+    lines: list[str] = ["## Executive summary", ""]
+    cvss, vec = _highest_cvss(primary) or (None, None)
+    posture = (
+        f"**Risk posture:** risk score {int(score)}/100 — {_clean_cell(str(rating))}"
+    )
+    if cvss is not None:
+        posture += (f". Highest CVSS base score among the reported findings: {cvss:.1f}"
+                    + (f" (`{_prose_code(vec)}`)" if vec else ""))
+    posture += "."
+    lines.append(posture)
+    lines.append("")
+
+    # Priority actions carry actionable severities only: informational
+    # entries (inventories, observations) are §4 material, not remediation
+    # priorities, so they never headline the stakeholder list.
+    actionable = [
+        f for f in primary
+        if C.SEV_ORDER.get(str(f.get("severity", "info")), 0) > C.SEV_ORDER["info"]
+    ]
+    ranked = sorted(actionable, key=_exec_priority_sort_key)
+    if ranked:
+        shown = ranked[:max(1, int(max_priority_items))]
+        lines.append("**Priority actions:**")
+        lines.append("")
+        lines.extend(_exec_priority_item(f) for f in shown)
+        if len(primary) > len(shown):
+            lines.append("")
+            lines.append(f"_{len(primary) - len(shown)} further finding(s) are itemised in §4._")
+    else:
+        lines.append(
+            "**Priority actions:** none — no findings at an actionable severity were "
+            "reported (informational entries, if any, are itemised in §4)."
+        )
+    lines.append("")
+
+    domain_rows = _exec_domain_rows(primary, positives)
+    if domain_rows:
+        lines.append("**MASVS domain readiness:**")
+        lines.append("")
+        lines.append("| Domain | Defects | Worst severity | Controls observed |")
+        lines.append("|---|---|---|---|")
+        lines.extend(
+            f"| {_clean_cell(domain)} | {defects} | {C.SEV_LABEL.get(worst, worst) if defects else '—'} "
+            f"| {observed} |"
+            for domain, defects, worst, observed in domain_rows[:_DOMAIN_ROWS_SHOWN]
+        )
+        hidden = len(domain_rows) - _DOMAIN_ROWS_SHOWN
+        if hidden > 0:
+            lines.append(f"| _(+{hidden} further domain(s) in §2)_ | | | |")
+        lines.append("")
+        lines.append(
+            "_Readiness is per observed domain only: a domain with no defect "
+            "was not proven safe, and domains absent here were not exercised "
+            "by this assessment (see §2 for the per-control detail)._"
+        )
+        lines.append("")
+
+    lines.append(f"**Assessment coverage:** {_coverage_caveat(coverage_status, _stale_after_days(cfg))}")
+    lines.append("")
+    # Trailing blank line so the next template heading (§1) keeps its blank
+    # separator when the placeholder is immediately followed by text.
+    lines.append("")
+    return "\n".join(lines)
 
 
 def _appendix_b(
@@ -1184,6 +1452,7 @@ class _SafeDict(dict):
         "score_population",
         "masvs_population_note",
         "identity_lines",
+        "executive_summary",
     })
 
     def __missing__(self, key: str) -> str:
@@ -1210,6 +1479,7 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "rule_summary",
     "coverage",
     "score_explanation",
+    "executive_summary",
 })
 
 
