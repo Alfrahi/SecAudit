@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import common as C
+from . import remediation_examples as REMEX
 from . import schema as SC
 from .report_common import _is_positive, _sources
 from .report_render_common import redact_finding
@@ -105,6 +106,28 @@ def _validate_sarif(
         # unvalidated document as though it had passed.
         raise SarifValidationError(f"SARIF schema unavailable: {exc}") from exc
     return [f"{'.'.join(str(p) for p in e.path) or '<root>'}: {e.message}" for e in errors]
+
+
+def _remex_help_parts(remex: dict[str, Any]) -> tuple[str, str]:
+    """Plain-text and Markdown help fragments for one catalog entry.
+
+    Snippets pass through ``C.redact()`` like every report-bound text.  The
+    pair maps onto SARIF's ``multiformatMessageString`` (``text`` required,
+    ``markdown`` optional), so both stays schema-valid.
+    """
+    language = str(remex.get("language") or "")
+    insecure = C.redact(str(remex.get("insecure") or "")).strip("\n")
+    secure = C.redact(str(remex.get("secure") or "")).strip("\n")
+    note = str(remex.get("note") or "").strip()
+    plain = f"Insecure pattern:\n{insecure}\n\nSecure pattern:\n{secure}"
+    markdown = (
+        f"**Insecure pattern:**\n\n```{language}\n{insecure}\n```\n\n"
+        f"**Secure pattern:**\n\n```{language}\n{secure}\n```"
+    )
+    if note:
+        plain += f"\n\nNote: {note}"
+        markdown += f"\n\n_{note}_"
+    return plain, markdown
 
 
 def _sarif_masvs_taxonomy() -> tuple[dict[str, Any], dict[str, int]]:
@@ -210,8 +233,21 @@ def _sarif_rule_metadata(
         **({"helpUri": help_uri} if help_uri else {}),
         "properties": rule_props,
     }
-    if remediation:
-        rule_entry["help"] = {"text": remediation}
+    # Before/after remediation snippets ride inside the rule's help block:
+    # ``text`` keeps the plain remediation guidance (plus a plain-text snippet
+    # rendering), and ``markdown`` carries the language-tagged fenced pair the
+    # multiformatMessageString schema allows.
+    remex = REMEX.examples_for(rule_id)
+    if remediation or remex:
+        help_text = str(remediation or "")
+        help_markdown = str(remediation or "")
+        if remex:
+            plain, markdown = _remex_help_parts(remex)
+            help_text = f"{help_text}\n\n{plain}" if help_text else plain
+            help_markdown = f"{help_markdown}\n\n{markdown}" if help_markdown else markdown
+        rule_entry["help"] = {"text": help_text}
+        if remex:
+            rule_entry["help"]["markdown"] = help_markdown
     relationships = []
     for ctrl in masvs_list:
         if ctrl in masvs_idx:

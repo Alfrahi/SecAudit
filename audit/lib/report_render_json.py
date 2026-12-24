@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from . import remediation_examples as REMEX
 from . import schema as SC
 from .report_render_common import _ensure_canonical_v1, redact_finding
 
@@ -72,6 +73,30 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     # score, coverage), so a metadata copy would duplicate them.
     "executive_summary",
 })
+
+
+def _remediation_examples_map(*finding_sources: Any) -> dict[str, Any]:
+    """Catalog before/after snippets for the rule IDs present in *finding_sources*.
+
+    Returns a rule-id-keyed map (canonicalised like the report layer does) so a
+    JSON consumer gets one example per rule instead of one per finding.  Rules
+    without a catalog entry contribute nothing, and the caller omits the whole
+    field when the map is empty, so payloads never carry an empty shell.
+    """
+    examples: dict[str, Any] = {}
+    for source in finding_sources:
+        if not isinstance(source, (list, tuple)):
+            continue
+        for f in source:
+            if not isinstance(f, dict):
+                continue
+            rid = SC._canonical_rule_id(str(f.get("rule_id") or "").strip())
+            if not rid or rid in examples:
+                continue
+            ex = REMEX.examples_for(rid)
+            if ex:
+                examples[rid] = ex
+    return examples
 
 
 def render_json(
@@ -158,6 +183,23 @@ def render_json(
     # defensively here even though the builder already sanitises every field.
     if isinstance(raw_ctx.get("report_envelope"), dict):
         doc["report"] = redact_finding(raw_ctx["report_envelope"])
+    # Optional before/after remediation snippets as a top-level, rule-id-keyed
+    # map covering every rule this document reports (findings, leads,
+    # suppressions, and the sdk/refuted/positive buckets).  The field rides
+    # beside ``findings`` rather than inside them, so the finding-v1 schema is
+    # untouched, and it is omitted entirely when no catalog entry matches.
+    examples = _remediation_examples_map(
+        findings,
+        *(raw_ctx.get(key) or [] for key in (
+            "suppressed_findings",
+            "potential_leads",
+            "positive_findings",
+            "sdk_findings_list",
+            "refuted_findings_list",
+        )),
+    )
+    if examples:
+        doc["remediation_examples"] = redact_finding(examples)
     if compact:
         return json.dumps(doc, separators=(",", ":"), default=str)
     return json.dumps(doc, indent=2, default=str)

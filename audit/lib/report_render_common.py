@@ -16,6 +16,14 @@ from .report_common import _clean_prose
 # Single inline-code delimiter used to wrap cleaned values in report prose.
 _CODE_SPAN = "`"
 
+# Markdown structure the remediation-example block uses.  Both the Markdown
+# renderer (emitter) and the HTML renderer (parser) share these exact strings:
+# a label paragraph followed by one fenced code block pairs up into the
+# collapsed before/after block the finding cards render.
+_REMEX_INTRO_PREFIX = "**Remediation example ("
+_REMEX_INSECURE_LABEL = "Insecure pattern:"
+_REMEX_SECURE_LABEL = "Secure pattern:"
+
 
 class RenderResult(NamedTuple):
     """Result of render_app: (report_path, findings).

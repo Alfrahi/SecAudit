@@ -202,6 +202,28 @@ const-string v2, "sk_live_9f2a7c41"
     invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Keys derived from string or byte literals ship inside the APK; AndroidKeyStore generates and uses keys without exposing the raw material.
+
+Insecure pattern:
+```java
+// Key material recoverable from the APK by decompilation.
+byte[] keyBytes = "0123456789abcdef".getBytes();
+SecretKey key = new SecretKeySpec(keyBytes, "AES");
+```
+
+Secure pattern:
+```java
+// Generated inside AndroidKeyStore; the raw key bytes never enter the process.
+KeyGenerator generator = KeyGenerator.getInstance(
+        KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+generator.init(new KeyGenParameterSpec.Builder("session_key",
+        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .build());
+SecretKey key = generator.generateKey();
+```
+
 ### 2. Hardcoded Stripe live secret key
 
 - **ID:** SECRET-STRIPE-KEY
@@ -278,6 +300,25 @@ const-string v0, "sk_live_9f2a[REDACTED]"
 .end annotation
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — An empty checkServerTrusted body disables all PKI validation; use the platform trust managers, or pin expected keys with an explicit pin set.
+
+Insecure pattern:
+```java
+// Accepts every presented chain: a man-in-the-middle needs no valid certificate.
+TrustManager permissive = new X509TrustManager() {
+    public void checkClientTrusted(X509Certificate[] chain, String authType) { }
+    public void checkServerTrusted(X509Certificate[] chain, String authType) { }
+    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+};
+```
+
+Secure pattern:
+```java
+// Platform default trust managers validate the full PKIX chain.
+SSLContext ctx = SSLContext.getInstance("TLS");
+ctx.init(null, null, null);
+```
+
 ### 5. WebView proceeds through TLS errors
 
 - **ID:** WEB-SSL-ERROR
@@ -302,6 +343,23 @@ const-string v0, "sk_live_9f2a[REDACTED]"
 invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — handler.proceed() accepts expired, self-signed, and wrong-host certificates; cancelling keeps every TLS error fatal.
+
+Insecure pattern:
+```java
+// Proceeds through every certificate error: silent man-in-the-middle.
+public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    handler.proceed();
+}
+```
+
+Secure pattern:
+```java
+public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    handler.cancel(); // TLS failures stay fatal, as the platform intends
+}
+```
+
 ### 6. android:usesCleartextTraffic=true
 
 - **ID:** MANIFEST-CLEARTEXT
@@ -320,6 +378,20 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Remediation:** Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.
 - **Verification:** Decoded AndroidManifest.xml carries android:usesCleartextTraffic="true".
 
+**Remediation example (XML):** insecure vs. secure pattern. — The manifest switch is all-or-nothing; keep it false and express any unavoidable exception per-domain in a network security config.
+
+Insecure pattern:
+```xml
+<application
+    android:usesCleartextTraffic="true" ... >
+```
+
+Secure pattern:
+```xml
+<application
+    android:usesCleartextTraffic="false" ... >
+```
+
 ### 7. Application declares android:debuggable=true
 
 - **ID:** MANIFEST-DEBUGGABLE
@@ -337,6 +409,22 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Impact:** Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.
 - **Remediation:** Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.
 - **Verification:** `apktool d` decoded AndroidManifest.xml -> android:debuggable="true".
+
+**Remediation example (XML):** insecure vs. secure pattern. — A debuggable release build exposes run-as/JDWP access; leave the flag unset (default false) in release variants and verify the merged manifest.
+
+Insecure pattern:
+```xml
+<application
+    android:name=".App"
+    android:debuggable="true" ... >
+```
+
+Secure pattern:
+```xml
+<!-- Release builds: debuggable defaults to false; never set it explicitly. -->
+<application
+    android:name=".App" ... >
+```
 
 ### 8. Exported component without permission guard
 
@@ -357,6 +445,22 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported service reachable by any third-party app without permission guard)
 
+**Remediation example (XML):** insecure vs. secure pattern. — Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.
+
+Insecure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="true" ... />
+```
+
+Secure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="false" ... />
+```
+
 ### 9. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
@@ -375,6 +479,22 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported provider reachable by any third-party app without permission guard)
+
+**Remediation example (XML):** insecure vs. secure pattern. — Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.
+
+Insecure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="true" ... />
+```
+
+Secure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="false" ... />
+```
 
 ### 10. network_security_config weaknesses
 
@@ -413,6 +533,23 @@ invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
 - **Verification:** Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.
 ```text
 const-string v0, "AES/ECB/PKCS5Padding"
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Identical plaintext blocks encrypt to identical ciphertext under ECB; GCM keeps blocks indistinguishable and adds integrity.
+
+Insecure pattern:
+```java
+Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
+cipher.init(Cipher.ENCRYPT_MODE, key);
+```
+
+Secure pattern:
+```java
+// Authenticated encryption with a fresh random nonce per message.
+byte[] nonce = new byte[12];
+new SecureRandom().nextBytes(nonce);
+Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
 ```
 
 ### 12. Dynamic code loading (DexClassLoader)
@@ -457,6 +594,20 @@ new-instance v0, Ldalvik/system/DexClassLoader;
 - **Verification:** Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.
 ```text
 const-string v1, "http://api.sec-fixture.test/v1/balance"
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Plain HTTP and WS endpoints expose every byte to on-path observers; move the endpoint to TLS instead of relying on a permissive network security config.
+
+Insecure pattern:
+```java
+HttpURLConnection conn = (HttpURLConnection) new URL(
+        "http://api.internal.example.net/v1/status").openConnection();
+```
+
+Secure pattern:
+```java
+HttpURLConnection conn = (HttpURLConnection) new URL(
+        "https://api.internal.example.net/v1/status").openConnection();
 ```
 
 ### 14. Hardcoded JSON Web Token (JWT)
@@ -512,6 +663,26 @@ const/4 v1, 0x1
     invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — File access from file URLs crosses origin boundaries; WebViewAssetLoader serves local content under a normal https:// origin with standard origin rules.
+
+Insecure pattern:
+```java
+// file:// pages may read local files and cross origin boundaries.
+WebSettings settings = webView.getSettings();
+settings.setAllowFileAccess(true);
+settings.setAllowFileAccessFromFileURLs(true);
+settings.setAllowUniversalAccessFromFileURLs(true);
+```
+
+Secure pattern:
+```java
+// Bundled content is served under an https:// origin via WebViewAssetLoader.
+WebSettings settings = webView.getSettings();
+settings.setAllowFileAccess(false);
+settings.setAllowFileAccessFromFileURLs(false);
+settings.setAllowUniversalAccessFromFileURLs(false);
+```
+
 ### 16. JavaScript bridge exposed to WebView
 
 - **ID:** WEB-JS-BRIDGE
@@ -531,6 +702,24 @@ const/4 v1, 0x1
 - **Verification:** Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.
 ```text
 invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Any page loaded in the WebView can call a bridged object; keep the surface minimal, annotate every exposed method, and never attach a bridge to untrusted content.
+
+Insecure pattern:
+```java
+// Every public method of the object is callable from any loaded page.
+webView.addJavascriptInterface(legacyBridge, "Native");
+```
+
+Secure pattern:
+```java
+// Only annotated methods are exposed, and only to first-party content.
+public class AuditedBridge {
+    @JavascriptInterface
+    public String readPublicStatus() { return statusProvider.publicSummary(); }
+}
+webView.addJavascriptInterface(new AuditedBridge(), "Native");
 ```
 
 ### 17. WebView universal file access enabled
@@ -582,6 +771,22 @@ const/4 v1, 0x1
 - **Remediation:** Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.
 - **Verification:** Decoded AndroidManifest.xml carries android:allowBackup="true".
 
+**Remediation example (XML):** insecure vs. secure pattern. — Backup transports can export app data off-device; disable backup or exclude sensitive files via dataExtractionRules (API 31+) and fullBackupContent.
+
+Insecure pattern:
+```xml
+<application
+    android:allowBackup="true" ... >
+```
+
+Secure pattern:
+```xml
+<application
+    android:allowBackup="false"
+    android:dataExtractionRules="@xml/data_extraction_rules"
+    android:fullBackupContent="@xml/backup_rules" ... >
+```
+
 ### 19. Deep link / App Link handler on exported component
 
 - **ID:** MANIFEST-DEEPLINK
@@ -600,6 +805,29 @@ const/4 v1, 0x1
 - **Remediation:** Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.
 - **Verification:** Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.
 - **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
+
+**Remediation example (XML):** insecure vs. secure pattern. — Custom schemes have no owner verification; prefer verified App Links for sensitive flows and validate every incoming parameter before use.
+
+Insecure pattern:
+```xml
+<intent-filter>
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="myapp" android:host="open" />
+</intent-filter>
+```
+
+Secure pattern:
+```xml
+<!-- App Links: autoVerify binds the host through the assetlinks statement. -->
+<intent-filter android:autoVerify="true">
+    <action android:name="android.intent.action.VIEW" />
+    <category android:name="android.intent.category.DEFAULT" />
+    <category android:name="android.intent.category.BROWSABLE" />
+    <data android:scheme="https" android:host="app.example.net" />
+</intent-filter>
+```
 
 ### 20. Exported component without permission guard
 
@@ -620,6 +848,22 @@ const/4 v1, 0x1
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
 
+**Remediation example (XML):** insecure vs. secure pattern. — Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.
+
+Insecure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="true" ... />
+```
+
+Secure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="false" ... />
+```
+
 ### 21. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
@@ -638,6 +882,22 @@ const/4 v1, 0x1
 - **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported receiver reachable by any third-party app without permission guard)
+
+**Remediation example (XML):** insecure vs. secure pattern. — Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.
+
+Insecure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="true" ... />
+```
+
+Secure pattern:
+```xml
+<service
+    android:name=".SyncService"
+    android:exported="false" ... />
+```
 
 ### 22. Legacy/deprecated cipher or hash
 
@@ -658,6 +918,18 @@ const/4 v1, 0x1
 - **Verification:** Search decompiled sources for MessageDigest.getInstance("MD5"/"SHA-1") and DES-family Cipher instances.
 ```text
 const-string v0, "MD5"
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — MD5 and SHA-1 are collision-broken, and the DES/RC4 family plus HmacMD5 are unsuitable for security purposes; use SHA-256+ and modern primitives.
+
+Insecure pattern:
+```java
+byte[] integrity = MessageDigest.getInstance("MD5").digest(data);
+```
+
+Secure pattern:
+```java
+byte[] integrity = MessageDigest.getInstance("SHA-256").digest(data);
 ```
 
 ### 23. External storage used for app data
@@ -707,6 +979,23 @@ const-string v0, "auth_token"
 
     .line 75
     invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — App-private storage is not encryption: backups, lost devices, and root access expose plaintext preferences; seal values with a Keystore-backed key (e.g. Tink AEAD) or keep them in the Keystore.
+
+Insecure pattern:
+```java
+// Session state persisted as plaintext; backup or root can read it.
+prefs.edit().putString(KEY_SESSION_STATE, sessionJson).apply();
+```
+
+Secure pattern:
+```java
+// Seal the payload with a Keystore-backed key before persisting.
+byte[] sealed = aead.encrypt(sessionJson.getBytes(StandardCharsets.UTF_8),
+        associatedData);
+prefs.edit().putString(KEY_SESSION_STATE,
+        Base64.encodeToString(sealed, Base64.NO_WRAP)).apply();
 ```
 
 ### 25. Weak SDK levels or missing latest-platform protections
@@ -843,6 +1132,22 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Keys generated inside AndroidKeyStore are non-exportable; a SecretKeySpec built from in-app bytes lives in the APK and in process memory.
+
+Insecure pattern:
+```java
+// Key material derived from in-app bytes is extractable from the APK.
+SecretKey key = new SecretKeySpec(keyMaterial, "AES");
+```
+
+Secure pattern:
+```java
+// Load the existing AndroidKeyStore key; the raw bytes never leave the keystore.
+KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+keyStore.load(null);
+SecretKey key = (SecretKey) keyStore.getKey("session_key", null);
+```
+
 ### B2. Hardcoded IV / salt in crypto setup
 
 - **ID:** CRYPTO-STATICIV
@@ -875,6 +1180,25 @@ const-string v3, "sk_live_9f2a7c41"
     invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
 
     new-instance v3, Ljavax/crypto/spec/IvParameter
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — An IV must be unpredictable and unique per encryption; only a random IV generated at encryption time qualifies.
+
+Insecure pattern:
+```java
+// Fixed IV: identical records encrypt to identical ciphertext prefixes.
+byte[] iv = new byte[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
+```
+
+Secure pattern:
+```java
+// Fresh random IV per record, stored (publicly) next to the ciphertext.
+byte[] iv = new byte[16];
+new SecureRandom().nextBytes(iv);
+Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
 ```
 
 ### B3. Shell command execution from app code
@@ -972,6 +1296,21 @@ const-string v1, "token="
     invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — logcat is readable by other apps on older platforms and captured in bug reports; log events and counts, never identifiers, tokens, or payloads.
+
+Insecure pattern:
+```java
+// Identifiers and credential material land in the system log buffer.
+Log.d(TAG, "Login succeeded for " + accountName + " pin=" + pinCode);
+```
+
+Secure pattern:
+```java
+if (BuildConfig.DEBUG) {
+    Log.d(TAG, "Login attempt completed"); // event only: no identifiers, no values
+}
 ```
 
 ### B7. Sensitive data broadcast without permission

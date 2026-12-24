@@ -35,7 +35,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code."
+                "text": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.\n\nInsecure pattern:\n// Key material recoverable from the APK by decompilation.\nbyte[] keyBytes = \"0123456789abcdef\".getBytes();\nSecretKey key = new SecretKeySpec(keyBytes, \"AES\");\n\nSecure pattern:\n// Generated inside AndroidKeyStore; the raw key bytes never enter the process.\nKeyGenerator generator = KeyGenerator.getInstance(\n        KeyProperties.KEY_ALGORITHM_AES, \"AndroidKeyStore\");\ngenerator.init(new KeyGenParameterSpec.Builder(\"session_key\",\n        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)\n        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)\n        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)\n        .build());\nSecretKey key = generator.generateKey();\n\nNote: Keys derived from string or byte literals ship inside the APK; AndroidKeyStore generates and uses keys without exposing the raw material.",
+                "markdown": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.\n\n**Insecure pattern:**\n\n```java\n// Key material recoverable from the APK by decompilation.\nbyte[] keyBytes = \"0123456789abcdef\".getBytes();\nSecretKey key = new SecretKeySpec(keyBytes, \"AES\");\n```\n\n**Secure pattern:**\n\n```java\n// Generated inside AndroidKeyStore; the raw key bytes never enter the process.\nKeyGenerator generator = KeyGenerator.getInstance(\n        KeyProperties.KEY_ALGORITHM_AES, \"AndroidKeyStore\");\ngenerator.init(new KeyGenParameterSpec.Builder(\"session_key\",\n        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)\n        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)\n        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)\n        .build());\nSecretKey key = generator.generateKey();\n```\n\n_Keys derived from string or byte literals ship inside the APK; AndroidKeyStore generates and uses keys without exposing the raw material._"
               },
               "relationships": [
                 {
@@ -125,7 +126,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation."
+                "text": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.\n\nInsecure pattern:\n// Accepts every presented chain: a man-in-the-middle needs no valid certificate.\nTrustManager permissive = new X509TrustManager() {\n    public void checkClientTrusted(X509Certificate[] chain, String authType) { }\n    public void checkServerTrusted(X509Certificate[] chain, String authType) { }\n    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }\n};\n\nSecure pattern:\n// Platform default trust managers validate the full PKIX chain.\nSSLContext ctx = SSLContext.getInstance(\"TLS\");\nctx.init(null, null, null);\n\nNote: An empty checkServerTrusted body disables all PKI validation; use the platform trust managers, or pin expected keys with an explicit pin set.",
+                "markdown": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.\n\n**Insecure pattern:**\n\n```java\n// Accepts every presented chain: a man-in-the-middle needs no valid certificate.\nTrustManager permissive = new X509TrustManager() {\n    public void checkClientTrusted(X509Certificate[] chain, String authType) { }\n    public void checkServerTrusted(X509Certificate[] chain, String authType) { }\n    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }\n};\n```\n\n**Secure pattern:**\n\n```java\n// Platform default trust managers validate the full PKIX chain.\nSSLContext ctx = SSLContext.getInstance(\"TLS\");\nctx.init(null, null, null);\n```\n\n_An empty checkServerTrusted body disables all PKI validation; use the platform trust managers, or pin expected keys with an explicit pin set._"
               },
               "relationships": [
                 {
@@ -170,7 +172,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user."
+                "text": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.\n\nInsecure pattern:\n// Proceeds through every certificate error: silent man-in-the-middle.\npublic void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n    handler.proceed();\n}\n\nSecure pattern:\npublic void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n    handler.cancel(); // TLS failures stay fatal, as the platform intends\n}\n\nNote: handler.proceed() accepts expired, self-signed, and wrong-host certificates; cancelling keeps every TLS error fatal.",
+                "markdown": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.\n\n**Insecure pattern:**\n\n```java\n// Proceeds through every certificate error: silent man-in-the-middle.\npublic void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n    handler.proceed();\n}\n```\n\n**Secure pattern:**\n\n```java\npublic void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n    handler.cancel(); // TLS failures stay fatal, as the platform intends\n}\n```\n\n_handler.proceed() accepts expired, self-signed, and wrong-host certificates; cancelling keeps every TLS error fatal._"
               },
               "relationships": [
                 {
@@ -214,7 +217,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions."
+                "text": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.\n\nInsecure pattern:\n<application\n    android:usesCleartextTraffic=\"true\" ... >\n\nSecure pattern:\n<application\n    android:usesCleartextTraffic=\"false\" ... >\n\nNote: The manifest switch is all-or-nothing; keep it false and express any unavoidable exception per-domain in a network security config.",
+                "markdown": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.\n\n**Insecure pattern:**\n\n```xml\n<application\n    android:usesCleartextTraffic=\"true\" ... >\n```\n\n**Secure pattern:**\n\n```xml\n<application\n    android:usesCleartextTraffic=\"false\" ... >\n```\n\n_The manifest switch is all-or-nothing; keep it false and express any unavoidable exception per-domain in a network security config._"
               },
               "relationships": [
                 {
@@ -258,7 +262,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
-                "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
+                "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.\n\nInsecure pattern:\n<application\n    android:name=\".App\"\n    android:debuggable=\"true\" ... >\n\nSecure pattern:\n<!-- Release builds: debuggable defaults to false; never set it explicitly. -->\n<application\n    android:name=\".App\" ... >\n\nNote: A debuggable release build exposes run-as/JDWP access; leave the flag unset (default false) in release variants and verify the merged manifest.",
+                "markdown": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.\n\n**Insecure pattern:**\n\n```xml\n<application\n    android:name=\".App\"\n    android:debuggable=\"true\" ... >\n```\n\n**Secure pattern:**\n\n```xml\n<!-- Release builds: debuggable defaults to false; never set it explicitly. -->\n<application\n    android:name=\".App\" ... >\n```\n\n_A debuggable release build exposes run-as/JDWP access; leave the flag unset (default false) in release variants and verify the merged manifest._"
               },
               "relationships": [
                 {
@@ -302,7 +307,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs."
+                "text": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.\n\nInsecure pattern:\n<service\n    android:name=\".SyncService\"\n    android:exported=\"true\" ... />\n\nSecure pattern:\n<service\n    android:name=\".SyncService\"\n    android:exported=\"false\" ... />\n\nNote: Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.",
+                "markdown": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.\n\n**Insecure pattern:**\n\n```xml\n<service\n    android:name=\".SyncService\"\n    android:exported=\"true\" ... />\n```\n\n**Secure pattern:**\n\n```xml\n<service\n    android:name=\".SyncService\"\n    android:exported=\"false\" ... />\n```\n\n_Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent._"
               },
               "relationships": [
                 {
@@ -389,7 +395,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message."
+                "text": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.\n\nInsecure pattern:\nCipher cipher = Cipher.getInstance(\"AES/ECB/PKCS5Padding\");\ncipher.init(Cipher.ENCRYPT_MODE, key);\n\nSecure pattern:\n// Authenticated encryption with a fresh random nonce per message.\nbyte[] nonce = new byte[12];\nnew SecureRandom().nextBytes(nonce);\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\ncipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));\n\nNote: Identical plaintext blocks encrypt to identical ciphertext under ECB; GCM keeps blocks indistinguishable and adds integrity.",
+                "markdown": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.\n\n**Insecure pattern:**\n\n```java\nCipher cipher = Cipher.getInstance(\"AES/ECB/PKCS5Padding\");\ncipher.init(Cipher.ENCRYPT_MODE, key);\n```\n\n**Secure pattern:**\n\n```java\n// Authenticated encryption with a fresh random nonce per message.\nbyte[] nonce = new byte[12];\nnew SecureRandom().nextBytes(nonce);\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\ncipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));\n```\n\n_Identical plaintext blocks encrypt to identical ciphertext under ECB; GCM keeps blocks indistinguishable and adds integrity._"
               },
               "relationships": [
                 {
@@ -478,7 +485,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config."
+                "text": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.\n\nInsecure pattern:\nHttpURLConnection conn = (HttpURLConnection) new URL(\n        \"http://api.internal.example.net/v1/status\").openConnection();\n\nSecure pattern:\nHttpURLConnection conn = (HttpURLConnection) new URL(\n        \"https://api.internal.example.net/v1/status\").openConnection();\n\nNote: Plain HTTP and WS endpoints expose every byte to on-path observers; move the endpoint to TLS instead of relying on a permissive network security config.",
+                "markdown": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.\n\n**Insecure pattern:**\n\n```java\nHttpURLConnection conn = (HttpURLConnection) new URL(\n        \"http://api.internal.example.net/v1/status\").openConnection();\n```\n\n**Secure pattern:**\n\n```java\nHttpURLConnection conn = (HttpURLConnection) new URL(\n        \"https://api.internal.example.net/v1/status\").openConnection();\n```\n\n_Plain HTTP and WS endpoints expose every byte to on-path observers; move the endpoint to TLS instead of relying on a permissive network security config._"
               },
               "relationships": [
                 {
@@ -567,7 +575,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false)."
+                "text": "Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).\n\nInsecure pattern:\n// file:// pages may read local files and cross origin boundaries.\nWebSettings settings = webView.getSettings();\nsettings.setAllowFileAccess(true);\nsettings.setAllowFileAccessFromFileURLs(true);\nsettings.setAllowUniversalAccessFromFileURLs(true);\n\nSecure pattern:\n// Bundled content is served under an https:// origin via WebViewAssetLoader.\nWebSettings settings = webView.getSettings();\nsettings.setAllowFileAccess(false);\nsettings.setAllowFileAccessFromFileURLs(false);\nsettings.setAllowUniversalAccessFromFileURLs(false);\n\nNote: File access from file URLs crosses origin boundaries; WebViewAssetLoader serves local content under a normal https:// origin with standard origin rules.",
+                "markdown": "Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).\n\n**Insecure pattern:**\n\n```java\n// file:// pages may read local files and cross origin boundaries.\nWebSettings settings = webView.getSettings();\nsettings.setAllowFileAccess(true);\nsettings.setAllowFileAccessFromFileURLs(true);\nsettings.setAllowUniversalAccessFromFileURLs(true);\n```\n\n**Secure pattern:**\n\n```java\n// Bundled content is served under an https:// origin via WebViewAssetLoader.\nWebSettings settings = webView.getSettings();\nsettings.setAllowFileAccess(false);\nsettings.setAllowFileAccessFromFileURLs(false);\nsettings.setAllowUniversalAccessFromFileURLs(false);\n```\n\n_File access from file URLs crosses origin boundaries; WebViewAssetLoader serves local content under a normal https:// origin with standard origin rules._"
               },
               "relationships": [
                 {
@@ -611,7 +620,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins."
+                "text": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.\n\nInsecure pattern:\n// Every public method of the object is callable from any loaded page.\nwebView.addJavascriptInterface(legacyBridge, \"Native\");\n\nSecure pattern:\n// Only annotated methods are exposed, and only to first-party content.\npublic class AuditedBridge {\n    @JavascriptInterface\n    public String readPublicStatus() { return statusProvider.publicSummary(); }\n}\nwebView.addJavascriptInterface(new AuditedBridge(), \"Native\");\n\nNote: Any page loaded in the WebView can call a bridged object; keep the surface minimal, annotate every exposed method, and never attach a bridge to untrusted content.",
+                "markdown": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.\n\n**Insecure pattern:**\n\n```java\n// Every public method of the object is callable from any loaded page.\nwebView.addJavascriptInterface(legacyBridge, \"Native\");\n```\n\n**Secure pattern:**\n\n```java\n// Only annotated methods are exposed, and only to first-party content.\npublic class AuditedBridge {\n    @JavascriptInterface\n    public String readPublicStatus() { return statusProvider.publicSummary(); }\n}\nwebView.addJavascriptInterface(new AuditedBridge(), \"Native\");\n```\n\n_Any page loaded in the WebView can call a bridged object; keep the surface minimal, annotate every exposed method, and never attach a bridge to untrusted content._"
               },
               "relationships": [
                 {
@@ -699,7 +709,8 @@
                 "cvss-vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly."
+                "text": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.\n\nInsecure pattern:\n<application\n    android:allowBackup=\"true\" ... >\n\nSecure pattern:\n<application\n    android:allowBackup=\"false\"\n    android:dataExtractionRules=\"@xml/data_extraction_rules\"\n    android:fullBackupContent=\"@xml/backup_rules\" ... >\n\nNote: Backup transports can export app data off-device; disable backup or exclude sensitive files via dataExtractionRules (API 31+) and fullBackupContent.",
+                "markdown": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.\n\n**Insecure pattern:**\n\n```xml\n<application\n    android:allowBackup=\"true\" ... >\n```\n\n**Secure pattern:**\n\n```xml\n<application\n    android:allowBackup=\"false\"\n    android:dataExtractionRules=\"@xml/data_extraction_rules\"\n    android:fullBackupContent=\"@xml/backup_rules\" ... >\n```\n\n_Backup transports can export app data off-device; disable backup or exclude sensitive files via dataExtractionRules (API 31+) and fullBackupContent._"
               },
               "relationships": [
                 {
@@ -744,7 +755,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N"
               },
               "help": {
-                "text": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter."
+                "text": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.\n\nInsecure pattern:\n<intent-filter>\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"myapp\" android:host=\"open\" />\n</intent-filter>\n\nSecure pattern:\n<!-- App Links: autoVerify binds the host through the assetlinks statement. -->\n<intent-filter android:autoVerify=\"true\">\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"https\" android:host=\"app.example.net\" />\n</intent-filter>\n\nNote: Custom schemes have no owner verification; prefer verified App Links for sensitive flows and validate every incoming parameter before use.",
+                "markdown": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.\n\n**Insecure pattern:**\n\n```xml\n<intent-filter>\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"myapp\" android:host=\"open\" />\n</intent-filter>\n```\n\n**Secure pattern:**\n\n```xml\n<!-- App Links: autoVerify binds the host through the assetlinks statement. -->\n<intent-filter android:autoVerify=\"true\">\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"https\" android:host=\"app.example.net\" />\n</intent-filter>\n```\n\n_Custom schemes have no owner verification; prefer verified App Links for sensitive flows and validate every incoming parameter before use._"
               },
               "relationships": [
                 {
@@ -789,7 +801,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case."
+                "text": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.\n\nInsecure pattern:\nbyte[] integrity = MessageDigest.getInstance(\"MD5\").digest(data);\n\nSecure pattern:\nbyte[] integrity = MessageDigest.getInstance(\"SHA-256\").digest(data);\n\nNote: MD5 and SHA-1 are collision-broken, and the DES/RC4 family plus HmacMD5 are unsuitable for security purposes; use SHA-256+ and modern primitives.",
+                "markdown": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.\n\n**Insecure pattern:**\n\n```java\nbyte[] integrity = MessageDigest.getInstance(\"MD5\").digest(data);\n```\n\n**Secure pattern:**\n\n```java\nbyte[] integrity = MessageDigest.getInstance(\"SHA-256\").digest(data);\n```\n\n_MD5 and SHA-1 are collision-broken, and the DES/RC4 family plus HmacMD5 are unsuitable for security purposes; use SHA-256+ and modern primitives._"
               },
               "relationships": [
                 {
@@ -880,7 +893,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files."
+                "text": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.\n\nInsecure pattern:\n// Session state persisted as plaintext; backup or root can read it.\nprefs.edit().putString(KEY_SESSION_STATE, sessionJson).apply();\n\nSecure pattern:\n// Seal the payload with a Keystore-backed key before persisting.\nbyte[] sealed = aead.encrypt(sessionJson.getBytes(StandardCharsets.UTF_8),\n        associatedData);\nprefs.edit().putString(KEY_SESSION_STATE,\n        Base64.encodeToString(sealed, Base64.NO_WRAP)).apply();\n\nNote: App-private storage is not encryption: backups, lost devices, and root access expose plaintext preferences; seal values with a Keystore-backed key (e.g. Tink AEAD) or keep them in the Keystore.",
+                "markdown": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.\n\n**Insecure pattern:**\n\n```java\n// Session state persisted as plaintext; backup or root can read it.\nprefs.edit().putString(KEY_SESSION_STATE, sessionJson).apply();\n```\n\n**Secure pattern:**\n\n```java\n// Seal the payload with a Keystore-backed key before persisting.\nbyte[] sealed = aead.encrypt(sessionJson.getBytes(StandardCharsets.UTF_8),\n        associatedData);\nprefs.edit().putString(KEY_SESSION_STATE,\n        Base64.encodeToString(sealed, Base64.NO_WRAP)).apply();\n```\n\n_App-private storage is not encryption: backups, lost devices, and root access expose plaintext preferences; seal values with a Keystore-backed key (e.g. Tink AEAD) or keep them in the Keystore._"
               },
               "relationships": [
                 {
@@ -1055,7 +1069,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal."
+                "text": "Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.\n\nInsecure pattern:\n// Key material derived from in-app bytes is extractable from the APK.\nSecretKey key = new SecretKeySpec(keyMaterial, \"AES\");\n\nSecure pattern:\n// Load the existing AndroidKeyStore key; the raw bytes never leave the keystore.\nKeyStore keyStore = KeyStore.getInstance(\"AndroidKeyStore\");\nkeyStore.load(null);\nSecretKey key = (SecretKey) keyStore.getKey(\"session_key\", null);\n\nNote: Keys generated inside AndroidKeyStore are non-exportable; a SecretKeySpec built from in-app bytes lives in the APK and in process memory.",
+                "markdown": "Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.\n\n**Insecure pattern:**\n\n```java\n// Key material derived from in-app bytes is extractable from the APK.\nSecretKey key = new SecretKeySpec(keyMaterial, \"AES\");\n```\n\n**Secure pattern:**\n\n```java\n// Load the existing AndroidKeyStore key; the raw bytes never leave the keystore.\nKeyStore keyStore = KeyStore.getInstance(\"AndroidKeyStore\");\nkeyStore.load(null);\nSecretKey key = (SecretKey) keyStore.getKey(\"session_key\", null);\n```\n\n_Keys generated inside AndroidKeyStore are non-exportable; a SecretKeySpec built from in-app bytes lives in the APK and in process memory._"
               },
               "relationships": [
                 {
@@ -1099,7 +1114,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext."
+                "text": "Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.\n\nInsecure pattern:\n// Fixed IV: identical records encrypt to identical ciphertext prefixes.\nbyte[] iv = new byte[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};\nCipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n\nSecure pattern:\n// Fresh random IV per record, stored (publicly) next to the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\nCipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n\nNote: An IV must be unpredictable and unique per encryption; only a random IV generated at encryption time qualifies.",
+                "markdown": "Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.\n\n**Insecure pattern:**\n\n```java\n// Fixed IV: identical records encrypt to identical ciphertext prefixes.\nbyte[] iv = new byte[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};\nCipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n```\n\n**Secure pattern:**\n\n```java\n// Fresh random IV per record, stored (publicly) next to the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\nCipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n```\n\n_An IV must be unpredictable and unique per encryption; only a random IV generated at encryption time qualifies._"
               },
               "relationships": [
                 {
@@ -1277,7 +1293,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger."
+                "text": "Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.\n\nInsecure pattern:\n// Identifiers and credential material land in the system log buffer.\nLog.d(TAG, \"Login succeeded for \" + accountName + \" pin=\" + pinCode);\n\nSecure pattern:\nif (BuildConfig.DEBUG) {\n    Log.d(TAG, \"Login attempt completed\"); // event only: no identifiers, no values\n}\n\nNote: logcat is readable by other apps on older platforms and captured in bug reports; log events and counts, never identifiers, tokens, or payloads.",
+                "markdown": "Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.\n\n**Insecure pattern:**\n\n```java\n// Identifiers and credential material land in the system log buffer.\nLog.d(TAG, \"Login succeeded for \" + accountName + \" pin=\" + pinCode);\n```\n\n**Secure pattern:**\n\n```java\nif (BuildConfig.DEBUG) {\n    Log.d(TAG, \"Login attempt completed\"); // event only: no identifiers, no values\n}\n```\n\n_logcat is readable by other apps on older platforms and captured in bug reports; log events and counts, never identifiers, tokens, or payloads._"
               },
               "relationships": [
                 {

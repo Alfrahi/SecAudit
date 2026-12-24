@@ -1240,7 +1240,11 @@ Notes on the two judgement calls:
 
 Every rule ships with `cwe`, `description`, `impact`, `remediation` and `verify`
 metadata in JSON and Markdown reports. Severity is the rule's default; the
-report keeps the strongest severity/confidence when engines merge.
+report keeps the strongest severity/confidence when engines merge. The
+highest-value rule families additionally carry before/after secure-coding
+snippets in the vendored remediation-example catalog
+(`audit/lib/catalog/remediation_examples.json`, see *Reports → Remediation
+examples*); a rule without an entry simply renders guidance without snippets.
 
 A rule lives on the surface where its defect is actually expressed. TLS cipher
 suites are one such case: neither `AndroidManifest.xml` nor
@@ -3099,6 +3103,26 @@ contract (never a shell) with networking and background fetches disabled and
 its sandbox intact (no `--no-sandbox`); a non-zero browser exit, a timeout, or
 output without a PDF header is an honest failure, never a partial file.
 
+**Remediation examples.** Findings whose rule has an entry in the vendored
+before/after catalog (`audit/lib/catalog/remediation_examples.json`, keyed by
+canonical rule ID, loaded by `lib/remediation_examples.py`) render a concise
+insecure-vs-secure code snippet pair in the language that best illustrates the
+fix — Java and Kotlin for Android rules, Swift for iOS rules, XML for
+manifest/Info.plist/entitlements rules — next to the regular remediation and
+verification guidance. The catalog is validated on load (shape, language
+vocabulary, snippet bounds) and unit-tested against the rule registries, so a
+renamed or misspelled rule ID fails the suite instead of silently rendering
+nothing; snippets are synthetic illustrations that pass through the standard
+redaction layer. Per format: Markdown renders the pair as two labelled fenced
+code blocks after the finding's guidance bullets; HTML collapses it into a
+`<details>` block (`Remediation example (<Language>)`) so cards stay scannable,
+with all snippet content `html.escape()`d; SARIF carries the pair in the rule's
+`help` block (`text` plain, `markdown` fenced — schema-validated as always);
+and the JSON report carries a top-level `remediation_examples` map keyed by
+rule ID covering every rule the document reports (findings, leads,
+suppressions, and the `positives`/`sdk_findings`/`refuted_findings` buckets),
+omitted entirely when no entry matches so the finding-v1 schema is untouched.
+
 **One population, built once.** Every format (Markdown, JSON, SARIF, HTML, the
 SUMMARY row, and the compare/history consumers) is rendered from one immutable
 per-app view model (`lib/report_view.py`): the finding buckets, the score, the
@@ -4349,7 +4373,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3235 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3259 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

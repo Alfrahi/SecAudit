@@ -299,6 +299,22 @@ body:has(#sev-filter-informational:not(:checked)) .finding-card[data-severity="i
 .finding-details > p {
   margin: 8px 14px;
 }
+.remediation-examples > p.remex-note {
+  margin: 8px 14px 0;
+  color: var(--muted);
+  font-size: 92%;
+}
+.remediation-examples > p.remex-label {
+  margin: 10px 14px 0;
+  font-weight: 600;
+  font-size: 88%;
+  color: var(--muted);
+  text-transform: none;
+}
+.remediation-examples > pre {
+  margin: 6px 14px 10px;
+  border: 1px solid var(--border-subtle);
+}
 .table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -610,6 +626,21 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not initialized from byte arrays or string literals.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Keys derived from string or byte literals ship inside the APK; AndroidKeyStore generates and uses keys without exposing the raw material.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Key material recoverable from the APK by decompilation.
+byte[] keyBytes = &quot;0123456789abcdef&quot;.getBytes();
+SecretKey key = new SecretKeySpec(keyBytes, &quot;AES&quot;);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Generated inside AndroidKeyStore; the raw key bytes never enter the process.
+KeyGenerator generator = KeyGenerator.getInstance(
+        KeyProperties.KEY_ALGORITHM_AES, &quot;AndroidKeyStore&quot;);
+generator.init(new KeyGenParameterSpec.Builder(&quot;session_key&quot;,
+        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .build());
+SecretKey key = generator.generateKey();</code></pre></details>
 </div>
 </details>
 </article>
@@ -694,6 +725,18 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
 <li><strong>Verification:</strong> Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">An empty checkServerTrusted body disables all PKI validation; use the platform trust managers, or pin expected keys with an explicit pin set.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Accepts every presented chain: a man-in-the-middle needs no valid certificate.
+TrustManager permissive = new X509TrustManager() {
+    public void checkClientTrusted(X509Certificate[] chain, String authType) { }
+    public void checkServerTrusted(X509Certificate[] chain, String authType) { }
+    public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+};</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Platform default trust managers validate the full PKIX chain.
+SSLContext ctx = SSLContext.getInstance(&quot;TLS&quot;);
+ctx.init(null, null, null);</code></pre></details>
 </div>
 </details>
 </article>
@@ -726,6 +769,16 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.</li>
 <li><strong>Verification:</strong> Inspect onReceivedSslError overrides for handler.proceed() calls.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">handler.proceed() accepts expired, self-signed, and wrong-host certificates; cancelling keeps every TLS error fatal.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Proceeds through every certificate error: silent man-in-the-middle.
+public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    handler.proceed();
+}</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    handler.cancel(); // TLS failures stay fatal, as the platform intends
+}</code></pre></details>
 </div>
 </details>
 </article>
@@ -752,6 +805,13 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:usesCleartextTraffic=&quot;true&quot;.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">The manifest switch is all-or-nothing; keep it false and express any unavoidable exception per-domain in a network security config.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;application
+    android:usesCleartextTraffic=&quot;true&quot; ... &gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;application
+    android:usesCleartextTraffic=&quot;false&quot; ... &gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -778,6 +838,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.</li>
 <li><strong>Verification:</strong> <code>apktool d</code> decoded AndroidManifest.xml -&gt; android:debuggable=&quot;true&quot;.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">A debuggable release build exposes run-as/JDWP access; leave the flag unset (default false) in release variants and verify the merged manifest.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;application
+    android:name=&quot;.App&quot;
+    android:debuggable=&quot;true&quot; ... &gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;!-- Release builds: debuggable defaults to false; never set it explicitly. --&gt;
+&lt;application
+    android:name=&quot;.App&quot; ... &gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -805,6 +874,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;true&quot; ... /&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -832,6 +910,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;true&quot; ... /&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -885,6 +972,16 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.</li>
 <li><strong>Verification:</strong> Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Identical plaintext blocks encrypt to identical ciphertext under ECB; GCM keeps blocks indistinguishable and adds integrity.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/ECB/PKCS5Padding&quot;);
+cipher.init(Cipher.ENCRYPT_MODE, key);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Authenticated encryption with a fresh random nonce per message.
+byte[] nonce = new byte[12];
+new SecureRandom().nextBytes(nonce);
+Cipher cipher = Cipher.getInstance(&quot;AES/GCM/NoPadding&quot;);
+cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code></pre></details>
 </div>
 </details>
 </article>
@@ -944,6 +1041,13 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Use HTTPS for all network endpoints invoked within Kotlin coroutines and suspending functions.</li>
 <li><strong>Verification:</strong> Search Kotlin coroutine and network call sites for cleartext http:// or ws:// URLs.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Plain HTTP and WS endpoints expose every byte to on-path observers; move the endpoint to TLS instead of relying on a permissive network security config.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>HttpURLConnection conn = (HttpURLConnection) new URL(
+        &quot;http://api.internal.example.net/v1/status&quot;).openConnection();</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>HttpURLConnection conn = (HttpURLConnection) new URL(
+        &quot;https://api.internal.example.net/v1/status&quot;).openConnection();</code></pre></details>
 </div>
 </details>
 </article>
@@ -975,6 +1079,13 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.</li>
 <li><strong>Verification:</strong> Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Plain HTTP and WS endpoints expose every byte to on-path observers; move the endpoint to TLS instead of relying on a permissive network security config.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>HttpURLConnection conn = (HttpURLConnection) new URL(
+        &quot;http://api.internal.example.net/v1/status&quot;).openConnection();</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>HttpURLConnection conn = (HttpURLConnection) new URL(
+        &quot;https://api.internal.example.net/v1/status&quot;).openConnection();</code></pre></details>
 </div>
 </details>
 </article>
@@ -1038,6 +1149,19 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).</li>
 <li><strong>Verification:</strong> Confirm all three WebView file-access settings are false in every WebView configuration path.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">File access from file URLs crosses origin boundaries; WebViewAssetLoader serves local content under a normal https:// origin with standard origin rules.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// file:// pages may read local files and cross origin boundaries.
+WebSettings settings = webView.getSettings();
+settings.setAllowFileAccess(true);
+settings.setAllowFileAccessFromFileURLs(true);
+settings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Bundled content is served under an https:// origin via WebViewAssetLoader.
+WebSettings settings = webView.getSettings();
+settings.setAllowFileAccess(false);
+settings.setAllowFileAccessFromFileURLs(false);
+settings.setAllowUniversalAccessFromFileURLs(false);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1066,6 +1190,17 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.</li>
 <li><strong>Verification:</strong> Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Any page loaded in the WebView can call a bridged object; keep the surface minimal, annotate every exposed method, and never attach a bridge to untrusted content.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Every public method of the object is callable from any loaded page.
+webView.addJavascriptInterface(legacyBridge, &quot;Native&quot;);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Only annotated methods are exposed, and only to first-party content.
+public class AuditedBridge {
+    @JavascriptInterface
+    public String readPublicStatus() { return statusProvider.publicSummary(); }
+}
+webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1095,6 +1230,16 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Reject invalid SSL certificates in onReceivedSslError by calling handler.cancel().</li>
 <li><strong>Verification:</strong> Inspect Kotlin WebViewClient implementations to ensure handler.proceed() is not called on SSL errors.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">handler.proceed() accepts expired, self-signed, and wrong-host certificates; cancelling keeps every TLS error fatal.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Proceeds through every certificate error: silent man-in-the-middle.
+public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    handler.proceed();
+}</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+    handler.cancel(); // TLS failures stay fatal, as the platform intends
+}</code></pre></details>
 </div>
 </details>
 </article>
@@ -1149,6 +1294,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:allowBackup=&quot;true&quot;.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Backup transports can export app data off-device; disable backup or exclude sensitive files via dataExtractionRules (API 31+) and fullBackupContent.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;application
+    android:allowBackup=&quot;true&quot; ... &gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;application
+    android:allowBackup=&quot;false&quot;
+    android:dataExtractionRules=&quot;@xml/data_extraction_rules&quot;
+    android:fullBackupContent=&quot;@xml/backup_rules&quot; ... &gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1176,6 +1330,22 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml &lt;intent-filter&gt; with &lt;data android:scheme&gt;.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Custom schemes have no owner verification; prefer verified App Links for sensitive flows and validate every incoming parameter before use.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;intent-filter&gt;
+    &lt;action android:name=&quot;android.intent.action.VIEW&quot; /&gt;
+    &lt;category android:name=&quot;android.intent.category.DEFAULT&quot; /&gt;
+    &lt;category android:name=&quot;android.intent.category.BROWSABLE&quot; /&gt;
+    &lt;data android:scheme=&quot;myapp&quot; android:host=&quot;open&quot; /&gt;
+&lt;/intent-filter&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;!-- App Links: autoVerify binds the host through the assetlinks statement. --&gt;
+&lt;intent-filter android:autoVerify=&quot;true&quot;&gt;
+    &lt;action android:name=&quot;android.intent.action.VIEW&quot; /&gt;
+    &lt;category android:name=&quot;android.intent.category.DEFAULT&quot; /&gt;
+    &lt;category android:name=&quot;android.intent.category.BROWSABLE&quot; /&gt;
+    &lt;data android:scheme=&quot;https&quot; android:host=&quot;app.example.net&quot; /&gt;
+&lt;/intent-filter&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1203,6 +1373,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;true&quot; ... /&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1230,6 +1409,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Export only components that must be reachable; when one must be, guard it with a signature-level android:permission and validate every incoming Intent.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;true&quot; ... /&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;service
+    android:name=&quot;.SyncService&quot;
+    android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1283,6 +1471,11 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.</li>
 <li><strong>Verification:</strong> Search decompiled sources for MessageDigest.getInstance(&quot;MD5&quot;/&quot;SHA-1&quot;) and DES-family Cipher instances.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">MD5 and SHA-1 are collision-broken, and the DES/RC4 family plus HmacMD5 are unsuitable for security purposes; use SHA-256+ and modern primitives.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>byte[] integrity = MessageDigest.getInstance(&quot;MD5&quot;).digest(data);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>byte[] integrity = MessageDigest.getInstance(&quot;SHA-256&quot;).digest(data);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1369,6 +1562,16 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.</li>
 <li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">App-private storage is not encryption: backups, lost devices, and root access expose plaintext preferences; seal values with a Keystore-backed key (e.g. Tink AEAD) or keep them in the Keystore.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Session state persisted as plaintext; backup or root can read it.
+prefs.edit().putString(KEY_SESSION_STATE, sessionJson).apply();</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Seal the payload with a Keystore-backed key before persisting.
+byte[] sealed = aead.encrypt(sessionJson.getBytes(StandardCharsets.UTF_8),
+        associatedData);
+prefs.edit().putString(KEY_SESSION_STATE,
+        Base64.encodeToString(sealed, Base64.NO_WRAP)).apply();</code></pre></details>
 </div>
 </details>
 </article>
@@ -1553,6 +1756,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Keys generated inside AndroidKeyStore are non-exportable; a SecretKeySpec built from in-app bytes lives in the APK and in process memory.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Key material derived from in-app bytes is extractable from the APK.
+SecretKey key = new SecretKeySpec(keyMaterial, &quot;AES&quot;);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Load the existing AndroidKeyStore key; the raw bytes never leave the keystore.
+KeyStore keyStore = KeyStore.getInstance(&quot;AndroidKeyStore&quot;);
+keyStore.load(null);
+SecretKey key = (SecretKey) keyStore.getKey(&quot;session_key&quot;, null);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1583,6 +1795,18 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.</li>
 <li><strong>Verification:</strong> Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">An IV must be unpredictable and unique per encryption; only a random IV generated at encryption time qualifies.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Fixed IV: identical records encrypt to identical ciphertext prefixes.
+byte[] iv = new byte[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Fresh random IV per record, stored (publicly) next to the ciphertext.
+byte[] iv = new byte[16];
+new SecureRandom().nextBytes(iv);
+Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></details>
 </div>
 </details>
 </article>
@@ -1692,6 +1916,18 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Generate random IVs for encryption with SecureRandom; do not use hardcoded byteArrayOf.</li>
 <li><strong>Verification:</strong> Confirm IvParameterSpec is initialized with dynamically generated random bytes.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">An IV must be unpredictable and unique per encryption; only a random IV generated at encryption time qualifies.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Fixed IV: identical records encrypt to identical ciphertext prefixes.
+byte[] iv = new byte[]{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Fresh random IV per record, stored (publicly) next to the ciphertext.
+byte[] iv = new byte[16];
+new SecureRandom().nextBytes(iv);
+Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></details>
 </div>
 </details>
 </article>
@@ -1754,6 +1990,14 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.</li>
 <li><strong>Verification:</strong> Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">logcat is readable by other apps on older platforms and captured in bug reports; log events and counts, never identifiers, tokens, or payloads.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Identifiers and credential material land in the system log buffer.
+Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + pinCode);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>if (BuildConfig.DEBUG) {
+    Log.d(TAG, &quot;Login attempt completed&quot;); // event only: no identifiers, no values
+}</code></pre></details>
 </div>
 </details>
 </article>

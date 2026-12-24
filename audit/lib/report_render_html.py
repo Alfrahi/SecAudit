@@ -11,7 +11,13 @@ import re
 from typing import Any, Callable
 
 from . import common as C
-from .report_render_common import _CODE_SPAN
+from . import remediation_examples as REMEX
+from .report_render_common import (
+    _CODE_SPAN,
+    _REMEX_INSECURE_LABEL,
+    _REMEX_INTRO_PREFIX,
+    _REMEX_SECURE_LABEL,
+)
 from .report_render_md import render_markdown
 
 _SEV_BADGE_RE = re.compile(
@@ -465,6 +471,22 @@ body:has(#sev-filter-informational:not(:checked)) .finding-card[data-severity="i
 .finding-details > p {
   margin: 8px 14px;
 }
+.remediation-examples > p.remex-note {
+  margin: 8px 14px 0;
+  color: var(--muted);
+  font-size: 92%;
+}
+.remediation-examples > p.remex-label {
+  margin: 10px 14px 0;
+  font-weight: 600;
+  font-size: 88%;
+  color: var(--muted);
+  text-transform: none;
+}
+.remediation-examples > pre {
+  margin: 6px 14px 10px;
+  border: 1px solid var(--border-subtle);
+}
 .table-wrap {
   width: 100%;
   overflow-x: auto;
@@ -657,6 +679,38 @@ def _is_finding_start(blocks: list[tuple[str, Any]], idx: int) -> bool:
     return has_id and has_sev
 
 
+def _render_remex_block(rule_id: str, sections: list[tuple[str, list[str]]]) -> str:
+    """Collapsed before/after remediation-example block for one finding card.
+
+    Snippets arrive from the Markdown renderer's catalog-driven block; the
+    language label and note come from the catalog so the collapsed summary
+    names the language without re-parsing prose.  All text is escaped with
+    ``html.escape()`` — snippet content is untrusted-adjacent by convention
+    even though the catalog is vendored.
+    """
+    summary = "Remediation example"
+    note = ""
+    ex = REMEX.examples_for(rule_id)
+    if ex:
+        lang_label = REMEX.language_label(ex["language"])
+        if lang_label:
+            summary = f"Remediation example ({lang_label})"
+        note = str(ex.get("note") or "").strip()
+    body: list[str] = []
+    if note:
+        body.append(f'<p class="remex-note">{html.escape(note)}</p>')
+    for role, code_lines in sections:
+        label = "Insecure pattern" if role == "insecure" else "Secure pattern"
+        body.append(f'<p class="remex-label">{html.escape(label)}</p>')
+        body.append(_render_code_block(code_lines))
+    return (
+        '<details class="finding-details remediation-examples">'
+        f"<summary>{html.escape(summary)}</summary>"
+        + "\n".join(body)
+        + "</details>"
+    )
+
+
 def _render_finding_card(
     heading_block: tuple[str, int, str, str],
     section_blocks: list[tuple[str, Any]],
@@ -670,6 +724,7 @@ def _render_finding_card(
     post_snippet_items: list[str] = []
     remediation_items: list[str] = []
     extra_blocks_html: list[str] = []
+    remex_sections: list[tuple[str, list[str]]] = []
 
     rule_id = ""
     sev_norm = "unknown"
@@ -684,6 +739,7 @@ def _render_finding_card(
     after_remediation = False
     seen_code = False
     expect_more_list = False
+    remex_pending = ""
 
     def ingest_field_item(item: str) -> None:
         nonlocal rule_id, sev_norm, sev_label, conf_norm, conf_label
@@ -743,6 +799,30 @@ def _render_finding_card(
             saw_more = False
             for grp in groups:
                 grp_text = " ".join(grp).strip()
+                # Remediation-example structure: the intro paragraph and the
+                # two label paragraphs are renderer-emitted markers, not
+                # finding prose.  The labels pair with the fenced code block
+                # that follows; the intro is rebuilt inside the collapsed
+                # details from the catalog (summary + note).
+                if grp_text == _REMEX_INSECURE_LABEL:
+                    if non_more:
+                        target = extra_blocks_html if seen_code else pre_more_html
+                        target.append(_render_paragraph(non_more))
+                        non_more = []
+                    remex_pending = "insecure"
+                    saw_more = False
+                    continue
+                if grp_text == _REMEX_SECURE_LABEL:
+                    if non_more:
+                        target = extra_blocks_html if seen_code else pre_more_html
+                        target.append(_render_paragraph(non_more))
+                        non_more = []
+                    remex_pending = "secure"
+                    saw_more = False
+                    continue
+                if grp_text.startswith(_REMEX_INTRO_PREFIX):
+                    saw_more = False
+                    continue
                 m_more = _MORE_PARA_RE.match(grp_text)
                 if m_more:
                     if non_more:
@@ -761,8 +841,12 @@ def _render_finding_card(
             expect_more_list = saw_more
         elif bkind == "code":
             expect_more_list = False
-            seen_code = True
             code_lines: list[str] = blk[1]
+            if remex_pending:
+                remex_sections.append((remex_pending, code_lines))
+                remex_pending = ""
+                continue
+            seen_code = True
             raw_code = "\n".join(code_lines)
             line_count = len(code_lines)
             char_count = len(raw_code)
@@ -829,6 +913,9 @@ def _render_finding_card(
             f"{rem_list}"
             "</details>"
         )
+
+    if remex_sections:
+        content_parts.append(_render_remex_block(rule_id, remex_sections))
 
     heading_html = (
         f'<h{level} id="{html.escape(slug, quote=True)}">{_inline_html(raw_heading)}</h{level}>'

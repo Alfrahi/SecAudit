@@ -8,6 +8,7 @@ import re
 
 from . import common as C
 from . import coverage as COV
+from . import remediation_examples as REMEX
 from . import rules_code as RC
 from . import schema as SC
 from .report_common import (
@@ -22,7 +23,14 @@ from .report_common import (
     _occurrence_count,
     _sources,
 )
-from .report_render_common import _CODE_SPAN, _prose_code, redact_finding
+from .report_render_common import (
+    _CODE_SPAN,
+    _REMEX_INSECURE_LABEL,
+    _REMEX_INTRO_PREFIX,
+    _REMEX_SECURE_LABEL,
+    _prose_code,
+    redact_finding,
+)
 from .report_score import _sdk_findings_cap, _thirdparty_weight
 
 TEMPLATE = """# Security Assessment Report — {pkg}
@@ -1168,6 +1176,55 @@ def render_analyst_review_section(
     return "\n".join(lines) + "\n"
 
 
+def _remex_fence(language: str, code: str) -> str:
+    """Render one catalog snippet as a language-tagged fenced code block.
+
+    The snippet is catalog-authored but still passes through ``C.redact()`` as
+    defence in depth (every text reaching a report does), and the fence is one
+    backtick longer than the longest backtick run inside the payload so a
+    future snippet edit can never close the block early.
+    """
+    text = C.redact(code).strip("\n")
+    longest_run = max((len(m.group(0)) for m in re.finditer(r"`+", text)), default=0)
+    fence = "`" * max(3, longest_run + 1)
+    return f"{fence}{language}\n{text}\n{fence}"
+
+
+def _remediation_example_block(f: dict) -> str:
+    """Optional before/after secure-coding snippets for the finding's rule.
+
+    Snippets come from the vendored ``catalog/remediation_examples.json``;
+    rules without an entry render nothing, so the report only grows where
+    guidance exists.  The intro paragraph and the exact label paragraphs are
+    structural markers the HTML renderer pairs with the following code blocks.
+    """
+    ex = REMEX.examples_for(f.get("rule_id"))
+    if not ex:
+        return ""
+    lang = REMEX.language_label(ex["language"])
+    # Built from the shared prefix so the HTML renderer's marker match can
+    # never drift from what this emitter produces.
+    intro = f"{_REMEX_INTRO_PREFIX}{lang}):** insecure vs. secure pattern."
+    note = _clean_prose(ex.get("note"))
+    if note:
+        intro += f" — {note}"
+    # Leading blank line: the block follows the last metadata bullet, and the
+    # empty element makes the intro a standalone paragraph instead of a lazy
+    # continuation of that bullet in strict Markdown readers.
+    parts = [
+        "",
+        "",
+        intro,
+        "",
+        _REMEX_INSECURE_LABEL,
+        _remex_fence(ex["language"], ex["insecure"]),
+        "",
+        _REMEX_SECURE_LABEL,
+        _remex_fence(ex["language"], ex["secure"]),
+    ]
+    return "\n".join(parts)
+
+
 def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
            label_prefix: str = "", heading_level: int = 3, review: dict | None = None) -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
@@ -1394,6 +1451,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         clean_title = "Untitled finding"
     title = f"{clean_title}{reach_suffix}"
     note_line = f"\n- **Note:** {_clean_prose(f.get('note'))}" if f.get("note") else ""
+    remex_block = _remediation_example_block(f)
     alias_line = (f"\n- **Also Reported As:** {', '.join(map(_clean_prose, f['also_reported_as']))}"
                   if f.get("also_reported_as") else "")
     # Optional finding-v1.1 semantics metadata: fixed-vocabulary values plus a
@@ -1435,7 +1493,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
 - **Confidence:** {f.get('confidence', 'potential')}{semantics_lines}
 - **Source:** {source_line}
 - **Location:** `{loc}`{occ_line}
-- **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}{review_lines}
+- **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}{review_lines}{remex_block}
 """
 
 
