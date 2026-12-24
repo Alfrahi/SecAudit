@@ -68,7 +68,7 @@ class SnapshotTestBase(unittest.TestCase):
         patcher = mock.patch.object(OBS, "FIXTURES", FIXTURES)
         patcher.start()
         self.addCleanup(patcher.stop)
-        for name, slug in FIXTURES:
+        for _name, slug in FIXTURES:
             self._write_fixture(slug, apk_bytes=f"apk-{slug}".encode())
 
     def _write_fixture(self, slug: str, *, apk_bytes: bytes | None = None, stages=None,
@@ -566,7 +566,7 @@ class TestMain(SnapshotTestBase):
         self.assertIn("schema_version '9.9' is not '1.0'", out)
 
     def test_capture_with_missing_artifacts_returns_2(self):
-        for name, slug in FIXTURES:
+        for _name, slug in FIXTURES:
             (self.work / slug / "run_manifest.json").unlink()
         rc, out = self._run()
         self.assertEqual(rc, 2)

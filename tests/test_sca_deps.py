@@ -1488,7 +1488,7 @@ class TestVersionOrderingConformance(unittest.TestCase):
     def test_semver_prerelease_precedence_chain(self):
         from lib import versioning
 
-        for lo, hi in zip(self.SEMVER_CHAIN, self.SEMVER_CHAIN[1:]):
+        for lo, hi in zip(self.SEMVER_CHAIN, self.SEMVER_CHAIN[1:], strict=False):
             self.assertEqual(
                 versioning.compare_versions(lo, hi, scheme="semver"), -1, f"{lo} < {hi}")
             self.assertEqual(

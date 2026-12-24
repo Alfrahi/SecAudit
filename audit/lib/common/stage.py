@@ -177,7 +177,7 @@ DEFAULT_STAGE_BUDGETS: dict[str, float] = {
 
 
 def _parse_positive_budget(val: object) -> float | None:
-    if val is None or isinstance(val, bool):
+    if val is None or isinstance(val, bool) or not isinstance(val, (int, float, str)):
         return None
     try:
         parsed = float(val)

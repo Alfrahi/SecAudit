@@ -960,7 +960,7 @@ console.log(JSON.stringify(emitted));
             ("aku", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "info"),
             ("akpu", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", "info"),
         ]
-        for ev, (raw_c, norm_c, exp_sev) in zip(kc_events[:7], expected_pdmn_sevs):
+        for ev, (raw_c, norm_c, exp_sev) in zip(kc_events[:7], expected_pdmn_sevs, strict=True):
             d = ev["data"]
             self.assertEqual(d["accessible_raw"], raw_c)
             self.assertEqual(d["accessible"], norm_c)

@@ -121,6 +121,7 @@ def semver_key(ver: str) -> tuple | None:
     if not m:
         return None
     pre = m.group(4) or ""
+    pre_key: tuple[tuple[int, int, str] | tuple[int], ...]
     if pre:
         pre_key = tuple(
             (1, int(part), "") if part.isdigit() else (2, 0, part)

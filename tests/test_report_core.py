@@ -1923,7 +1923,7 @@ class TestReportRenderers(unittest.TestCase):
             ]})
 
             cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
-            for fmt, ext in (("markdown", "md"), ("html", "html"), ("json", "json"), ("sarif", "sarif")):
+            for fmt, _ext in (("markdown", "md"), ("html", "html"), ("json", "json"), ("sarif", "sarif")):
                 res = R.render_app(apk, cfg=cfg, fmt=fmt)
                 content = res.path.read_text(encoding="utf-8")
                 self.assertNotIn(token, content, f"Secret token leaked in render_app output for {fmt}")

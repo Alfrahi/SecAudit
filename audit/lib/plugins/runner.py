@@ -143,8 +143,8 @@ def _resolve_entry(entry: str, plugins_root: Path | None = None) -> Path:
     resolved = (raw if raw.is_absolute() else (base / raw)).resolve()
     try:
         resolved.relative_to(boundary)
-    except ValueError:
-        raise PluginManifestError(f"plugin entry escapes {boundary}: {entry}")
+    except ValueError as exc:
+        raise PluginManifestError(f"plugin entry escapes {boundary}: {entry}") from exc
     return resolved
 
 

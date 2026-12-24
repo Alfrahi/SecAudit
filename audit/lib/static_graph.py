@@ -949,7 +949,7 @@ def _collect_handler_facts(
             })
 
     # Merge bounded multi-hop intra-package helpers (max depth 3, cycle-guarded, method-scoped).
-    for cls_name, info in by_class.items():
+    for _cls_name, info in by_class.items():
         merged_extras = list(info["extras"])
         uses_data = bool(info["uses_get_data"])
         queue: deque[tuple[str, str, int]] = deque(

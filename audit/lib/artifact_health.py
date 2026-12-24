@@ -139,7 +139,7 @@ def scan_health_reason(data: Any) -> str:
     return cap_reason(block.get("reason") or "engine reported an incomplete scan")
 
 
-def _missing(rel: str) -> dict[str, Any]:
+def _missing(rel: str | Path) -> dict[str, Any]:
     return {
         "artefact": str(rel),
         "status": STATUS_MISSING,

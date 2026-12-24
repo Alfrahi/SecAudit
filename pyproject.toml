@@ -84,12 +84,27 @@ extend-exclude = [
 ]
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "W"]
+select = [
+    "E4", "E7", "E9", "F", "W",
+    # Bugbear: catches common logic/API traps (unused loop variables, blind
+    # assertRaises, missing `raise ... from`, zip without explicit `strict=`).
+    "B",
+    # High-signal security rules tailored to a security toolkit (excludes noisy
+    # heuristics such as S104/S105/S106/S108/S603/S606/S607 that flag legitimate
+    # scanner patterns, config tokens, and external tool invocations).
+    "S101", "S102", "S103", "S201", "S202", "S301", "S302", "S306", "S307",
+    "S310", "S314", "S324", "S501", "S502", "S506", "S602", "S604", "S605",
+    "S701",
+]
 ignore = [
     # Deferred, not exempted: the codebase has no line-length discipline and
     # reformatting thousands of lines is not this change. E501 moves into the
     # gate as its own commit once `ruff format` agrees with the tree.
     "E501",
+    # Deferred: dynamic driver loops and test helpers define inner closures
+    # that are invoked synchronously within the same iteration. Refactoring
+    # them out of loops is separate work.
+    "B023",
 ]
 
 [tool.ruff.lint.extend-per-file-ignores]
@@ -104,9 +119,16 @@ ignore = [
 # The scripts/ and tests/ bootstrap idiom: compute ROOT, re-exec into the venv,
 # prepend `audit/` to sys.path - and only then import the package. That is
 # exactly the pattern .venv-less CI needs, so the imports are necessarily below
-# top-level code.
+# top-level code. Tests also use `assert` directly (S101).
 "scripts/*.py" = ["E402"]
-"tests/*.py" = ["E402"]
+"tests/*.py" = ["E402", "S101"]
+# Intentional HTTPS-only URL opens after explicit scheme validation in each helper.
+"audit/lib/ai.py" = ["S310"]
+"audit/lib/frida_setup.py" = ["S103", "S310"]  # 0o755 required for executable frida-server binary; HTTPS-checked urlopen
+"scripts/fetch_tools.py" = ["S202", "S310"]  # members validated & SHA-256 verified before extractall(filter="tar"); HTTPS-checked urlopen
+# Tests deliberately exercise permissive modes (chmod 0o755/0o777) and stdlib ElementTree parity.
+"tests/test_core_common.py" = ["S103"]
+"tests/test_xml_safe.py" = ["S314"]
 
 [tool.mypy]
 # Report-only type checking over the correctness core (see the blocking
@@ -139,6 +161,16 @@ files = [
     "audit/lib/common/log.py",
     "audit/lib/common/misc.py",
     "audit/lib/quality_metrics.py",
+    "audit/lib/assessment_context.py",
+    "audit/lib/artifact_health.py",
+    "audit/lib/report_score.py",
+    "audit/lib/report_arbitrate.py",
+    "audit/lib/report_common.py",
+    "audit/lib/common/config.py",
+    "audit/lib/common/stage.py",
+    "audit/lib/common/cache.py",
+    "audit/lib/osv.py",
+    "audit/lib/versioning.py",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true

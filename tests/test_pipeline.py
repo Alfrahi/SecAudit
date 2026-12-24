@@ -756,7 +756,7 @@ class TestBatchStageContract(_Tmp):
         # A corrupt .aab used to abort the whole stage with a traceback.
         broken = self.root / "broken.aab"
         broken.write_bytes(b"not-a-zip")
-        with self.assertRaises(Exception):
+        with self.assertRaises(zipfile.BadZipFile):
             PL.effective_target(broken, cfg=self.cfg)
 
         def fn(paths, included):

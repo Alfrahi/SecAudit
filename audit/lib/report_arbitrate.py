@@ -223,7 +223,8 @@ def _append_review_note(f: dict, cid: str, note: str, marker: str) -> None:
     (re-flagging the same finding is a no-op), and a pre-existing
     ``correlation.reason`` is preserved and appended to rather than replaced.
     """
-    existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    raw_corr = f.get("correlation")
+    existing_corr: dict[str, Any] = raw_corr if isinstance(raw_corr, dict) else {}
     prior_reason = str(existing_corr.get("reason") or "")
     if marker in prior_reason:
         return
@@ -405,7 +406,8 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
         has_conflict = bool(corroborated_obs and refuted_obs)
 
         if has_conflict and corr_enabled:
-            existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+            raw_corr = f.get("correlation")
+            existing_corr: dict[str, Any] = raw_corr if isinstance(raw_corr, dict) else {}
             f["correlation"] = {
                 **existing_corr,
                 "state": "conflicting",
@@ -552,7 +554,8 @@ def apply_taint_corroboration(
                 or next((a for a in (f.get("also_reported_as") or []) if str(a).startswith("FLOW-")), "")
                 or "FLOW"
             )
-            f_extra = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+            raw_extra = f.get("extra")
+            f_extra: dict[str, Any] = raw_extra if isinstance(raw_extra, dict) else {}
             corrob: dict[str, Any] = {
                 "state": "taint_corroborated",
                 "engine": "flowdroid",
@@ -582,7 +585,8 @@ def apply_taint_corroboration(
                     or fl.get("rule_id")
                     or "FLOW"
                 )
-                fl_extra = fl.get("extra") if isinstance(fl.get("extra"), dict) else {}
+                raw_fl_extra = fl.get("extra")
+                fl_extra: dict[str, Any] = raw_fl_extra if isinstance(raw_fl_extra, dict) else {}
                 corrob = {
                     "state": "taint_corroborated",
                     "engine": "flowdroid",

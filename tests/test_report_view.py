@@ -168,9 +168,9 @@ class TestViewModelEquivalence(_TempConfig):
     def test_view_model_is_immutable(self):
         apk = _seed_population(self.work, "com.example.frozen")
         vm = RV.build_view_model(apk, cfg=C.CONFIG)
-        with self.assertRaises(Exception):
+        with self.assertRaises(AttributeError):
             vm.score = 0
-        with self.assertRaises(Exception):
+        with self.assertRaises(AttributeError):
             vm.primary.append({})
 
 

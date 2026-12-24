@@ -110,7 +110,7 @@ class TestFindingIdentityStability(unittest.TestCase):
                 for s in siblings
             ]
             out = relocate_work_paths(findings, base)
-        for original, finding in zip(siblings, out):
+        for original, finding in zip(siblings, out, strict=True):
             self.assertEqual(finding["location"], original, original)
             self.assertEqual(finding["evidence"], f"ev ({original})", original)
             self.assertEqual(finding["snippet"], f"path={original}", original)

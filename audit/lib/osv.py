@@ -184,8 +184,8 @@ _GENERIC_ECOSYSTEMS = frozenset({"generic", "oss-fuzz", "c/c++", "linux", "andro
 
 
 def sha1_file(path: Path) -> str:
-    """Compute the SHA-1 digest of a file in lowercase hex."""
-    h = hashlib.sha1()
+    """Compute the SHA-1 digest of a file in lowercase hex (for package/OSV lookup, not cryptographic security)."""
+    h = hashlib.sha1(usedforsecurity=False)
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
@@ -645,7 +645,7 @@ def extract_apk_identities(
                         continue
                     native_total += len(raw)
                     try:
-                        sha1 = hashlib.sha1(raw).hexdigest().lower()
+                        sha1 = hashlib.sha1(raw, usedforsecurity=False).hexdigest().lower()
                         matched = extract_native_identities_from_bytes(
                             raw,
                             file_name=zi.filename,
@@ -796,7 +796,7 @@ def _fetch_osv(url: str, payload: dict, timeout: int, max_bytes: int) -> dict:
     }
 
     resp = None
-    last_err = None
+    last_err: Exception | None = None
     ok = False
 
     for attempt in range(2):

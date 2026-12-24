@@ -315,7 +315,8 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
         by_name: dict[str, zipfile.ZipInfo] = {}
         for zi in infos:
             norm = _validate_zip_member(zi)
-            assert norm is not None
+            if norm is None:
+                raise ValueError(f"IPA contains unsafe zip member: {zi.filename!r}")
             total_uncomp += max(0, int(zi.file_size))
             if total_uncomp > IPA_MAX_TOTAL_UNCOMPRESSED:
                 raise ValueError("IPA total uncompressed bytes exceed cap")

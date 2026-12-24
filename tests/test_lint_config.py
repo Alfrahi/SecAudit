@@ -87,10 +87,18 @@ class TestRuffConfiguration(unittest.TestCase):
         self.ignores = self.lint["extend-per-file-ignores"]
 
     def test_selects_only_the_conservative_core(self):
-        # E4/E7/E9 + F + W: undefined names, unused imports and variables,
-        # shadowed stdlib redefinitions, ambiguous `l`/`O`/`I` names, trailing
-        # whitespace. Adding a rule code here is a deliberate widening.
-        self.assertEqual(self.lint["select"], ["E4", "E7", "E9", "F", "W"])
+        # E4/E7/E9 + F + W + B (bugbear) + high-signal S (security) rules.
+        # Adding or removing a rule code here is a deliberate change.
+        self.assertEqual(
+            self.lint["select"],
+            [
+                "E4", "E7", "E9", "F", "W",
+                "B",
+                "S101", "S102", "S103", "S201", "S202", "S301", "S302", "S306",
+                "S307", "S310", "S314", "S324", "S501", "S502", "S506", "S602",
+                "S604", "S605", "S701",
+            ],
+        )
 
     def test_line_length_stays_deferred_with_a_reason(self):
         # The tree has no line-length discipline; E501 alone reports thousands,
@@ -154,6 +162,16 @@ class TestMypyConfiguration(unittest.TestCase):
                 "audit/lib/common/log.py",
                 "audit/lib/common/misc.py",
                 "audit/lib/quality_metrics.py",
+                "audit/lib/assessment_context.py",
+                "audit/lib/artifact_health.py",
+                "audit/lib/report_score.py",
+                "audit/lib/report_arbitrate.py",
+                "audit/lib/report_common.py",
+                "audit/lib/common/config.py",
+                "audit/lib/common/stage.py",
+                "audit/lib/common/cache.py",
+                "audit/lib/osv.py",
+                "audit/lib/versioning.py",
             ],
         )
         for rel in self.mypy["files"]:

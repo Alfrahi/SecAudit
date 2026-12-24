@@ -360,7 +360,7 @@ def validate_config(cfg: dict) -> list[str]:
                 )
             continue
 
-        if not isinstance(sec_val, dict):
+        if not isinstance(schema_spec, dict) or not isinstance(sec_val, dict):
             warnings.append(f"section '{section}' must be an object/dict")
             continue
 

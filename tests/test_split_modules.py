@@ -832,7 +832,7 @@ class TestFacadePrivateReExportTax(unittest.TestCase):
                     cls.owner.setdefault(name, set()).add(path)
         # consumer index, built once: (dotted, name) reached through the facade
         cls.through: set[tuple[str, str]] = set()
-        for path, tree in cls.trees.items():
+        for _path, tree in cls.trees.items():
             for dotted in cls.FACADES:
                 aliases = cls._facade_aliases(tree, dotted)
                 for node in ast.walk(tree):

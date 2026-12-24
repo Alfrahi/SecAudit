@@ -2103,7 +2103,7 @@ def fingerprint_ipa(
                         if rem > 0 and bin_zi.file_size <= rem:
                             try:
                                 bin_blob = _read_zip_bounded(zf, bin_zi, rem)
-                                sha1 = hashlib.sha1(bin_blob).hexdigest()
+                                sha1 = hashlib.sha1(bin_blob, usedforsecurity=False).hexdigest()
                                 total_bytes += len(bin_blob)
                                 coverage["bytes_scanned"] = total_bytes
                             except ValueError:

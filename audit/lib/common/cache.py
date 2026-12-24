@@ -11,14 +11,16 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 
+from .config import Config
+from .misc import read_json
+
+fcntl: ModuleType | None
 try:
     import fcntl
 except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None
-
-from .config import Config
-from .misc import read_json
 
 
 _MANIFEST_LOCK = threading.RLock()

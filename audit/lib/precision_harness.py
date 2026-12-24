@@ -1438,7 +1438,8 @@ def main(argv: list[str] | None = None) -> int:
 
     occurrence_passed = True
     if occurrence_report is not None:
-        assert occurrence_gate_result is not None
+        if occurrence_gate_result is None:
+            raise RuntimeError("occurrence_gate_result missing when occurrence_report is present")
         occurrence_passed = occurrence_gate_result[0]
         occurrence_report = dict(occurrence_report)
         occurrence_report["gate"] = {

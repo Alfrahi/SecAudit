@@ -427,7 +427,7 @@ def _context_would_mask(canary: str, output: str, redact) -> bool:
             line_end = len(output)
         window_starts = (line_start, max(0, idx - 160))
         window_ends = (line_end, min(len(output), idx + len(canary) + 160))
-        for w_start, w_end in zip(window_starts, window_ends):
+        for w_start, w_end in zip(window_starts, window_ends, strict=True):
             window = output[w_start:w_end]
             if not window:
                 continue

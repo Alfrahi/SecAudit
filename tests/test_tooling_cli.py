@@ -996,7 +996,7 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
             (["--strict", "zap", "start"], "zap", "start", 2),
             (["start", "zap", "--strict"], "zap", "start", 2),
         )
-        for tokens, service, action, expected in cases:
+        for tokens, _service, _action, expected in cases:
             with self.subTest(tokens=tokens):
                 with mock.patch("lib.mobsf.start", side_effect=C.StageUnavailable("docker missing")), \
                      mock.patch("lib.mobsf.stop", side_effect=C.StageUnavailable("docker missing")), \

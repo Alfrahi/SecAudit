@@ -895,7 +895,7 @@ def build_focused_flows(
         qual_by_span = [
             (start_off, end_off, key)
             for (start_off, end_off, _sl, _el, _simple, _depth), (_idx, key)
-            in zip(spans, decl_keys)
+            in zip(spans, decl_keys, strict=True)
         ]
         wanted = {key: qualified[key] for (_so, _eo, key) in qual_by_span if key in qualified}
         if not wanted:

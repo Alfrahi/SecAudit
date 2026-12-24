@@ -452,7 +452,7 @@ def analyze_webview_surfaces(
         span_keys = [
             (start_off, end_off, start_line, end_line, key)
             for (start_off, end_off, start_line, end_line, _simple, _depth), (_idx, key)
-            in zip(spans, decl_keys)
+            in zip(spans, decl_keys, strict=True)
         ]
         # A dedicated file-level pseudo key (the rel path cannot collide with
         # a real class spelling): code outside every type body — top-level

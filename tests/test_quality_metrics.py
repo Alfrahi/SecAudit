@@ -858,7 +858,7 @@ class TestCommittedOccurrenceCorpus(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             (root / "labels").mkdir()
-            for pkg, entry in labels.items():
+            for _pkg, entry in labels.items():
                 rel = entry["path"].relative_to(QM.OCCURRENCE_CORPUS_DIR / "labels")
                 dest = root / "labels" / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)

@@ -486,7 +486,7 @@ def _rules_digest() -> str:
         "code": list(RC.RULES),
         "native": list(RC.NATIVE_RULES),
         "smali": list(RC.SMALI_RULES),
-        "manifest": {k: dict(v) for k, v in sorted(RM.MANIFEST_RULES.items())},
+        "manifest": {k: dict(v) for k, v in sorted(RM.MANIFEST_RULES.items()) if isinstance(v, dict)},
         "meta": {k: dict(v) for k, v in sorted(RC.RULE_META.items())},
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
