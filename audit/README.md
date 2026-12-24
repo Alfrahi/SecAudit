@@ -1129,6 +1129,21 @@ Both analyses are built **once** per APK in `_analyse_apk_impl` and the WebView
 model is handed to `scan_code(..., webview_model=...)`, because each of them
 otherwise walks and re-reads the whole decompiled tree.
 
+The highest-impact window-limited code checks — `NET-TRUST-ALL` (whole
+`checkServerTrusted` body throw/delegation analysis), `NET-HOSTNAME`
+(`HostnameVerifier` body/expression analysis) and `CRYPTO-STATICIV`
+(method/class-scope `byte[]` literal resolution for `IvParameterSpec` and
+`Arrays.copyOf` call sites) — validate their candidates structurally through
+the bounded iterative parser in `audit/lib/static_ast.py` instead of fixed
+character-window regexes, so arbitrarily long or deeply nested bodies are
+analysed accurately. Validation runs only on rule-candidate matches and is
+amortized per file (shared comment/string view, per-file scope index, and
+scope-keyed assignment extraction caches), with hard depth/statement caps; on
+a synthetic file saturated with those APIs the structural validation costs
+roughly +30% scan time over the old windowed regexes and is unmeasurable on
+files that do not call them, while real decompiled call sites (`.verify(…)`,
+`.checkServerTrusted(…)`) are excluded by the anchors before validation runs.
+
 ### Focused component-to-sink flow evidence
 
 `static_flows.build_focused_flows()` joins the component graph's externally
@@ -1152,9 +1167,12 @@ occurrence) that the SARIF renderer emits as `codeFlows`. Deliberate
 boundaries — this is flow *evidence*, not a taint engine:
 
 * one method body at a time: no cross-method, cross-class or file-wide
-  inference, and no file-scoped suppression between sibling classes (a value
-  reassigned through a second variable is not followed — one identifier hop
-  only);
+  inference, and no file-scoped suppression between sibling classes — a value
+  is followed across bounded multi-hop intra-procedural copy/transform
+  assignments (default up to 4 hops, cycle-safe), each occurrence recording
+  its `hops` count and `chain` steps; an assignment whose value is a lambda
+  never mints a hop (a variable only captured inside a deferred lambda body
+  is not a value copy);
 * for SQL execution only the first (query-text) argument is inspected, so a
   parameterized query that binds the tainted value via `selectionArgs` stays
   silent;
@@ -4272,7 +4290,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3165 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3189 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

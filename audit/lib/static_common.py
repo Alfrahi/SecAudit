@@ -67,7 +67,7 @@ def _mk(rule_id, confidence, evidence, severity=None, **overrides):
 
 
 _JAVA_COMMENT_OR_STR_RE = re.compile(
-    r'"""[\s\S]*?"""'
+    r'"""(?:\\[\s\S]|[^"\\]|"(?!")|""(?!"))*"""'
     r'|"(?:\\.|[^"\\\n])*"'
     r"|'(?:\\.|[^'\\\n])*'"
     r'|//[^\n]*'

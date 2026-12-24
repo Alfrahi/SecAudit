@@ -94,19 +94,11 @@ RULES = [
         cwe="CWE-1204",
         glob="*.java",
         confidence="potential",
-        # Bare array initialisers (`byte[] iv = {1, 2, ...}`) are as dangerous
-        # as `new byte[]{...}`, so the `new byte[]` prefix is optional; the
-        # use site (IvParameterSpec/Arrays.copyOf) is bound to the declared byte array variable.
-        regex=(
-            r'byte\s*\[\s*\]\s+(\w+)\s*=\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{16,}\}'
-            r'[\s\S]{0,400}?(?:IvParameterSpec\s*\(\s*\1\b|Arrays\.copyOf\s*\(\s*\1\b)'
-            r'|(\w+)\s*=\s*new\s+byte\s*\[\s*\]\s*\{[^}]{16,}\}'
-            r'[\s\S]{0,400}?(?:IvParameterSpec\s*\(\s*\2\b|Arrays\.copyOf\s*\(\s*\2\b)'
-            # jadx inlines `new IvParameterSpec(iv)` into
-            # `new IvParameterSpec(new byte[]{...})`, so the literal ends
-            # up *inside* the call; a literal IV there is always hardcoded.
-            r'|IvParameterSpec\s*\(\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{16,}\}'
-        ),
+        # Matched structurally via static_ast in scan_code: both inline
+        # literals (`new IvParameterSpec(new byte[]{...})`) and static byte[]
+        # variables resolved across the full enclosing method (or class field)
+        # scope without a fixed character-window cutoff.
+        regex=r'\b(?:IvParameterSpec|Arrays\.copyOf)\s*\(',
         note="Static IV/salt defeats semantic security; must be random per record.",
     ),
     dict(
@@ -141,22 +133,13 @@ RULES = [
         cwe="CWE-295",
         glob="*.java",
         confidence="likely",
-        # A trust manager that throws on validation failure is the secure pattern,
-        # so the body - up to and including one level of nested braces - must
-        # not contain an actual throw statement.  Tempering the throw check
-        # into the consumed body text (instead of a separate lookahead window)
-        # keeps a throw in neighbouring code from masking an empty body, and
-        # keeps a late throw inside a braced body from being missed.  A mere
-        # mention of the exception type (a comment, a swallowed catch clause)
-        # does not exclude the match.  An optional `throws` clause is accepted
-        # because override stubs commonly keep the interface signature
-        # verbatim.  Bodies deeper than one brace level, or longer than the
-        # bounded window, remain unexamined.
-        regex=(r'checkServerTrusted\s*\([^)]*\)\s*'
-               r'(?:throws\s+[\w$.]+(?:\s*,\s*[\w$.]+)*)?\s*\{'
-               r'(?:(?!throw\s+)[^{}]){0,120}?'
-               r'(?:\{(?:(?!throw\s+)[^{}]){0,120}?\}'
-               r'(?:(?!throw\s+)[^{}]){0,120}?)*\}'
+        # checkServerTrusted bodies are parsed structurally via static_ast in
+        # scan_code so arbitrary body lengths and nesting depths (within the
+        # iterative parser's safety bounds) are analyzed accurately: real
+        # throw statements and unswallowed validator delegation stay silent,
+        # while empty stubs, commented/string exception mentions, and swallowed
+        # try/catch blocks are detected.
+        regex=(r'(?<![.\w$])checkServerTrusted\s*\('
                r'|\b[\w.]+\.init\s*\(\s*null\s*,\s*[^,;]{0,80}\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'
                r'|SSLContext\s*\.\s*init\s*\([^;]{0,150}?\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'),
         note="Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
@@ -169,16 +152,12 @@ RULES = [
         cwe="CWE-297",
         glob="*.java",
         confidence="likely",
-        # Covers standard Java overrides (`final`/annotated params), Kotlin
-        # method syntax (`verify(hostname: String, ...)`), Java lambdas passed
-        # to setDefaultHostnameVerifier/setHostnameVerifier, Kotlin SAM-lambdas
-        # (`HostnameVerifier { _, _ -> true }`), and legacy ALLOW_ALL constants.
-        regex=(r'verify\s*\(\s*(?:(?:final|@\w+)\s+)*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
-               r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
-               r'|verify\s*\(\s*\w+\s*:\s*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
-               r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
-               r'|verify\s*\(\s*\w+\s*:\s*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)\s*(?:\s*:\s*[\w?.<>\[\]]+)?\s*=\s*true\b'
-               r'|(?:set(?:Default)?HostnameVerifier|hostnameVerifier|HostnameVerifier\s+\w+\s*=)\s*\(?\s*\([^)]*\)\s*->\s*(?:\{\s*return\s+true\s*;?\s*\}|true\b)'
+        # verify(...) methods and multi-statement Java lambdas are parsed
+        # structurally via static_ast in scan_code without fixed 300-char body
+        # windows, covering Java/Kotlin overrides, expression bodies, Java
+        # lambdas, Kotlin SAM-lambdas, and legacy ALLOW_ALL constants.
+        regex=(r'(?<![.\w$])verify\s*\('
+               r'|(?:set(?:Default)?HostnameVerifier|hostnameVerifier|HostnameVerifier\s+\w+\s*=)\s*\(?\s*\([^)]*\)\s*->\s*(?:\{|true\b)'
                r'|HostnameVerifier\s*\{\s*(?:[^}{\n]{0,80}->\s*)?(?:return(?:@\w+)?\s+)?true\s*;?\s*\}'
                r'|\.?(?:set(?:Default)?HostnameVerifier|hostnameVerifier)\s*(?:\(\s*|\s*)\{\s*(?:[^}{\n]{0,80}->\s*)?(?:return(?:@\w+)?\s+)?true\s*;?\s*\}\s*\)?'
                r'|(?:SSLSocketFactory\s*\.\s*)?ALLOW_ALL_HOSTNAME_VERIFIER\b'

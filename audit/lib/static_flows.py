@@ -17,17 +17,22 @@ Deliberate boundaries (flow evidence, not a taint engine):
 
 - one method body at a time: no cross-method, cross-class or file-wide
   inference, and no file-scoped suppression between sibling classes;
-- tainted values are tracked one hop by identifier (a value reassigned
-  through a second variable is not followed) plus by the inline read
-  expression itself when it appears directly inside a sink argument;
+- tainted values are tracked across bounded multi-hop intra-procedural
+  copy/transform assignments (default up to 4 hops, cycle-safe) plus by the
+  inline read expression itself when it appears directly inside a sink
+  argument;
+- an assignment whose value is a lambda never mints a propagation hop: a
+  variable referenced only inside a deferred lambda body is *captured* for
+  later execution, not copied into the holder at assignment time (the same
+  deferred-execution treatment as sink-argument callbacks);
 - sinks are a fixed conservative catalog (WebView URL/data loads, dynamic JS
   evaluation, SQL execution, command execution, ``Intent.parseUri`` and
   key/IV material constructors);
 - for SQL execution only the first (query-text) argument is inspected, so a
   parameterized query that binds the tainted value via ``selectionArgs``
   stays silent;
-- a scheme/host check on the tainted value between the read and the sink
-  suppresses the occurrence when the check sits in the sink's own
+- a scheme/host check on a tainted value along any hop edge or before the
+  sink suppresses that path when the check sits in the consumer's own
   anonymous-class nesting context (a check inside a callback body executes
   later, on a different invocation, and does not guard a straight-line
   sink), mirroring the deep-link validation modeling.
@@ -46,6 +51,8 @@ from . import common as C
 from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
+from . import static_ast as SAST
+from .static_scan_code import _strip_inline_arg_lambdas
 from .static_common import (
     _JavaKotlinContextIndex,
     _blank_comments_and_strings,
@@ -58,7 +65,7 @@ from .static_common import (
 from .static_graph import _collect_scope_spans
 from .static_webview import _class_decl_spans, _class_keys
 
-FLOWS_SCHEMA_VERSION = "1.0"
+FLOWS_SCHEMA_VERSION = "1.1"
 
 _INPUT_SINK_RULE = "CHAIN-EXPORTED-INPUT-SINK"
 _KEY_MATERIAL_RULE = "CHAIN-UNTRUSTED-KEY-MATERIAL"
@@ -72,6 +79,8 @@ _MAX_FLOW_OCCURRENCES = 200
 _MAX_CODE_FLOW_STEPS = 60
 _MAX_ENTRYPOINTS = 4
 _MAX_ASSIGN_PREFIX_CHARS = 300
+DEFAULT_MAX_FLOW_HOPS = 4
+_MAX_TAINT_FACTS_PER_METHOD = 512
 
 # Untrusted input read sites: intent extras, deep-link URI data and query
 # parameters.  Kept tight to input-channel getters so ordinary getters
@@ -90,8 +99,9 @@ _UNTRUSTED_READ_RE = re.compile(
 # ``=`` must be a plain assignment: a comparison (``u == read``,
 # ``u != read``) names no assignment target.
 _ASSIGN_TAIL_RE = re.compile(
-    r'(?:(?:final\s+)?[A-Za-z_][A-Za-z0-9_.<>\[\]?]*\s+|(?:val|var)\s+)?'
-    r'([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?\s*(?<![=!<>])=(?![=>])[^=]*$'
+    r'(?:(?:final\s+)?[A-Za-z_][A-Za-z0-9_.<>\[\]?]*\s+([A-Za-z_][A-Za-z0-9_]*)'
+    r'|(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=\n]+)?'
+    r'|([A-Za-z_][A-Za-z0-9_]*))\s*(?<![=!<>])=(?![=>])[^=]*$'
 )
 
 # (sink_kind, severity, call pattern, argument scope).  ``first`` inspects
@@ -159,19 +169,65 @@ def _innermost_range(ranges: list[tuple[int, int]], pos: int) -> tuple[int, int]
     return best
 
 
-def _validation_re(var: str) -> tuple[re.Pattern[str], re.Pattern[str]]:
-    """Compile the scheme/host-call and variable-reference patterns.
+_VAL_CALL_RE = re.compile(
+    r'(?:\?\.|\.)\s*(?:getScheme|getHost|getAuthority)\s*\('
+    r'|(?:\?\.|\.)\s*startsWith\s*\(\s*"(?:https?)://"'
+)
 
-    The check may run on the value itself (``u.getScheme()``) or on an
-    expression that contains it (``Uri.parse(u).getScheme()``), so the window
-    must carry both a scheme/host inspection and a reference to the variable.
-    """
+
+def _var_ref_pattern(var: str) -> re.Pattern[str]:
+    """Match references to local/field ``var`` (including ``this.var``), excluding other members/calls."""
     v = re.escape(var)
-    call_re = re.compile(
-        r'\.\s*(?:getScheme|getHost|getAuthority)\s*\('
-        r'|\bstartsWith\s*\(\s*"(?:https?)://"'
-    )
-    return call_re, re.compile(rf'\b{v}\b')
+    return re.compile(rf'(?:(?<!\.)|\bthis\s*\.\s*)(?P<v>\b{v}\b)(?!\s*\()')
+
+
+def _is_non_this_member(blanked: str, pos: int) -> bool:
+    """True when ``pos`` is preceded by ``.`` on a receiver other than ``this`` or ``Outer.this``."""
+    j = pos
+    while j > 0 and blanked[j - 1].isspace():
+        j -= 1
+    if j <= 0 or blanked[j - 1] != ".":
+        return False
+    k = j - 1
+    while k > 0 and blanked[k - 1].isspace():
+        k -= 1
+    return not bool(re.search(r'\bthis$', blanked[max(0, k - 8):k]))
+
+
+def _receiver_span_before_dot(blanked: str, lower: int, dot_pos: int) -> int:
+    """Walk backward from ``dot_pos`` to the start of the receiver expression."""
+    i = dot_pos
+    while i > lower:
+        while i > lower and blanked[i - 1].isspace():
+            i -= 1
+        if i <= lower:
+            break
+        ch = blanked[i - 1]
+        if ch in ")]":
+            close_ch = ch
+            open_ch = "(" if ch == ")" else "["
+            depth = 1
+            i -= 1
+            while i > lower and depth > 0:
+                c = blanked[i - 1]
+                if c == close_ch:
+                    depth += 1
+                elif c == open_ch:
+                    depth -= 1
+                i -= 1
+            continue
+        if ch == "!" and i - 2 >= lower and blanked[i - 2] == "!":
+            if i - 3 >= lower and (blanked[i - 3].isalnum() or blanked[i - 3] in "_)]"):
+                i -= 2
+                continue
+            break
+        if ch.isalnum() or ch in "_$.?":
+            if ch == "?" and not (i < len(blanked) and blanked[i] == "."):
+                break
+            i -= 1
+            continue
+        break
+    return i
 
 
 def _validated_between(
@@ -182,30 +238,42 @@ def _validated_between(
     blanked: str,
     anon_ranges: list[tuple[int, int]],
     sink_ctx: tuple[int, int] | None,
+    val_calls: list[tuple[int, tuple[int, int] | None]] | None = None,
 ) -> bool:
-    """True when *window* both inspects a scheme/host and references *var*.
+    """True when *window* inspects a scheme/host on *var*'s own receiver chain.
 
-    Both the inspection and the reference must sit in the sink's own
+    Both the call and the variable reference must sit in the sink's own
     anonymous-class nesting context: a check inside a callback body executes
     later, on a different invocation, and does not guard a straight-line
     sink.  String literals are excluded from the variable reference so an
     extra key or SQL fragment that happens to contain the identifier cannot
-    read as a validation of the value.
+    read as a validation of the value, and a scheme check on an unrelated
+    variable in the same window never suppresses *var*.
     """
-    call_re, var_re = _validation_re(var)
-    calls = any(
-        _innermost_range(anon_ranges, window_start + cm.start()) == sink_ctx
-        for cm in call_re.finditer(window)
-    )
-    if not calls:
-        return False
-    for vm in var_re.finditer(window):
-        pos = window_start + vm.start()
-        if blanked[pos:pos + len(var)] != var:
-            continue
-        if _innermost_range(anon_ranges, pos) != sink_ctx:
-            continue
-        return True
+    var_re = _var_ref_pattern(var)
+    if val_calls is not None:
+        win_end = window_start + len(window)
+        candidates = [
+            pos for pos, ctx in val_calls
+            if window_start <= pos < win_end and ctx == sink_ctx
+        ]
+    else:
+        candidates = [
+            window_start + cm.start()
+            for cm in _VAL_CALL_RE.finditer(window)
+            if _innermost_range(anon_ranges, window_start + cm.start()) == sink_ctx
+        ]
+    for call_abs in candidates:
+        recv_start = _receiver_span_before_dot(blanked, window_start, call_abs)
+        for vm in var_re.finditer(blanked, recv_start, call_abs):
+            pos = vm.start("v")
+            if blanked[pos:pos + len(var)] != var:
+                continue
+            if _is_non_this_member(blanked, pos):
+                continue
+            if _innermost_range(anon_ranges, pos) != sink_ctx:
+                continue
+            return True
     return False
 
 
@@ -245,16 +313,84 @@ def _statement_prefix(masked: str, span_start: int, read_start: int) -> str:
     return masked[start:read_start][-_MAX_ASSIGN_PREFIX_CHARS:]
 
 
-def _tainted_var_for(masked: str, span_start: int, read_start: int) -> str:
-    """Identifier assigned from the untrusted read ending at ``read_start``, if any.
+_CHAIN_ASSIGN_TAIL_RE = re.compile(
+    r'(?:(?:final\s+)?[A-Za-z_][A-Za-z0-9_.<>\[\]?]*\s+([A-Za-z_][A-Za-z0-9_]*)'
+    r'|(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[^=\n]+)?'
+    r'|(?:this\s*\.\s*)?([A-Za-z_][A-Za-z0-9_]*))\s*(?<![=!<>])=(?![=>])\s*$'
+)
 
-    The statement prefix is matched with its string literals blanked: an
-    ``=`` inside a literal (a SQL fragment such as ``WHERE a='``) must not
-    read as the assignment operator.
+
+_BARE_THIS_DOT_SUFFIX_RE = re.compile(r'\bthis\s*\.\s*$')
+
+
+def _strip_assign_receiver(cur: str, ident_pos: int, *, is_non_this: bool) -> str:
+    """Strip ``this.``, multi-level ``Outer.Inner.this.``, or a non-``this`` receiver chain."""
+    prefix = cur[:ident_pos]
+    m_this = _BARE_THIS_DOT_SUFFIX_RE.search(prefix)
+    if m_this:
+        pos = m_this.start()
+        while pos > 0:
+            j = pos
+            while j > 0 and prefix[j - 1].isspace():
+                j -= 1
+            if j <= 0 or prefix[j - 1] != ".":
+                break
+            k = j - 1
+            while k > 0 and prefix[k - 1].isspace():
+                k -= 1
+            end_ident = k
+            while k > 0 and (prefix[k - 1].isalnum() or prefix[k - 1] in "_$"):
+                k -= 1
+            if k == end_ident or prefix[k].isdigit():
+                break
+            pos = k
+        return prefix[:pos]
+    if not is_non_this:
+        return prefix
+    dot_pos = len(prefix)
+    while dot_pos > 0 and prefix[dot_pos - 1].isspace():
+        dot_pos -= 1
+    if dot_pos > 0 and prefix[dot_pos - 1] == ".":
+        recv_start = _receiver_span_before_dot(prefix, 0, dot_pos - 1)
+        return prefix[:recv_start]
+    return prefix
+
+
+def _assign_match_target(m: re.Match[str]) -> tuple[str, int]:
+    for idx in (1, 2, 3):
+        val = m.group(idx)
+        if val is not None:
+            return val, m.start(idx)
+    raise AssertionError("assignment pattern matched without target group")
+
+
+def _tainted_vars_for(masked: str, span_start: int, read_start: int) -> list[str]:
+    """Identifiers assigned (including strict chained ``a = b = read``) before ``read_start``.
+
+    Skips non-``this`` member targets (e.g. ``helper.u = read()``) while still
+    advancing across the full receiver chain so outer chained targets (``a`` in
+    ``String a = obj.inner.b = read()``) remain tracked.
     """
     prefix = _blank_comments_and_strings(_statement_prefix(masked, span_start, read_start))
     m = _ASSIGN_TAIL_RE.search(prefix)
-    return m.group(1) if m else ""
+    if not m:
+        return []
+    targets: list[str] = []
+    name, pos = _assign_match_target(m)
+    non_this = _is_non_this_member(prefix, pos)
+    if not non_this:
+        targets.append(name)
+    cur = _strip_assign_receiver(prefix, pos, is_non_this=non_this)
+    for _ in range(7):
+        mc = _CHAIN_ASSIGN_TAIL_RE.search(cur)
+        if not mc:
+            break
+        name, pos = _assign_match_target(mc)
+        non_this = _is_non_this_member(cur, pos)
+        if not non_this:
+            targets.append(name)
+        cur = _strip_assign_receiver(cur, pos, is_non_this=non_this)
+    return targets
 
 
 def _read_call_text(text: str, match_start: int, limit: int = 200) -> str:
@@ -298,6 +434,188 @@ def _first_arg_end(body: str, open_p: int, close_p: int) -> int:
     return close_p
 
 
+def _ctx_encloses(outer: tuple[int, int] | None, inner: tuple[int, int] | None) -> bool:
+    """True when a binding declared in ``outer`` is visible inside ``inner``."""
+    if outer is None:
+        return True
+    if inner is None:
+        return False
+    return outer[0] <= inner[0] and inner[1] <= outer[1]
+
+
+def _rhs_without_lambda_bodies(rhs_blanked: str) -> str:
+    """Blank deferred lambda-body regions in an assignment RHS fragment.
+
+    A variable referenced only inside a lambda body is *captured* for later
+    execution — the assignment copies the lambda object, not the variable's
+    value — so such a reference must never mint a propagation edge
+    (``Runnable r = () -> log(a);`` is not a copy of ``a`` into ``r``).
+    Reuses the sink-argument treatment of expression lambdas so top-level
+    references in the same RHS (e.g. ``list.map(x -> x) + a``) stay visible.
+    """
+    return _strip_inline_arg_lambdas(rhs_blanked)
+
+
+def _propagate_taint_facts(
+    body: str,
+    blanked: str,
+    anon_ranges: list[tuple[int, int]],
+    rel: str,
+    var_reads: dict[str, list[dict[str, Any]]],
+    *,
+    max_hops: int,
+    val_calls: list[tuple[int, tuple[int, int] | None]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Propagate taint facts across bounded intra-procedural assignments.
+
+    Performs breadth-first propagation up to ``max_hops`` hops using per-chain
+    visited sets so self-assignments and cyclic variable swaps terminate safely.
+    Every edge checks ``_validated_between`` in the assignment's anonymous-class
+    nesting context and enforces lexical visibility so callback-local variables
+    never leak to the enclosing scope. Facts are deduplicated per assignment site
+    ``(var, origin_line, origin_var, assign_start, assign_ctx)`` keeping the
+    shortest hop count so diamond graphs stay bounded while later unvalidated
+    re-taints remain reachable.
+    """
+    if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 0:
+        raise ValueError(f"max_hops must be a non-negative int, got {max_hops!r}")
+    facts_by_var: dict[str, list[dict[str, Any]]] = {}
+    best_hops: dict[tuple[str, int, str, int, tuple[int, int] | None], int] = {}
+    seed_ranges: set[tuple[str, int, int]] = set()
+    frontier: list[dict[str, Any]] = []
+
+    for var, reads in var_reads.items():
+        for info in reads:
+            seed_ctx = _innermost_range(anon_ranges, int(info["start"]))
+            fact: dict[str, Any] = {
+                "var": var,
+                "origin_var": var,
+                "line": info["line"],
+                "read": info["read"],
+                "start": info["start"],
+                "end": info["end"],
+                "ctx": seed_ctx,
+                "is_decl": False,
+                "scope_end": -1,
+                "hops": 0,
+                "visited": frozenset((var,)),
+                "chain": (),
+            }
+            facts_by_var.setdefault(var, []).append(fact)
+            best_hops[(var, int(info["line"]), var, int(info["start"]), seed_ctx)] = 0
+            seed_ranges.add((var, int(info["start"]), int(info["end"])))
+            frontier.append(fact)
+
+    hop_cap = max_hops
+    if hop_cap == 0 or not frontier:
+        return facts_by_var
+
+    assignments = SAST.extract_assignments(
+        body, 0, len(body), premasked=body, preblanked=blanked, skip_nested_types=False,
+    )
+    if not assignments:
+        return facts_by_var
+
+    # Annotate seed facts with their declaration scope_end so block-/lambda-local
+    # untrusted reads cannot leak past their closing brace.
+    for a in assignments:
+        for f in facts_by_var.get(a.target, ()):
+            if f["hops"] == 0 and a.start <= f["start"] and f["end"] <= a.end:
+                f["is_decl"] = a.is_declaration
+                f["scope_end"] = a.scope_end
+
+    line_index = SAST.LineIndex(body)
+    assign_entries: list[tuple[SAST.Assignment, str, tuple[int, int] | None]] = []
+    for a in assignments:
+        # Skip assignments whose RHS already produced a hop-0 seed read.
+        is_seed = any(
+            sv == a.target and a.start <= s_start and s_end <= a.end
+            for sv, s_start, s_end in seed_ranges
+        )
+        if is_seed:
+            continue
+        rhs_start = a.end - len(a.expr)
+        # Lambda bodies are blanked before the reference scan: a variable that
+        # is only captured by a deferred lambda never becomes a value copy.
+        rhs_blanked = _rhs_without_lambda_bodies(blanked[max(a.start, rhs_start):a.end])
+        assign_ctx = _innermost_range(anon_ranges, a.start)
+        assign_entries.append((a, rhs_blanked, assign_ctx))
+
+    var_ref_cache: dict[str, re.Pattern[str]] = {}
+    total_facts = len(frontier)
+    while frontier and total_facts < _MAX_TAINT_FACTS_PER_METHOD:
+        next_frontier: list[dict[str, Any]] = []
+        for src in frontier:
+            if src["hops"] >= hop_cap:
+                continue
+            s_var = src["var"]
+            v_re = var_ref_cache.get(s_var)
+            if v_re is None:
+                v_re = _var_ref_pattern(s_var)
+                var_ref_cache[s_var] = v_re
+            for a, rhs_blanked, assign_ctx in assign_entries:
+                if total_facts >= _MAX_TAINT_FACTS_PER_METHOD:
+                    break
+                if src["end"] > a.start:
+                    continue
+                if src["is_decl"] and src["scope_end"] != -1 and a.start > src["scope_end"]:
+                    continue
+                if not _ctx_encloses(src["ctx"], assign_ctx):
+                    continue
+                if a.target in src["visited"]:
+                    continue
+                if not any(
+                    not _is_non_this_member(rhs_blanked, vm.start("v"))
+                    for vm in v_re.finditer(rhs_blanked)
+                ):
+                    continue
+                if val_calls is None or val_calls:
+                    if _validated_between(
+                        s_var,
+                        body[src["end"]:a.start],
+                        window_start=src["end"],
+                        blanked=blanked,
+                        anon_ranges=anon_ranges,
+                        sink_ctx=assign_ctx,
+                        val_calls=val_calls,
+                    ):
+                        continue
+                new_hops = src["hops"] + 1
+                dedup_key = (a.target, int(src["line"]), str(src["origin_var"]), a.start, assign_ctx)
+                prev_best = best_hops.get(dedup_key)
+                if prev_best is not None and prev_best <= new_hops:
+                    continue
+                best_hops[dedup_key] = new_hops
+                step_line = line_index.line_of(a.start)
+                step_entry = {
+                    "file": rel,
+                    "line": step_line,
+                    "var": a.target,
+                    "from_var": s_var,
+                    "expr": C.redact(a.expr.strip())[:160],
+                }
+                derived: dict[str, Any] = {
+                    "var": a.target,
+                    "origin_var": src["origin_var"],
+                    "line": src["line"],
+                    "read": src["read"],
+                    "start": a.start,
+                    "end": a.end,
+                    "ctx": assign_ctx,
+                    "is_decl": a.is_declaration,
+                    "scope_end": a.scope_end,
+                    "hops": new_hops,
+                    "visited": src["visited"] | {a.target},
+                    "chain": src["chain"] + (step_entry,),
+                }
+                facts_by_var.setdefault(a.target, []).append(derived)
+                next_frontier.append(derived)
+                total_facts += 1
+        frontier = next_frontier
+
+    return facts_by_var
+
+
 def _method_occurrences(
     masked: str,
     raw_text: str,
@@ -306,10 +624,13 @@ def _method_occurrences(
     node: dict[str, Any],
     ctx: _JavaKotlinContextIndex,
     seen: set[tuple[Any, ...]],
+    *,
+    max_hops: int = DEFAULT_MAX_FLOW_HOPS,
 ) -> list[dict[str, Any]]:
     """Flow occurrences for one method body of one externally reachable component."""
     m_start, m_end = method_span
     body = masked[m_start:m_end]
+    m_start_line_offset = raw_text.count("\n", 0, m_start)
 
     # Taint seeds: variables assigned from an untrusted read, plus the inline
     # read call sites themselves (for reads spelled directly inside a sink
@@ -324,11 +645,12 @@ def _method_occurrences(
         open_p = body.find("(", rm.start())
         close_p = _matching_paren(body, open_p) if open_p != -1 else -1
         call_end = (close_p + 1) if close_p != -1 else rm.end()
-        var = _tainted_var_for(masked, m_start, m_start + rm.start())
-        if var:
-            var_reads.setdefault(var, []).append({
-                "start": rm.start(), "end": call_end, "line": read_line, "read": read_text,
-            })
+        vars_assigned = _tainted_vars_for(masked, m_start, m_start + rm.start())
+        if vars_assigned:
+            for var in vars_assigned:
+                var_reads.setdefault(var, []).append({
+                    "start": rm.start(), "end": call_end, "line": read_line, "read": read_text,
+                })
         else:
             inline_reads.append((rm.start(), call_end, read_text))
 
@@ -343,6 +665,22 @@ def _method_occurrences(
     # consumed by the callback, not by the enclosing call.
     blanked = _blank_comments_and_strings(body)
     anon_ranges = _anon_body_ranges(body)
+    val_calls = [
+        (cm.start(), _innermost_range(anon_ranges, cm.start()))
+        for cm in _VAL_CALL_RE.finditer(body)
+    ]
+    facts_by_var = _propagate_taint_facts(
+        body, blanked, anon_ranges, rel, var_reads,
+        max_hops=max_hops, val_calls=val_calls,
+    )
+    if m_start_line_offset:
+        for facts in facts_by_var.values():
+            for fact in facts:
+                if fact["chain"]:
+                    fact["chain"] = tuple(
+                        {**step, "line": int(step["line"]) + m_start_line_offset}
+                        for step in fact["chain"]
+                    )
 
     def _emit(kind: str, severity: str, sm: re.Match, spans: list[tuple[int, int]], call_name: str) -> None:
         """Record one flow occurrence per taint source reaching this sink."""
@@ -353,13 +691,16 @@ def _method_occurrences(
         snippet = C.redact(_line_text(raw_text, sink_abs))[:300]
         sink_ctx = _innermost_range(anon_ranges, sink_rel)
         sources: list[dict[str, Any]] = []
-        for var, reads in var_reads.items():
-            var_re = re.compile(rf'\b{re.escape(var)}\b')
+        best_by_origin: dict[tuple[int, str], dict[str, Any]] = {}
+        for var, facts in facts_by_var.items():
+            var_re = _var_ref_pattern(var)
             referenced = False
             for a, b in spans:
-                for vm in var_re.finditer(body[a:b]):
-                    pos = a + vm.start()
+                for vm in var_re.finditer(blanked, a, b):
+                    pos = vm.start("v")
                     if blanked[pos:pos + len(var)] != var:
+                        continue
+                    if _is_non_this_member(blanked, pos):
                         continue
                     if _innermost_range(anon_ranges, pos) != sink_ctx:
                         continue
@@ -369,29 +710,37 @@ def _method_occurrences(
                     break
             if not referenced:
                 continue
-            # The latest read that precedes the sink and is not separated
-            # from it by a scheme/host check on that variable.  A read
-            # positioned after the sink cannot feed it in straight-line
-            # code, so it is not flow provenance.  The read itself may sit
-            # at any nesting level: a listener legally captures a variable
-            # from the enclosing method.
-            chosen: dict[str, Any] | None = None
-            for info in reads:
+            # Select the latest reaching fact per provenance origin that
+            # precedes the sink and is not separated by a scheme/host check.
+            for info in facts:
                 if info["end"] > sink_rel:
                     continue
-                if _validated_between(
+                if info["is_decl"] and info["scope_end"] != -1 and sink_rel > info["scope_end"]:
+                    continue
+                if not _ctx_encloses(info["ctx"], sink_ctx):
+                    continue
+                if val_calls and _validated_between(
                     var,
                     body[info["end"]:sink_rel],
                     window_start=info["end"],
                     blanked=blanked,
                     anon_ranges=anon_ranges,
                     sink_ctx=sink_ctx,
+                    val_calls=val_calls,
                 ):
                     continue
-                chosen = info
-            if chosen is None:
-                continue
-            sources.append({"var": var, "line": chosen["line"], "read": chosen["read"]})
+                origin_key = (int(info["line"]), str(info["origin_var"]))
+                prev = best_by_origin.get(origin_key)
+                if prev is None or int(info["hops"]) < int(prev["hops"]):
+                    best_by_origin[origin_key] = info
+        for info in best_by_origin.values():
+            sources.append({
+                "var": info["origin_var"],
+                "line": info["line"],
+                "read": info["read"],
+                "hops": int(info["hops"]),
+                "chain": list(info["chain"]),
+            })
         for read_start, read_end, read_text in inline_reads:
             if not any(a <= read_start and read_end <= b for a, b in spans):
                 continue
@@ -401,13 +750,15 @@ def _method_occurrences(
                 "var": "",
                 "line": raw_text.count("\n", 0, m_start + read_start) + 1,
                 "read": read_text,
+                "hops": 0,
+                "chain": [],
             })
         for src in sources:
             key = (rel, sink_line, kind, src.get("line"), str(src.get("var") or ""))
             if key in seen:
                 continue
             seen.add(key)
-            occurrences.append({
+            occ: dict[str, Any] = {
                 "rule_id": _INPUT_SINK_RULE if kind != "key_material" else _KEY_MATERIAL_RULE,
                 "component": str(node.get("name") or node.get("id") or ""),
                 "cls": str(node.get("id") or ""),
@@ -428,7 +779,11 @@ def _method_occurrences(
                 "line": sink_line,
                 "snippet": snippet,
                 "confidence": "potential",
-            })
+            }
+            if int(src.get("hops") or 0) > 0:
+                occ["hops"] = int(src["hops"])
+                occ["chain"] = list(src.get("chain") or [])
+            occurrences.append(occ)
 
     for kind, severity, pattern, scope in _SINK_CATALOG:
         for sm in pattern.finditer(body):
@@ -474,6 +829,7 @@ def build_focused_flows(
     extra_skip: list[str] | None = None,
     include_sdk_sources: bool = False,
     component_graph: dict[str, Any] | None = None,
+    max_hops: int = DEFAULT_MAX_FLOW_HOPS,
 ) -> dict[str, Any]:
     """Collect method-scoped untrusted-input -> sink flows for reachable components.
 
@@ -481,6 +837,8 @@ def build_focused_flows(
     from *component_graph* are analyzed, so a helper class with the same
     pattern but no manifest component produces no flow evidence.
     """
+    if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 0:
+        raise ValueError(f"max_hops must be a non-negative int, got {max_hops!r}")
     qualified = _qualified_components(component_graph)
     if not qualified or not src_root:
         return _empty_model()
@@ -556,7 +914,11 @@ def build_focused_flows(
             if best is None:
                 continue
             node = wanted[best[1]]
-            flows.extend(_method_occurrences(masked, raw_text, rel, (m_start, m_end), node, ctx, seen))
+            flows.extend(
+                _method_occurrences(
+                    masked, raw_text, rel, (m_start, m_end), node, ctx, seen, max_hops=max_hops,
+                )
+            )
             if len(flows) >= _MAX_FLOW_OCCURRENCES:
                 truncated = True
                 break
@@ -583,7 +945,11 @@ def build_focused_flows(
 def _code_flow_steps(group: list[dict[str, Any]], limit: int = _MAX_CODE_FLOW_STEPS) -> list[dict[str, Any]]:
     """Source->sink step pairs for SARIF ``codeFlows``, one pair per occurrence."""
     steps: list[dict[str, Any]] = []
+    if limit <= 0:
+        return steps
     for occ in group:
+        if len(steps) >= limit - 1 and limit > 1:
+            break
         src = occ.get("input") or {}
         snk = occ.get("sink") or {}
         read = str(src.get("read") or "")
@@ -593,6 +959,19 @@ def _code_flow_steps(group: list[dict[str, Any]], limit: int = _MAX_CODE_FLOW_ST
             "line": src.get("line"),
             "detail": f"untrusted input read: {prefix}{read}",
         })
+        for hop in (occ.get("chain") or []):
+            if not isinstance(hop, dict):
+                continue
+            if len(steps) >= limit - 1:
+                break
+            from_v = str(hop.get("from_var") or "")
+            to_v = str(hop.get("var") or "")
+            expr = str(hop.get("expr") or "")
+            steps.append({
+                "file": str(hop.get("file") or src.get("file") or ""),
+                "line": hop.get("line"),
+                "detail": f"propagated {from_v} -> {to_v}: {expr}" if expr else f"propagated {from_v} -> {to_v}",
+            })
         steps.append({
             "file": str(snk.get("file") or occ.get("file") or ""),
             "line": occ.get("line"),
@@ -665,7 +1044,7 @@ def flow_findings(flows: dict[str, Any] | None, cfg: C.Config | dict | None = No
             evidence += f"; entrypoints: {', '.join(eps)}"
         annotation = (
             f"(source: untrusted input read in {component}; sink: {sink_kind} call in the same method; "
-            "flow evidence is method-scoped and does not track aliasing across statements)"
+            "flow evidence uses bounded intra-procedural propagation and does not track aliasing across calls/objects)"
         )
         extra: dict[str, Any] = {
             "occurrences": len(group),

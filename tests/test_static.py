@@ -914,3 +914,431 @@ class TestToolOutputLogRedaction(unittest.TestCase):
         self.assertIsNotNone(rc)
         self.assertEqual(cov["decompile"], "partial")
         self.assertGreaterEqual(cov["decompile_error_files"], 1)
+
+
+class TestStaticAstHelpers(unittest.TestCase):
+    """Iterative structural parsing bounds, line mapping, and assignment extraction."""
+
+    def test_balanced_delimiters_ignore_comments_strings_and_text_blocks(self):
+        from lib import static_ast as SAST
+
+        src = (
+            "void f() {\n"
+            '    String s = "} } }";\n'
+            "    char c = '}';\n"
+            '    String tb = """\n'
+            "        }}} {{{\n"
+            '    """;\n'
+            "    // }\n"
+            "    /* } } */\n"
+            "}\n"
+            "void g() {}\n"
+        )
+        open_pos = src.index("{")
+        span = SAST.extract_balanced_brace(src, open_pos)
+        self.assertIsNotNone(span)
+        assert span is not None
+        self.assertFalse(span.truncated)
+        self.assertFalse(span.depth_exceeded)
+        self.assertEqual(SAST.line_number_at(src, span.close_pos), 9)
+        self.assertIn("void g()", src[span.close_pos + 1:])
+
+        deep = "{" * 12 + "}" * 12
+        d_span = SAST.extract_balanced_brace(deep, 0, max_depth=8)
+        self.assertIsNotNone(d_span)
+        assert d_span is not None
+        self.assertTrue(d_span.depth_exceeded)
+        self.assertEqual(d_span.close_pos, -1)
+
+        long_block = "{" + "x" * 200 + "}"
+        t_span = SAST.extract_balanced_brace(long_block, 0, max_scan=50)
+        self.assertIsNotNone(t_span)
+        assert t_span is not None
+        self.assertTrue(t_span.truncated)
+        self.assertEqual(t_span.close_pos, -1)
+
+    def test_extract_method_body_and_enclosing_method(self):
+        from lib import static_ast as SAST
+
+        java = (
+            "class A {\n"
+            "    public void check(List<Map<String, Object>> items, String a) throws IOException {\n"
+            "        if (items != null) {\n"
+            "            int x = 1;\n"
+            "        }\n"
+            "    }\n"
+            "    void abs();\n"
+            "}\n"
+        )
+        m_span = SAST.extract_method_body(java, java.index("check("))
+        self.assertIsNotNone(m_span)
+        assert m_span is not None
+        self.assertEqual((m_span.start_line, m_span.end_line), (2, 6))
+        params = SAST.extract_param_list(java, m_span.params_start - 1)
+        self.assertEqual(params, ["List<Map<String, Object>> items", "String a"])
+        self.assertIsNone(SAST.extract_method_body(java, java.index("abs(")))
+
+        enc = SAST.extract_enclosing_method(java, java.index("int x = 1"))
+        self.assertIsNotNone(enc)
+        assert enc is not None
+        self.assertEqual(enc.name, "check")
+
+        kt = "override fun verify(host: String, session: SSLSession): Boolean = true\n"
+        kt_span = SAST.extract_method_body(kt, kt.index("verify("), allow_expression_body=True)
+        self.assertIsNotNone(kt_span)
+        assert kt_span is not None
+        self.assertTrue(kt_span.is_expression_body)
+        self.assertEqual(kt[kt_span.body_start:kt_span.body_end], "true")
+
+    def test_extract_assignments_multiline_kotlin_and_nested_skip(self):
+        from lib import static_ast as SAST
+
+        code = (
+            "class A {\n"
+            "    void f(boolean cond) {\n"
+            "        byte[] iv = {\n"
+            "            1, 2, 3,\n"
+            "            4, 5, 6\n"
+            "        };\n"
+            "        if (cond == true) {\n"
+            "            val first = getVal()\n"
+            "            val second = first.trim()\n"
+            "        } else other = fallback\n"
+            "        new Runnable() {\n"
+            "            public void run() {\n"
+            "                int innerOnly = 9;\n"
+            "            }\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        m_span = SAST.extract_method_body(code, code.index("f("))
+        assert m_span is not None
+        assigns = SAST.extract_assignments(
+            code, m_span.body_start, m_span.body_end, skip_nested_types=True,
+        )
+        by_target = {a.target: a for a in assigns}
+        self.assertIn("iv", by_target)
+        self.assertTrue(by_target["iv"].is_declaration)
+        self.assertIn("first", by_target)
+        self.assertIn("second", by_target)
+        self.assertIn("other", by_target)
+        self.assertEqual(by_target["other"].depth, 1)
+        self.assertEqual(by_target["other"].scope_end, by_target["other"].end)
+        self.assertEqual(by_target["other"].lhs_text, "other")
+        self.assertFalse(by_target["other"].is_declaration)
+        self.assertNotIn("innerOnly", by_target)
+        self.assertEqual(by_target["iv"].line, 3)
+
+    def test_extract_assignments_preserves_string_literals_c_arrays_and_rejects_ternary(self):
+        from lib import static_ast as SAST
+
+        code = (
+            'String b = "hello " + a;\n'
+            'String c = a + " suffix";\n'
+            'String d = "only";\n'
+            "final byte iv[] = {1, 2, 3};\n"
+            "a == b ? c : d = 1;\n"
+            "label: x = 2;\n"
+            "p = q = new byte[]{1, 2, 3};\n"
+            "String m1 = x1, m2 = x2;\n"
+        )
+        assigns = SAST.extract_assignments(code)
+        by_target = {a.target: a for a in assigns}
+        self.assertEqual(by_target["b"].expr, '"hello " + a')
+        self.assertEqual(by_target["c"].expr, 'a + " suffix"')
+        self.assertEqual(by_target["d"].expr, '"only"')
+        self.assertIn("iv", by_target)
+        self.assertTrue(by_target["iv"].is_declaration)
+        self.assertIn("p", by_target)
+        self.assertIn("q", by_target)
+        self.assertEqual(by_target["q"].expr, "new byte[]{1, 2, 3}")
+        self.assertIn("m1", by_target)
+        self.assertIn("m2", by_target)
+        self.assertNotIn("x", by_target)
+        self.assertNotIn("d = 1", [a.expr for a in assigns])
+
+        kt_call = "fun f() {\n    checkServerTrusted(c, a)\n    if (x) { log() }\n}\n"
+        self.assertIsNone(SAST.extract_method_body(kt_call, kt_call.index("checkServerTrusted(")))
+
+        multiline_sig = (
+            "class A {\n"
+            "    public void myMethod(\n"
+            "        String a,\n"
+            "        String b\n"
+            "    ) {\n"
+            "        int z = 1;\n"
+            "    }\n"
+            "}\n"
+        )
+        enc = SAST.extract_enclosing_method(multiline_sig, multiline_sig.index("int z = 1"))
+        assert enc is not None
+        self.assertEqual(enc.start_line, 2)
+
+        # Comparison operators, unrelated next-line statements, and postfix ops.
+        self.assertIsNone(SAST.extract_method_body("verify(h, s) == true", 0, allow_expression_body=True))
+        self.assertIsNone(SAST.extract_method_body("verify(h, s) != true", 0, allow_expression_body=True))
+        self.assertIsNone(SAST.extract_method_body("verify(h, s)\n    x = true", 0, allow_expression_body=True))
+        self.assertIsNone(
+            SAST.extract_method_body(
+                "checkServerTrusted(c, a)\nsynchronized(lock) { log(); }",
+                0,
+                allow_expression_body=True,
+            )
+        )
+        kt_bang = "override fun verify(h: String, s: SSLSession): Boolean = true!!\nfun other() = false\n"
+        kt_b_span = SAST.extract_method_body(kt_bang, kt_bang.index("verify("), allow_expression_body=True)
+        assert kt_b_span is not None
+        self.assertEqual(kt_bang[kt_b_span.body_start:kt_b_span.body_end], "true!!")
+
+        post = SAST.extract_assignments("var a = x++\nvar b = a\n")
+        self.assertEqual([(a.target, a.expr) for a in post], [("a", "x++"), ("b", "a")])
+
+        # Unclosed overflow region reaches EOF cleanly.
+        unclosed = "class X { " + "if (true) { " * 10
+        sidx = SAST.build_scope_index(unclosed, max_depth=4)
+        self.assertTrue(sidx.overflow_regions)
+
+        # Long comment/whitespace gap before continuation operator.
+        long_gap = (
+            "override fun verify(h: String, s: SSLSession): Boolean = true\n"
+            + (" " * 70)
+            + "// " + ("comment " * 10) + "\n"
+            + "    == checkHost(h)\n"
+        )
+        _, blanked_gap = SAST.prepare_views(long_gap)
+        g_span = SAST.extract_method_body(long_gap, long_gap.index("verify("), allow_expression_body=True)
+        assert g_span is not None
+        self.assertIn("checkHost(h)", blanked_gap[g_span.body_start:g_span.body_end])
+
+        # Skipped bodies do not flush their trailing statement on closing `}`.
+        for snippet in (
+            "val fn = { x = 1 }",
+            "val fn = {\n    val x = 1\n}",
+            "class Inner { val x = 1 }",
+        ):
+            self.assertNotIn("x", [a.target for a in SAST.extract_assignments(snippet, skip_nested_types=True)])
+
+        # Nested anonymous class inside array initializer stays balanced.
+        arr_anon = "Object[] a = { new Runnable() { public void run() { int q = 1; } } };\n"
+        self.assertEqual([a.target for a in SAST.extract_assignments(arr_anon, skip_nested_types=True)], ["a"])
+        self.assertEqual([a.target for a in SAST.extract_assignments(arr_anon, skip_nested_types=False)], ["a"])
+
+        # Multi-declarator C-style arrays, Kotlin raw text blocks, and use-site decls.
+        c_multi = SAST.extract_assignments("byte a[] = {1,2,3}, b[] = {4,5,6};")
+        self.assertEqual([a.target for a in c_multi], ["a", "b"])
+        tb = SAST.extract_assignments('val a = """\nhello\n"""\nval b = tainted\n')
+        self.assertEqual([(a.target, a.expr) for a in tb], [("a", '"""\nhello\n"""'), ("b", "tainted")])
+        use_site_lhs = SAST._parse_assignment_lhs("@param:NonNull val x: String")
+        self.assertEqual(use_site_lhs, ("x", True))
+
+        # Escaped triple-quotes inside text block do not terminate early.
+        esc_tb = 'String tb = """\n    \\"""\n    String b = a;\n""";\nString c = a;\n'
+        self.assertEqual([a.target for a in SAST.extract_assignments(esc_tb)], ["tb", "c"])
+
+        # Indexed trailing lambda is skipped under skip_nested_types=True and not treated as array init.
+        idx_lam = "void f() { h[0] { val iv = 1 } }"
+        self.assertEqual(SAST.extract_assignments(idx_lam, skip_nested_types=True), [])
+
+        # Case label with ternary `:` and nested annotation / function return types.
+        self.assertEqual(
+            [a.target for a in SAST.extract_assignments("switch (k) { case true ? 1 : 2: byte[] a = {1,2}; }")],
+            ["a"],
+        )
+        kt_ann_fn = "fun f(x: String): @Ann(a = B(1)) String = x\n"
+        self.assertIsNotNone(SAST.extract_method_body(kt_ann_fn, kt_ann_fn.index("f("), allow_expression_body=True))
+        kt_fn_ret = "fun f(x: String): (Int) -> String = { x }\n"
+        self.assertIsNotNone(SAST.extract_method_body(kt_fn_ret, kt_fn_ret.index("f("), allow_expression_body=True))
+        self.assertEqual(SAST._parse_assignment_lhs("@Ann(inner = Inner(1)) byte[] iv"), ("iv", True))
+        self.assertEqual(SAST._parse_assignment_lhs("@Ann(inner = Inner(1)) val iv"), ("iv", True))
+
+        # Call-arg lambdas inside switch/when do not leak when skip_nested_types=True.
+        sw_arg = "void f(int k) { switch (k) { case 1: run(() -> { int leaked = 1; }); break; } }"
+        self.assertEqual(SAST.extract_assignments(sw_arg, skip_nested_types=True), [])
+
+        # Generic multi-declarator and wildcard/inner-class array initializers.
+        gen_multi = SAST.extract_assignments("Map<String, Integer> m2 = wrap(x), m3 = wrap(y);")
+        self.assertEqual([(a.target, a.expr) for a in gen_multi], [("m2", "wrap(x)"), ("m3", "wrap(y)")])
+        self.assertTrue(SAST._ends_with_new_array("new Map.Entry<?, ?>[]"))
+        self.assertTrue(SAST._ends_with_new_array("new Outer$Inner[]"))
+        self.assertFalse(SAST._ends_with_new_array("handlers[0]"))
+
+        # Indexed trailing lambda with body statement is skipped; Kotlin advanced return types parse.
+        self.assertEqual(
+            SAST.extract_assignments("void f() { handlers[0] { return false } }", skip_nested_types=True),
+            [],
+        )
+        for sig in (
+            "fun f(): suspend () -> Unit = { }\n",
+            "fun f(): ((Int) -> Unit)? = null\n",
+            "fun f(): String.() -> Unit = { }\n",
+            "fun f(): () -> () -> Unit = { { } }\n",
+        ):
+            self.assertIsNotNone(SAST.extract_method_body(sig, sig.index("f("), allow_expression_body=True), sig)
+
+        # Braceless conditional chained assignment scopes both targets to the statement end.
+        braceless_chain = SAST.extract_assignments("if (flag) a = b = rnd;\nint after = 1;\n")
+        by_t = {a.target: a for a in braceless_chain}
+        self.assertEqual((by_t["a"].depth, by_t["b"].depth), (1, 1))
+        self.assertEqual(by_t["a"].scope_end, by_t["b"].scope_end)
+        self.assertGreater(by_t["a"].scope_end, 0)
+
+        # Multiline braceless headers, nested headers, do, and multi-decl bare head preserve scope.
+        ml_br = SAST.extract_assignments("if (flag)\n    iv = rnd;\nelse\n    iv = rnd2;\n")
+        self.assertTrue(all(a.depth == 1 and a.scope_end == a.end for a in ml_br))
+        nested_br = SAST.extract_assignments("if (a) if (b) iv = rnd;\ndo iv = rnd2; while (flag);\n")
+        self.assertEqual([a.depth for a in nested_br], [2, 1])
+        comma_decl = SAST.extract_assignments("byte[] tmp, iv = {1, 2, 3};\n")
+        self.assertEqual(len(comma_decl), 1)
+        self.assertTrue(comma_decl[0].is_declaration)
+        self.assertIn("byte[]", comma_decl[0].lhs_text)
+
+        # Advanced Kotlin annotated/nullable suspend return types, generic $, @, *, and return new array.
+        for sig in (
+            "fun verify(h: String, s: SSLSession): @A () -> Unit = { true }\n",
+            "fun verify(h: String, s: SSLSession): (suspend () -> Unit)? = { true }\n",
+        ):
+            self.assertIsNotNone(SAST.extract_method_body(sig, sig.index("verify("), allow_expression_body=True), sig)
+        self.assertTrue(SAST._is_kt_return_type(": (Int) -> (suspend () -> Unit)?"))
+        for arr_hdr in (
+            "return new byte[]",
+            "yield new byte[]",
+            "else new byte[]",
+            "throw new RuntimeException[]",
+            "return new @Nullable byte[]",
+        ):
+            self.assertTrue(SAST._ends_with_new_array(arr_hdr), arr_hdr)
+        gen_dollar = SAST.extract_assignments("Map<Outer$Inner, String> a = m1, b = m2;\n")
+        self.assertEqual([(a.target, a.expr) for a in gen_dollar], [("a", "m1"), ("b", "m2")])
+        gen_star = SAST.extract_assignments("Map<*, String> a = m1, b = m2;\n")
+        self.assertEqual([(a.target, a.expr) for a in gen_star], [("a", "m1"), ("b", "m2")])
+        gen_ann = SAST.extract_assignments("Map<String, @Ann(from = 0, to = 10) Integer> m1, m2 = make();\n")
+        self.assertEqual([(a.target, a.expr) for a in gen_ann], [("m2", "make()")])
+        self.assertTrue(SAST._is_kt_return_type(": suspend\n() -> Unit"))
+        self.assertTrue(SAST._is_kt_return_type(": Map<String, (Int) -> Unit>.(String) -> Unit"))
+        self.assertFalse(SAST._is_kt_return_type(": a b c"))
+
+    def test_extract_assignments_flushes_for_header_init_and_update(self):
+        """``for (Type v = init; cond; v = upd)`` headers yield their assignments.
+
+        The initialization and update sections are flushed when the header's
+        closing paren is reached, restoring recall the old fixed-window regex
+        had (e.g. ``CRYPTO-STATICIV`` against a for-header IV declaration).
+        """
+        from lib import static_ast as SAST
+
+        for_header = (
+            "class T {\n"
+            "    byte[] go() {\n"
+            "        for (byte[] iv = {0,1,2,3,4,5,6,7}; iv != null; iv = grow(iv)) {\n"
+            "            new javax.crypto.spec.IvParameterSpec(iv);\n"
+            "        }\n"
+            "        return null;\n"
+            "    }\n"
+            "}\n"
+        )
+        assigns = SAST.extract_assignments(for_header)
+        self.assertEqual(
+            [(a.target, a.expr, a.is_declaration) for a in assigns],
+            [("iv", "{0,1,2,3,4,5,6,7}", True), ("iv", "grow(iv)", False)],
+        )
+
+        # Multi-declaration init keeps the declarator inheritance; enhanced-for
+        # and empty headers record nothing (no assignment operator present).
+        multi = SAST.extract_assignments(
+            "class T { void f() { for (int i = 0, j = list.size(); i < j; i++) { use(i); } } }"
+        )
+        self.assertEqual(
+            [(a.target, a.is_declaration) for a in multi], [("i", True), ("j", True)]
+        )
+        self.assertEqual(
+            SAST.extract_assignments("class T { void f() { for (String s : list) { use(s); } } }"), []
+        )
+        self.assertEqual(SAST.extract_assignments("class T { void f() { for (;;) { break; } } }"), [])
+
+        # Only ``for`` headers are unwound: while/if headers, call arguments
+        # and identifiers ending in ``for`` are not, and a braceless body
+        # statement is still recorded exactly once.
+        self.assertEqual(
+            [a.target for a in SAST.extract_assignments("class T { void f() { while (go()) { int k = 1; } } }")],
+            ["k"],
+        )
+        self.assertEqual(
+            [a.target for a in SAST.extract_assignments("class T { void f() { perform(x); int k = 1; } }")],
+            ["k"],
+        )
+        braceless = SAST.extract_assignments("class T { void f() { for (int i = 0; i < n; i++) x = arr[i]; } }")
+        self.assertEqual([(a.target, a.is_declaration) for a in braceless], [("i", True), ("x", False)])
+
+        # A header inside an anonymous-class body is recorded when nested
+        # bodies are scanned and suppressed under skip_nested_types.
+        nested = (
+            "class T { void f() {\n"
+            "  Runnable r = new Runnable() {\n"
+            "    public void run() { for (int i = 0; i < 2; i++) { step(i); } }\n"
+            "  };\n"
+            "} }\n"
+        )
+        self.assertEqual([a.target for a in SAST.extract_assignments(nested)], ["r", "i"])
+        self.assertEqual(SAST.extract_assignments(nested, skip_nested_types=True), [])
+
+        # Adversarial header shapes must never mint truncated/garbage
+        # assignments: nested call arguments and nested for-loops flush their
+        # own sections, and a braced body inside a header (anon class / lambda)
+        # degrades to no header flush at worst — every recorded expression
+        # keeps balanced delimiters.
+        nested_calls = SAST.extract_assignments(
+            "class T { void f() { for (X v = f(a, b); v != null; v = g(v)) { use(v); } } }"
+        )
+        self.assertEqual([(a.target, a.expr) for a in nested_calls], [("v", "f(a, b)"), ("v", "g(v)")])
+        nested_for = SAST.extract_assignments(
+            "class T { void f() {"
+            " for (int i = 0; i < n; i++) { for (int j = 0; j < m; j++) { use(i, j); } } } }"
+        )
+        self.assertEqual([(a.target, a.expr) for a in nested_for], [("i", "0"), ("j", "0")])
+        for hostile in (
+            "class T { void f() {"
+            " for (X y = new Runnable() { int q = 1; }; cond; upd) { step(); } } }",
+            "class T { void f() {"
+            " for (Runnable r = () -> { foo(); }; c; u) { step(); } } }",
+        ):
+            for a in SAST.extract_assignments(hostile):
+                for open_ch, close_ch in (("{", "}"), ("(", ")")):
+                    self.assertEqual(
+                        a.expr.count(open_ch), a.expr.count(close_ch),
+                        f"unbalanced {open_ch}{close_ch} in {a.expr!r}",
+                    )
+
+        # for-header declarations must be scoped to their loop body (braced,
+        # braceless, and else/try continuations), never leaking past the loop.
+        for_braced = "void f() { for (byte[] iv = {1,2,3}; ok(); i++) { use(iv); } use(iv); }"
+        fb_assigns = SAST.extract_assignments(for_braced)
+        self.assertEqual(len(fb_assigns), 1)
+        self.assertEqual(fb_assigns[0].scope_end, for_braced.index("} use(iv)"))
+
+        for_braceless = "void f() { for (byte[] iv = {1,2,3}; ok(); i++) use(iv); use(iv); }"
+        fbl_assigns = SAST.extract_assignments(for_braceless)
+        self.assertEqual(len(fbl_assigns), 1)
+        self.assertEqual(fbl_assigns[0].scope_end, for_braceless.index("; use(iv)"))
+
+        for_if_else = (
+            "void f() { for (byte[] iv = {1,2,3}; ok(); i++) "
+            "if (c) { a(); } else { b(); } use(iv); }"
+        )
+        fie_assigns = SAST.extract_assignments(for_if_else)
+        self.assertEqual(len(fie_assigns), 1)
+        self.assertEqual(fie_assigns[0].scope_end, for_if_else.index("} use(iv)"))
+
+        for_arg_anon = (
+            "void f() { for (byte[] iv = {1,2,3}; ok(); i++) "
+            "foo(new Runnable() { public void run() {} }, iv); use(iv); }"
+        )
+        faa_assigns = SAST.extract_assignments(for_arg_anon)
+        self.assertEqual(len(faa_assigns), 1)
+        self.assertEqual(faa_assigns[0].scope_end, for_arg_anon.index("; use(iv)"))
+
+        # Nested Kotlin generic arrow return type must not drop angle depth on `->`.
+        kt_gen_arrow = "fun verify(h: String, s: SSLSession): Map<String, (Int) -> @Ann(a = 1) Boolean> = true\n"
+        self.assertIsNotNone(
+            SAST.extract_method_body(kt_gen_arrow, kt_gen_arrow.index("verify("), allow_expression_body=True)
+        )

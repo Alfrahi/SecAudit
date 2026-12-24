@@ -14,12 +14,15 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 from . import secrets
 
+from . import static_ast as SAST
+from .static_ast import _strip_annotations_balanced
 from .static_common import (
     _AUTOFILL_CREDENTIAL_RE,
     _AUTOFILL_TRANSIENT_RE,
     _CODE_PIN_LITERAL_RE,
     _INPUT_SENSITIVE_RE,
     _JavaKotlinContextIndex,
+    _blank_comments_and_strings,
     _effective_cfg,
     _evidence_locations_cap,
     _extract_java_kotlin_context,
@@ -139,6 +142,1102 @@ def _worst_confidence(values: list[str | None], default: str) -> str:
         return default if default in _CONFIDENCE_RANK else "potential"
     weakest = min(ranks)
     return next(name for name, rank in _CONFIDENCE_RANK.items() if rank == weakest)
+
+
+_TRUST_THROW_RE = re.compile(r'\bthrow\s+')
+_TRUST_DELEGATE_RE = re.compile(r'(?:([A-Za-z_][A-Za-z0-9_]*)|[)\]>])\s*(?:\?\.|\.)\s*checkServerTrusted\s*\(')
+_TRUST_DECL_PREFIX_RE = re.compile(
+    r'(?:\b(?:public|private|protected|internal|override|open|final|synchronized|abstract|static|void|fun)\b|@[\w.]+)'
+    r'[^;{}()]*$'
+)
+_TRUST_EXPR_PREFIX_RE = re.compile(r'(?:&&|\|\||[=(,!?:\[\]])\s*$')
+_CATCH_HEAD_RE = re.compile(r'^(?:\}\s*)?catch\s*\(')
+_BARE_CATCH_RE = re.compile(r'^(?:\}\s*)?catch$')
+_FINALLY_HEAD_RE = re.compile(r'^(?:\}\s*)?finally\b')
+_TRY_WITH_RESOURCES_END_RE = re.compile(r'(?:^|[\s}=(;])try\s*\(')
+_PENDING_TRY_RE = re.compile(r'^(?:\}\s*)?(?:(?:(?:final\s+)?[A-Za-z_][A-Za-z0-9_]*|(?:val|var)\s+[A-Za-z_][A-Za-z0-9_]*)\s*=\s*|return\s+|else\s+)?try$')
+_CTRL_HEADER_RE = re.compile(r'^(?:\}\s*)?(?:else\s+)?(?:if|for|while)\s*\(')
+_ELSE_PREFIX_RE = re.compile(r'^(?:\}\s*)?else\b')
+_RETURN_STMT_RE = re.compile(r'\breturn(?:@[A-Za-z_][A-Za-z0-9_]*)?\b')
+_PURE_RETURN_RE = re.compile(r'^return\s*;?$')
+_LABEL_HEADER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*\s*:')
+_NON_LABEL_HEADER_RE = re.compile(
+    r'^(?:case|default|else|if|for|while|do|try|catch|finally|switch|when)\b'
+)
+_DEFAULT_BRANCH_HEAD_RE = re.compile(r'^(?:default|else)\s*(?:->|:)\s*$')
+_DEFAULT_BRANCH_INLINE_RE = re.compile(r'^(?:default|else)\s*(?:->|:)\s*(.+)$')
+_CASE_LABEL_ONLY_RE = re.compile(r'^case\b[^:]*:\s*$')
+_CASE_INLINE_RE = re.compile(r'^case\b[^:]*:(.+)$')
+_BARE_RETURN_RE = re.compile(r'^return(?:@[A-Za-z_][A-Za-z0-9_]*)?$')
+_HV_JAVA_STRING_PARAM_RE = re.compile(
+    r'^(?:(?:final|@[\w.]+(?:\([^()]*\))?)\s+)*(?:java\.lang\.)?String\s+[A-Za-z_][A-Za-z0-9_]*$'
+)
+_HV_KT_STRING_PARAM_RE = re.compile(
+    r'^(?:@[\w.]+(?::[\w.]+)?(?:\([^()]*\))?\s+)*[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:java\.lang\.)?String\??$'
+)
+_HV_JAVA_SESSION_PARAM_RE = re.compile(
+    r'^(?:(?:final|@[\w.]+(?:\([^()]*\))?)\s+)*(?:javax\.net\.ssl\.)?SSLSession\s+[A-Za-z_][A-Za-z0-9_]*$'
+)
+_HV_KT_SESSION_PARAM_RE = re.compile(
+    r'^(?:@[\w.]+(?::[\w.]+)?(?:\([^()]*\))?\s+)*[A-Za-z_][A-Za-z0-9_]*\s*:\s*(?:javax\.net\.ssl\.)?SSLSession\??$'
+)
+_STATIC_BYTE_ARRAY_INIT_RE = re.compile(r'^(?:new\s+byte\s*\[\s*\]\s*)?\{([^}]*)\}$')
+_NEW_BYTE_ARRAY_INIT_RE = re.compile(r'^new\s+byte\s*\[\s*\]\s*\{([^}]*)\}$')
+_BYTE_ARRAY_TYPE_RE = re.compile(r'\bbyte\s*(?:\[\s*\]|[A-Za-z_][A-Za-z0-9_]*\s*\[\s*\])')
+_BYTE_CAST_PREFIX_RE = re.compile(r'^\(\s*byte\s*\[\s*\]\s*\)\s*')
+_SIMPLE_IDENT_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+_JAVA_TYPE_CHARS_RE = re.compile(r'^[A-Za-z_$][A-Za-z0-9_$.<>\[\]?,\s]*$')
+_KT_TYPED_PARAM_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^:\s]')
+
+
+def _strip_trailing_brackets(text: str) -> str:
+    """Linearly strip trailing ``[]`` pairs (with optional whitespace)."""
+    i = len(text)
+    while i > 0:
+        while i > 0 and text[i - 1].isspace():
+            i -= 1
+        if i <= 0 or text[i - 1] != "]":
+            break
+        j = i - 1
+        while j > 0 and text[j - 1].isspace():
+            j -= 1
+        if j <= 0 or text[j - 1] != "[":
+            break
+        i = j - 1
+    return text[:i].rstrip()
+
+
+def _is_java_typed_param(param: str) -> bool:
+    """Linear check for a Java typed parameter declaration (no regex backtracking)."""
+    clean = _strip_annotations_balanced(_blank_comments_and_strings(param)).strip()
+    if not clean:
+        return False
+    clean = _strip_trailing_brackets(clean)
+    if "..." in clean:
+        type_part, name = clean.rsplit("...", 1)
+        type_part, name = type_part.strip(), name.strip()
+        if ".." in type_part or type_part.endswith("."):
+            return False
+    else:
+        parts = clean.rsplit(None, 1)
+        if len(parts) != 2:
+            return False
+        type_part, name = parts[0].strip(), parts[1].strip()
+    return bool(_SIMPLE_IDENT_RE.match(name) and _JAVA_TYPE_CHARS_RE.match(type_part))
+
+
+def _collapse_ws(text: str) -> str:
+    return re.sub(r'\s+', ' ', text).strip()
+
+
+def _strip_outer_parens(expr: str) -> str:
+    s = expr.strip()
+    while s.startswith("(") and s.endswith(")"):
+        span = SAST.extract_balanced_paren(s, 0, preblanked=s)
+        if span is None or span.close_pos != len(s) - 1:
+            break
+        s = s[1:-1].strip()
+    return s
+
+
+def _is_try_header(header: str) -> bool:
+    """True when ``header`` immediately before ``{`` opens a try or try-with-resources block."""
+    h = header.strip()
+    if not h:
+        return False
+    if re.search(r'(?:^|[\s}=(;])try$', h):
+        return True
+    m_res = _TRY_WITH_RESOURCES_END_RE.search(h)
+    if m_res:
+        open_p = m_res.end() - 1
+        p_span = SAST.extract_balanced_paren(h, open_p, preblanked=h)
+        if p_span is not None and p_span.close_pos == len(h) - 1:
+            return True
+    return False
+
+
+def _is_pending_block_header(seg_text: str) -> bool:
+    """True when ``seg_text`` is a control/clause header whose ``{`` may sit on the next line."""
+    s = seg_text.strip()
+    if not s:
+        return False
+    if _BARE_CATCH_RE.match(s) or _PENDING_TRY_RE.match(s) or s == "finally":
+        return True
+    if _CATCH_HEAD_RE.match(s):
+        open_p = s.find("(")
+        span = SAST.extract_balanced_paren(s, open_p, preblanked=s)
+        return span is not None and span.close_pos == len(s) - 1
+    if _is_try_header(s) or SAST._is_switch_when_header(s):
+        return True
+    return False
+
+
+def _strip_inline_arg_lambdas(seg: str, *, in_switch_or_when: bool = False) -> str:
+    """Blank expression lambdas inside call parens or variable assignments (``x -> call(x)``)."""
+    if "->" not in seg:
+        return seg
+    chars = list(seg)
+    n = len(chars)
+    paren = 0
+    i = 0
+    while i < n:
+        ch = chars[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "-" and i + 1 < n and chars[i + 1] == ">":
+            if paren > 0:
+                target_paren = paren
+                brace = 0
+                j = i + 2
+                while j < n:
+                    cj = chars[j]
+                    if cj == "{":
+                        brace += 1
+                    elif cj == "}" and brace > 0:
+                        brace -= 1
+                    elif cj == "(":
+                        paren += 1
+                    elif cj == ")":
+                        if paren == target_paren and brace == 0:
+                            paren -= 1
+                            break
+                        if paren > 0:
+                            paren -= 1
+                    elif cj == "," and paren == target_paren and brace == 0:
+                        break
+                    chars[j] = " "
+                    j += 1
+                i = j + 1
+                continue
+            prefix = seg[:i]
+            clause_start = max(
+                prefix.rfind(";") + 1,
+                prefix.rfind("{") + 1,
+                prefix.rfind("}") + 1,
+                prefix.rfind("\n") + 1,
+            )
+            raw_clause = prefix[clause_start:]
+            arrow_in_clause = raw_clause.rfind("->")
+            if arrow_in_clause != -1:
+                raw_clause = raw_clause[arrow_in_clause + 2:]
+            clause = SAST._strip_case_label_prefix(raw_clause.lstrip())
+            has_case_label = clause != raw_clause.lstrip()
+            has_assign_or_ret = bool(re.search(r'(?<![=!<>])=(?![=>])|\breturn\b', clause))
+            is_kt_lambda_head = (
+                clause_start > 0
+                and prefix[clause_start - 1] == "{"
+                and not in_switch_or_when
+                and not re.search(r'\b(?:val|var|fun)\b', clause)
+            )
+            is_kt_func_type = (
+                not has_case_label
+                and not has_assign_or_ret
+                and not is_kt_lambda_head
+                and not clause.lstrip().startswith(":")
+                and bool(re.search(r'[A-Za-z_0-9)\]]\s*:', clause))
+                and "?" not in clause
+            )
+            is_switch_branch = in_switch_or_when and not has_assign_or_ret and arrow_in_clause == -1
+            is_case_arrow = bool(
+                re.search(r'(?:^|[\s{;])(?:case\b|default\b)', clause)
+            )
+            if not is_switch_branch and not is_case_arrow and not is_kt_func_type:
+                j = i + 2
+                seen_token = False
+                l_paren = l_bracket = 0
+                while j < n:
+                    cj = chars[j]
+                    if cj in (";", "}") and l_paren == 0 and l_bracket == 0:
+                        break
+                    if cj == "(":
+                        l_paren += 1
+                    elif cj == ")" and l_paren > 0:
+                        l_paren -= 1
+                    elif cj == "[":
+                        l_bracket += 1
+                    elif cj == "]" and l_bracket > 0:
+                        l_bracket -= 1
+                    elif cj == "\n" and l_paren == 0 and l_bracket == 0:
+                        if seen_token:
+                            prev_tail = SAST._bounded_line_tail(seg, i + 2, j)
+                            if (
+                                prev_tail
+                                and not SAST._CONTINUATION_END_RE.search(prev_tail)
+                                and not SAST._next_line_starts_continuation(seg, j, n)
+                            ):
+                                break
+                        j += 1
+                        continue
+                    if not cj.isspace():
+                        seen_token = True
+                    if cj != "\n":
+                        chars[j] = " "
+                    j += 1
+                i = j
+                continue
+        i += 1
+    return "".join(chars)
+
+
+def _is_check_server_trusted_decl(blanked: str, name_start: int, params: list[str] | None) -> bool:
+    """True when ``checkServerTrusted(`` sits at a method declaration site."""
+    line_start = blanked.rfind("\n", 0, name_start) + 1
+    stmt_cut = max(
+        0,
+        name_start - 400,
+        line_start,
+        blanked.rfind(";", max(0, name_start - 400), name_start) + 1,
+        blanked.rfind("{", max(0, name_start - 400), name_start) + 1,
+        blanked.rfind("}", max(0, name_start - 400), name_start) + 1,
+    )
+    prefix = blanked[stmt_cut:name_start].rstrip()
+    if _TRUST_EXPR_PREFIX_RE.search(prefix):
+        return False
+    if prefix and not _TRUST_DECL_PREFIX_RE.search(prefix):
+        return False
+    if params:
+        if not all(
+            _is_java_typed_param(p)
+            or _KT_TYPED_PARAM_RE.match(_strip_annotations_balanced(_blank_comments_and_strings(p)).strip())
+            for p in params
+        ):
+            return False
+    return bool(prefix or params)
+
+
+def _block_has_direct_throw_or_delegate(
+    blanked: str,
+    seg_start: int,
+    seg_end: int,
+    arity: int,
+    *,
+    in_switch_or_when: bool = False,
+) -> bool:
+    """True when a straight-line segment throws or delegates checkServerTrusted."""
+    seg = _strip_inline_arg_lambdas(blanked[seg_start:seg_end], in_switch_or_when=in_switch_or_when)
+    if _TRUST_THROW_RE.search(seg):
+        return True
+    for dm in _TRUST_DELEGATE_RE.finditer(seg):
+        recv = dm.group(1) or ""
+        open_p = seg_start + dm.end() - 1
+        if recv == "this":
+            p_span = SAST.extract_balanced_paren(blanked, open_p, preblanked=blanked)
+            if p_span is not None and p_span.close_pos != -1:
+                inner = blanked[p_span.open_pos + 1:p_span.close_pos].strip()
+                call_arity = 0 if not inner else len(_split_top_level_args(inner))
+                if call_arity == arity:
+                    continue
+        return True
+    return False
+
+
+def _starts_with_ctrl_header(text: str) -> bool:
+    s = text.strip()
+    return bool(_CTRL_HEADER_RE.match(s) or _ELSE_PREFIX_RE.match(s))
+
+
+def _split_straight_stmts(seg: str) -> list[str]:
+    """Split straight-line ``seg`` into top-level statements (paren/bracket-aware)."""
+    n = len(seg)
+    paren = bracket = 0
+    stmt_lo = 0
+    stmts: list[str] = []
+    i = 0
+    while i < n:
+        ch = seg[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == ";" and paren == 0 and bracket == 0:
+            stmts.append(seg[stmt_lo:i])
+            stmt_lo = i + 1
+        elif ch == "\n" and paren == 0 and bracket == 0:
+            cur_s = seg[stmt_lo:i].strip()
+            if (
+                cur_s
+                and not SAST._is_pending_braceless_header(cur_s)
+                and not SAST._CONTINUATION_END_RE.search(SAST._bounded_line_tail(seg, stmt_lo, i))
+                and not SAST._next_line_starts_continuation(seg, i, n)
+            ):
+                stmts.append(seg[stmt_lo:i])
+                stmt_lo = i + 1
+        i += 1
+    if stmt_lo < n:
+        stmts.append(seg[stmt_lo:n])
+    return stmts
+
+
+def _has_unconditional_return(seg: str) -> bool:
+    """True when straight-line ``seg`` contains an unconditional ``return`` statement."""
+    if "return" not in seg:
+        return False
+    stmts = _split_straight_stmts(seg)
+    pending_ctrl = False
+    for raw_stmt in stmts:
+        s = raw_stmt.strip()
+        if not s:
+            continue
+        rem, stripped_count = SAST._strip_braceless_ctrl_prefixes(s)
+        had_cond = stripped_count > 0
+        if not rem:
+            if had_cond:
+                pending_ctrl = True
+            continue
+        if _RETURN_STMT_RE.search(rem):
+            if not pending_ctrl and not had_cond:
+                return True
+        pending_ctrl = False
+    return False
+
+
+def _scan_switch_seg_returns(seg: str) -> tuple[bool, bool]:
+    """Inspect straight-line ``switch``/``when`` items -> ``(has_default_ret, has_non_ret)``."""
+    has_def_ret = False
+    has_non_ret = False
+    for raw_stmt in _split_straight_stmts(seg):
+        s = raw_stmt.strip()
+        if not s or _DEFAULT_BRANCH_HEAD_RE.match(s) or _CASE_LABEL_ONLY_RE.match(s):
+            continue
+        m_def = _DEFAULT_BRANCH_INLINE_RE.match(s)
+        if m_def:
+            if _has_unconditional_return(m_def.group(1)):
+                has_def_ret = True
+            else:
+                has_non_ret = True
+            continue
+        m_case = _CASE_INLINE_RE.match(s)
+        if m_case:
+            body_part = m_case.group(1).strip()
+            while body_part:
+                m_chained = _CASE_INLINE_RE.match(body_part)
+                if not m_chained:
+                    break
+                body_part = m_chained.group(1).strip()
+            if body_part and not _CASE_LABEL_ONLY_RE.match(body_part):
+                if not _has_unconditional_return(body_part):
+                    has_non_ret = True
+            continue
+        arrow = s.find("->")
+        if arrow != -1:
+            rhs = s[arrow + 2:].strip()
+            if rhs and not _has_unconditional_return(rhs):
+                has_non_ret = True
+            continue
+        if not _has_unconditional_return(s):
+            has_non_ret = True
+    return has_def_ret, has_non_ret
+
+
+def _check_server_trusted_is_unsafe(
+    blanked: str,
+    body_start: int,
+    body_end: int,
+    arity: int,
+) -> bool:
+    """Return True when a checkServerTrusted body neither throws nor cleanly delegates.
+
+    Walks the complete balanced body iteratively, skipping nested classes,
+    anonymous classes, and lambdas (including callbacks passed inside call
+    parentheses). A ``throw`` or validator delegation inside a ``try`` block
+    counts as effective only when every attached ``catch`` clause also throws
+    or cleanly delegates (``try-finally`` without ``catch`` preserves
+    propagation). ``switch``/``when`` arrow branches remain executable.
+    """
+    # Each frame: [kind, has_effective, skip_nested, pending_try, try_has_effective, seg_start, paren_base, uncond_return, try_has_return, is_cond, extra]
+    frames: list[list] = [["root", False, False, None, False, body_start, 0, False, False, False, None]]
+    stmt_start = body_start
+    paren = 0
+    bracket = 0
+
+    def _flush_pending_try(frame: list) -> None:
+        if frame[3] is not None:
+            if frame[3] is False:
+                if frame[4]:
+                    frame[1] = True
+                if frame[8]:
+                    frame[7] = True
+            frame[3] = None
+            frame[4] = False
+            frame[8] = False
+            if frame[0] == "finally":
+                frame[10] = False
+
+    def _scan_seg(frame: list, end_pos: int) -> None:
+        if frame[2]:
+            return
+        in_finally = frame[0] == "finally" or any(f[0] == "finally" for f in frames)
+        if frame[0] == "finally" or (
+            frame[0] in ("try", "catch", "block") and in_finally
+        ):
+            seg = _strip_inline_arg_lambdas(
+                blanked[frame[5]:end_pos], in_switch_or_when=False,
+            )
+            if _has_unconditional_return(seg):
+                frame[7] = True
+        elif frame[0] == "switch" and in_finally and isinstance(frame[10], list):
+            seg = _strip_inline_arg_lambdas(
+                blanked[frame[5]:end_pos], in_switch_or_when=True,
+            )
+            def_ret, non_ret = _scan_switch_seg_returns(seg)
+            if def_ret:
+                frame[10][0] = True
+            if non_ret:
+                frame[10][1] = True
+        if _block_has_direct_throw_or_delegate(
+            blanked, frame[5], end_pos, arity, in_switch_or_when=(frame[0] == "switch"),
+        ):
+            frame[1] = True
+        frame[5] = end_pos
+
+    i = body_start
+    while i < body_end:
+        ch = blanked[i]
+        p_base = int(frames[-1][6])
+        if ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == "{" and bracket == 0:
+            if len(frames) >= SAST.DEFAULT_MAX_DEPTH:
+                return False
+            parent = frames[-1]
+            in_switch = parent[0] == "switch"
+            header = blanked[max(stmt_start, i - 400):i].strip()
+            if paren > p_base:
+                # Brace opened inside call arguments (anonymous class, object
+                # expression, or lambda argument): always skip its body.
+                _scan_seg(parent, max(parent[5], i))
+                parent[5] = i + 1
+                frames.append(["nested", False, True, None, False, i + 1, paren, False, False, False, None])
+                stmt_start = i + 1
+                i += 1
+                continue
+            _scan_seg(parent, max(parent[5], stmt_start))
+            parent[5] = i + 1
+            if parent[2]:
+                frames.append(["nested", False, True, None, False, i + 1, paren, False, False, False, None])
+            elif _CATCH_HEAD_RE.match(header):
+                frames.append(["catch", False, False, None, False, i + 1, paren, False, False, False, None])
+            elif _FINALLY_HEAD_RE.match(header):
+                frames.append(["finally", False, False, None, False, i + 1, paren, False, False, False, False])
+            elif _is_try_header(header):
+                _flush_pending_try(parent)
+                frames.append(["try", False, False, None, False, i + 1, paren, False, False, _starts_with_ctrl_header(header), i + 1])
+            elif SAST._is_switch_when_header(header):
+                _flush_pending_try(parent)
+                frames.append(["switch", False, False, None, False, i + 1, paren, False, False, _starts_with_ctrl_header(header), [False, False]])
+            elif SAST._is_nested_type_or_lambda_open(
+                blanked, stmt_start, i, in_switch_or_when=in_switch,
+            ):
+                _flush_pending_try(parent)
+                frames.append(["nested", False, True, None, False, i + 1, paren, False, False, False, None])
+            else:
+                _flush_pending_try(parent)
+                is_label = (
+                    bool(_LABEL_HEADER_RE.fullmatch(header))
+                    and not _NON_LABEL_HEADER_RE.match(header)
+                )
+                is_uncond_block = (
+                    not in_switch
+                    and (not header or header.startswith("synchronized") or is_label)
+                )
+                blk_extra = bool(_DEFAULT_BRANCH_HEAD_RE.match(header)) if in_switch else None
+                frames.append(["block", False, False, None, False, i + 1, paren, False, False, not is_uncond_block, blk_extra])
+            stmt_start = i + 1
+        elif ch == "}" and bracket == 0:
+            if len(frames) <= 1:
+                break
+            cur = frames.pop()
+            _scan_seg(cur, i)
+            _flush_pending_try(cur)
+            parent = frames[-1]
+            parent[5] = i + 1
+            kind, cur_eff, cur_ret = cur[0], bool(cur[1]), bool(cur[7])
+            if kind == "try":
+                parent[3] = False
+                parent[4] = cur_eff
+                parent[8] = cur_ret and not bool(cur[9])
+                if parent[0] == "finally":
+                    try_start = cur[10] if isinstance(cur[10], int) else i
+                    parent[10] = bool(_PURE_RETURN_RE.match(blanked[try_start:i].strip()))
+            elif kind == "catch":
+                if parent[3] is not None:
+                    if not cur_eff:
+                        parent[3] = True
+                    if not cur_ret and not (parent[0] == "finally" and bool(parent[10])):
+                        parent[8] = False
+                elif cur_eff:
+                    parent[1] = True
+            elif kind == "finally":
+                if cur_eff:
+                    parent[1] = True
+                elif cur_ret:
+                    # A `return` in `finally` suppresses exceptions thrown in `try`/`catch`.
+                    parent[4] = False
+                    parent[7] = True
+                _flush_pending_try(parent)
+            elif kind == "switch":
+                if cur_eff:
+                    parent[1] = True
+                if (
+                    isinstance(cur[10], list)
+                    and cur[10][0]
+                    and not cur[10][1]
+                    and not bool(cur[9])
+                ):
+                    parent[7] = True
+            elif kind == "block":
+                if cur_eff:
+                    parent[1] = True
+                if parent[0] == "switch" and isinstance(parent[10], list):
+                    if cur[10] is True:
+                        if cur_ret:
+                            parent[10][0] = True
+                        else:
+                            parent[10][1] = True
+                    elif not cur_ret:
+                        parent[10][1] = True
+                elif cur_ret and not bool(cur[9]):
+                    parent[7] = True
+            stmt_start = i + 1
+        elif ch == ";" and paren == p_base and bracket == 0:
+            cur = frames[-1]
+            if not cur[2] and cur[3] is not None:
+                _flush_pending_try(cur)
+            stmt_start = i + 1
+        elif ch == "\n" and paren == p_base and bracket == 0:
+            seg_text = blanked[stmt_start:i].strip()
+            keep_header = _is_pending_block_header(seg_text) or SAST._is_pending_braceless_header(seg_text)
+            if seg_text and not _awaits_try_continuation(blanked, i, body_end):
+                cur = frames[-1]
+                if (
+                    not cur[2]
+                    and cur[3] is not None
+                    and not _CATCH_HEAD_RE.match(seg_text)
+                    and not keep_header
+                    and not _FINALLY_HEAD_RE.match(seg_text)
+                ):
+                    _flush_pending_try(cur)
+            if not keep_header:
+                stmt_start = i + 1
+        i += 1
+
+    root = frames[0]
+    _scan_seg(root, body_end)
+    _flush_pending_try(root)
+    return not bool(root[1])
+
+
+def _awaits_try_continuation(blanked: str, nl_pos: int, limit: int) -> bool:
+    """True when the next non-blank token after ``nl_pos`` continues a try/catch chain."""
+    j = nl_pos + 1
+    while j < limit and blanked[j].isspace():
+        j += 1
+    rest = blanked[j:min(limit, j + 16)]
+    return rest.startswith(("catch", "finally"))
+
+
+def _eval_return_expr(
+    blanked: str,
+    ret_end: int,
+    limit: int,
+    *,
+    masked: str | None = None,
+) -> tuple[bool, int]:
+    """Return ``(is_literal_true, next_offset)`` for a ``return`` statement."""
+    tail_view = masked if masked is not None else blanked
+    paren = 0
+    bracket = 0
+    i = ret_end
+    while i < limit:
+        ch = blanked[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch in (";", "}") and paren == 0 and bracket == 0:
+            break
+        elif ch == "\n" and paren == 0 and bracket == 0:
+            prev_tail = SAST._bounded_line_tail(tail_view, ret_end, i)
+            if prev_tail and not SAST._CONTINUATION_END_RE.search(prev_tail) and not SAST._next_line_starts_continuation(blanked, i, limit):
+                break
+        i += 1
+    expr = _strip_outer_parens(blanked[ret_end:i])
+    return (expr == "true", i)
+
+
+def _hostname_body_returns_true(
+    blanked: str,
+    body_start: int,
+    body_end: int,
+    *,
+    masked: str | None = None,
+) -> bool:
+    """Return True when a HostnameVerifier body unconditionally returns ``true``.
+
+    Handles arbitrary body length and nesting depth iteratively while skipping
+    nested classes, anonymous classes, and lambdas (including callbacks passed
+    inside call parentheses). Guarded allowlists with ``return false`` or
+    ``throw`` stay silent; fail-open ``catch`` blocks that always return
+    ``true`` (with no rejecting return/throw inside the ``catch``) still fire.
+    """
+    tail_view = masked if masked is not None else blanked
+    # [kind, skip_nested, catch_has_true, catch_has_other, pending_ctrl, pending_return, paren_base, is_cond_block]
+    frames: list[list] = [["root", False, False, False, False, False, 0, False]]
+    has_any_true = False
+    has_other_ret_or_throw = False
+    has_catch_fail_open = False
+    stmt_start = body_start
+    paren = 0
+    bracket = 0
+
+    def _scan_returns(seg_start: int, seg_end: int, frame: list) -> None:
+        nonlocal has_any_true, has_other_ret_or_throw
+        if seg_start >= seg_end:
+            return
+        seg = _strip_inline_arg_lambdas(
+            blanked[seg_start:seg_end], in_switch_or_when=(frame[0] == "switch"),
+        )
+        seg_stripped = seg.strip()
+        if not seg_stripped:
+            return
+        frame_kind = frame[0]
+        is_cond = bool(frame[4])
+        if frame[5]:
+            # Continuation line for a bare `return` on the previous line.
+            frame[5] = False
+            frame[4] = False
+            is_true, _ = _eval_return_expr(blanked, seg_start, seg_end, masked=tail_view)
+            if is_true:
+                has_any_true = True
+                if not is_cond and (frame_kind == "catch" or (frame_kind == "block" and not frame[7])):
+                    frame[2] = True
+            else:
+                has_other_ret_or_throw = True
+                if frame_kind in ("catch", "block"):
+                    frame[3] = True
+            return
+        if _TRUST_THROW_RE.search(seg):
+            has_other_ret_or_throw = True
+            if frame_kind in ("catch", "block"):
+                frame[3] = True
+        rm = _RETURN_STMT_RE.search(seg)
+        if rm is None:
+            frame[4] = SAST._is_pending_braceless_header(seg_stripped)
+            return
+        trailing = seg[rm.end():].strip()
+        if not trailing and _BARE_RETURN_RE.match(seg[rm.start():].strip()):
+            if _starts_with_ctrl_header(seg_stripped):
+                frame[4] = True
+            frame[5] = True
+            return
+        inline_cond = _starts_with_ctrl_header(seg_stripped)
+        is_cond = is_cond or inline_cond
+        frame[4] = False
+        is_true, _ = _eval_return_expr(blanked, seg_start + rm.end(), seg_end, masked=tail_view)
+        if is_true:
+            has_any_true = True
+            if not is_cond and (frame_kind == "catch" or (frame_kind == "block" and not frame[7])):
+                frame[2] = True
+        else:
+            has_other_ret_or_throw = True
+            if frame_kind in ("catch", "block"):
+                frame[3] = True
+
+    i = body_start
+    while i < body_end:
+        ch = blanked[i]
+        p_base = int(frames[-1][6])
+        if ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == "{" and bracket == 0:
+            if len(frames) >= SAST.DEFAULT_MAX_DEPTH:
+                return False
+            parent = frames[-1]
+            in_switch = parent[0] == "switch"
+            header = blanked[max(stmt_start, i - 400):i].strip()
+            if paren > p_base:
+                if not parent[1]:
+                    _scan_returns(stmt_start, i, parent)
+                parent[4] = False
+                parent[5] = False
+                frames.append(["nested", True, False, False, False, False, paren, True])
+                stmt_start = i + 1
+                i += 1
+                continue
+            if not parent[1]:
+                _scan_returns(stmt_start, i, parent)
+            parent_pending_ctrl = bool(parent[4])
+            parent[4] = False
+            parent[5] = False
+            if parent[1]:
+                frames.append(["nested", True, False, False, False, False, paren, True])
+            elif _CATCH_HEAD_RE.match(header):
+                frames.append(["catch", False, False, False, False, False, paren, False])
+            elif SAST._is_switch_when_header(header):
+                frames.append(["switch", False, False, False, False, False, paren, True])
+            elif SAST._is_nested_type_or_lambda_open(
+                blanked, stmt_start, i, in_switch_or_when=in_switch,
+            ):
+                frames.append(["nested", True, False, False, False, False, paren, True])
+            else:
+                is_uncond = (
+                    not parent_pending_ctrl
+                    and not parent[7]
+                    and (not header or header.startswith("synchronized") or _is_try_header(header))
+                )
+                frames.append(["block", False, False, False, False, False, paren, not is_uncond])
+            stmt_start = i + 1
+        elif ch == "}" and bracket == 0:
+            if len(frames) <= 1:
+                break
+            cur = frames[-1]
+            if not cur[1]:
+                _scan_returns(stmt_start, i, cur)
+            popped = frames.pop()
+            if popped[0] == "catch":
+                if popped[2] and not popped[3]:
+                    has_catch_fail_open = True
+                if popped[3] and frames and frames[-1][0] in ("catch", "block"):
+                    frames[-1][3] = True
+            elif popped[0] == "block" and frames and frames[-1][0] in ("catch", "block"):
+                if popped[3]:
+                    frames[-1][3] = True
+                elif popped[2] and not popped[7] and not frames[-1][7]:
+                    frames[-1][2] = True
+            elif popped[0] == "switch" and popped[3] and frames and frames[-1][0] in ("catch", "block", "switch"):
+                frames[-1][3] = True
+            stmt_start = i + 1
+        elif ch == ";" and paren == p_base and bracket == 0:
+            cur = frames[-1]
+            if not cur[1]:
+                _scan_returns(stmt_start, i, cur)
+            stmt_start = i + 1
+        elif ch == "\n" and paren == p_base and bracket == 0:
+            cur = frames[-1]
+            if not cur[1]:
+                seg_text = blanked[stmt_start:i].strip()
+                keep_header = _is_pending_block_header(seg_text)
+                if keep_header:
+                    continue_scan = False
+                else:
+                    prev_tail = SAST._bounded_line_tail(tail_view, stmt_start, i)
+                    continue_scan = bool(
+                        prev_tail
+                        and not SAST._CONTINUATION_END_RE.search(prev_tail)
+                        and not SAST._next_line_starts_continuation(blanked, i, body_end)
+                    )
+                if continue_scan:
+                    _scan_returns(stmt_start, i, cur)
+                    stmt_start = i + 1
+        i += 1
+
+    if frames and not frames[-1][1]:
+        _scan_returns(stmt_start, body_end, frames[-1])
+    return has_catch_fail_open or (has_any_true and not has_other_ret_or_throw)
+
+
+def _is_hostname_verifier_params(params: list[str]) -> bool:
+    if len(params) != 2:
+        return False
+    p0 = _strip_annotations_balanced(_blank_comments_and_strings(params[0])).strip()
+    p1 = _strip_annotations_balanced(_blank_comments_and_strings(params[1])).strip()
+    p0_ok = bool(_HV_JAVA_STRING_PARAM_RE.match(p0) or _HV_KT_STRING_PARAM_RE.match(p0))
+    p1_ok = bool(_HV_JAVA_SESSION_PARAM_RE.match(p1) or _HV_KT_SESSION_PARAM_RE.match(p1))
+    return p0_ok and p1_ok
+
+
+def _is_net_hostname_match(
+    text: str,
+    comment_mask: str,
+    blanked: str,
+    m: re.Match,
+) -> bool:
+    """Validate a ``NET-HOSTNAME`` candidate match structurally."""
+    matched = m.group(0)
+    if re.match(r'^verify\s*\(', matched):
+        span = SAST.extract_method_body(
+            text, m.start(), premasked=comment_mask, preblanked=blanked, allow_expression_body=True,
+        )
+        if span is None or span.body_end == -1 or span.truncated or span.depth_exceeded:
+            return False
+        if span.params_start == -1 or span.params_end == -1:
+            return False
+        params = SAST.extract_param_list(
+            text, span.params_start - 1, premasked=comment_mask, preblanked=blanked,
+        )
+        if params is None or not _is_hostname_verifier_params(params):
+            return False
+        if span.is_expression_body:
+            return _strip_outer_parens(blanked[span.body_start:span.body_end]) == "true"
+        return _hostname_body_returns_true(blanked, span.body_start, span.body_end, masked=comment_mask)
+    if matched.endswith("{"):
+        b_span = SAST.extract_balanced_brace(text, m.end() - 1, preblanked=blanked)
+        if b_span is None or b_span.close_pos == -1 or b_span.truncated or b_span.depth_exceeded:
+            return False
+        return _hostname_body_returns_true(blanked, b_span.open_pos + 1, b_span.close_pos, masked=comment_mask)
+    return bool(blanked[m.start():m.end()].strip())
+
+
+def _is_static_byte_array_lit(expr: str, *, require_new_byte: bool = False) -> bool:
+    collapsed = _collapse_ws(expr)
+    pat = _NEW_BYTE_ARRAY_INIT_RE if require_new_byte else _STATIC_BYTE_ARRAY_INIT_RE
+    m_lit = pat.match(collapsed)
+    if not m_lit:
+        return False
+    return len(m_lit.group(1).strip()) >= 16
+
+
+def _is_static_byte_array_assignment(assign: SAST.Assignment) -> bool:
+    if assign.is_compound:
+        return False
+    if _BYTE_ARRAY_TYPE_RE.search(assign.lhs_text):
+        return _is_static_byte_array_lit(assign.expr, require_new_byte=False)
+    return _is_static_byte_array_lit(assign.expr, require_new_byte=True)
+
+
+def _param_names(params: list[str]) -> set[str]:
+    names: set[str] = set()
+    for p in params:
+        clean = _strip_annotations_balanced(_blank_comments_and_strings(p)).strip()
+        head = clean.split("=", 1)[0].strip()
+        if not head:
+            continue
+        name = ""
+        if ":" in head:
+            lhs = _strip_trailing_brackets(head.split(":", 1)[0].strip())
+            lhs_parts = lhs.split()
+            if lhs_parts:
+                name = lhs_parts[-1]
+        else:
+            trimmed = _strip_trailing_brackets(head)
+            parts = trimmed.split()
+            if parts:
+                name = parts[-1]
+        name = name.lstrip("*").strip()
+        if _SIMPLE_IDENT_RE.match(name):
+            names.add(name)
+    return names
+
+
+def _resolves_to_static_byte_array(
+    assigns: list[SAST.Assignment],
+    var_name: str,
+    *,
+    call_pos: int | None = None,
+) -> bool:
+    """Return True when ``var_name`` stays bound to a static byte[] literal.
+
+    A non-static reassignment clears the static status when it occurs at the
+    same or shallower block depth (unconditional relative to the static
+    declaration) OR when its enclosing block still covers ``call_pos`` (same
+    branch before the call).
+    """
+    is_static = False
+    static_depth = 0
+    seen = False
+    for a in assigns:
+        if a.target != var_name or a.is_compound:
+            continue
+        seen = True
+        if _is_static_byte_array_assignment(a):
+            is_static = True
+            static_depth = a.depth
+        elif is_static:
+            covers_call = (
+                call_pos is not None
+                and a.start < call_pos
+                and (a.scope_end == -1 or call_pos <= a.scope_end)
+            )
+            if a.depth == 0 or a.depth < static_depth or covers_call:
+                is_static = False
+    return seen and is_static
+
+
+def _is_static_iv_match(
+    text: str,
+    comment_mask: str,
+    blanked: str,
+    m: re.Match,
+    *,
+    scope_cache: dict[tuple[str, int, int], list[SAST.Assignment]] | None = None,
+    scope_index: SAST.ScopeIndex | None = None,
+) -> bool:
+    """Validate a ``CRYPTO-STATICIV`` call site structurally across method/class scope."""
+    matched = m.group(0)
+    is_iv_spec = matched.startswith("IvParameterSpec")
+    open_p = comment_mask.find("(", m.start(), m.end() + 1)
+    if open_p == -1:
+        return False
+    p_span = SAST.extract_balanced_paren(text, open_p, preblanked=blanked)
+    if p_span is None or p_span.close_pos == -1 or p_span.truncated or p_span.depth_exceeded:
+        return False
+    args = _split_top_level_args(comment_mask[p_span.open_pos + 1:p_span.close_pos])
+    if not args:
+        return False
+    first_arg = args[0].strip()
+    if is_iv_spec and _is_static_byte_array_lit(first_arg, require_new_byte=False):
+        return True
+    if "{" not in comment_mask:
+        return False
+    cand = _BYTE_CAST_PREFIX_RE.sub("", first_arg).strip()
+    explicit_this = cand.startswith("this.")
+    if explicit_this:
+        cand = cand[5:].strip()
+    if not _SIMPLE_IDENT_RE.match(cand):
+        return False
+
+    def _cached_assigns(kind: str, lo: int, hi: int) -> list[SAST.Assignment]:
+        if scope_cache is not None:
+            key = (kind, lo, hi)
+            cached = scope_cache.get(key)
+            if cached is not None:
+                return cached
+        res = SAST.extract_assignments(
+            text, lo, hi,
+            premasked=comment_mask, preblanked=blanked,
+            skip_nested_types=True, include_lines=False,
+        )
+        if scope_cache is not None:
+            scope_cache[(kind, lo, hi)] = res
+        return res
+
+    if scope_index is not None:
+        for ov_lo, ov_hi in scope_index.overflow_regions:
+            if ov_lo <= m.start() <= ov_hi:
+                return False
+
+    meth_chain = SAST.extract_enclosing_method_chain(
+        text, m.start(), premasked=comment_mask, preblanked=blanked, scope_index=scope_index,
+    )
+    if scope_index is not None:
+        cls_frames = [
+            (f.open_pos, f.open_pos + 1, f.close_pos)
+            for f in scope_index.classes
+            if f.open_pos < m.start() <= f.close_pos
+        ]
+    else:
+        anon_span = SAST.extract_enclosing_class_span(
+            text, m.start(), preblanked=blanked, include_anon=True,
+        )
+        named_span = SAST.extract_enclosing_class_span(
+            text, m.start(), preblanked=blanked, include_anon=False,
+        )
+        cls_frames = []
+        for sp in (anon_span, named_span):
+            if sp is not None and not any(c[1] == sp[0] and c[2] == sp[1] for c in cls_frames):
+                cls_frames.append((sp[0] - 1, sp[0], sp[1]))
+
+    if meth_chain or cls_frames:
+        ordered_scopes: list[tuple[int, str, object]] = []
+        if not explicit_this:
+            for meth in meth_chain:
+                ordered_scopes.append((meth.body_start - 1, "method", meth))
+        for open_pos, cls_lo, cls_hi in cls_frames:
+            ordered_scopes.append((open_pos, "class", (cls_lo, cls_hi)))
+        ordered_scopes.sort(key=lambda item: item[0], reverse=True)
+        for _open_pos, kind, obj in ordered_scopes:
+            if kind == "method":
+                meth = obj  # type: ignore[assignment]
+                local_assigns = [
+                    a for a in _cached_assigns("method", meth.body_start, meth.body_end)
+                    if a.start < m.start() and (not a.is_declaration or a.scope_end == -1 or m.start() <= a.scope_end)
+                ]
+                matching_local = [a for a in local_assigns if a.target == cand and not a.is_compound]
+                if matching_local and any(a.is_declaration for a in matching_local):
+                    return _resolves_to_static_byte_array(matching_local, cand, call_pos=m.start())
+                if meth.params_start != -1 and meth.params_end != -1:
+                    params = SAST.extract_param_list(
+                        text, meth.params_start - 1, premasked=comment_mask, preblanked=blanked,
+                    )
+                    if params and cand in _param_names(params):
+                        if matching_local:
+                            return _resolves_to_static_byte_array(
+                                matching_local, cand, call_pos=m.start(),
+                            )
+                        return False
+                if matching_local:
+                    covers_call = any(
+                        a.depth == 0 or a.scope_end == -1 or m.start() <= a.scope_end
+                        for a in matching_local
+                    )
+                    if covers_call or _resolves_to_static_byte_array(
+                        matching_local, cand, call_pos=m.start(),
+                    ):
+                        return _resolves_to_static_byte_array(
+                            matching_local, cand, call_pos=m.start(),
+                        )
+                    # Conditional non-declaration overwrite already exited before
+                    # this call site, leaving an outer static field reachable.
+                    continue
+            else:
+                cls_lo, cls_hi = obj  # type: ignore[misc]
+                field_assigns = _cached_assigns("class", cls_lo, cls_hi)
+                matching_field = [a for a in field_assigns if a.target == cand and not a.is_compound]
+                if matching_field:
+                    return _resolves_to_static_byte_array(matching_field, cand)
+        return False
+
+    # Bare code snippet only when no class or method encloses the call site.
+    assigns = SAST.extract_assignments(
+        text, 0, m.start(),
+        premasked=comment_mask, preblanked=blanked,
+        skip_nested_types=True, include_lines=False,
+    )
+    matching = [a for a in assigns if a.target == cand and not a.is_compound]
+    return bool(matching and _resolves_to_static_byte_array(matching, cand))
+
+
+def _is_trust_all_match(
+    text: str,
+    comment_mask: str,
+    blanked: str,
+    m: re.Match,
+) -> bool:
+    """Validate a ``NET-TRUST-ALL`` candidate match structurally."""
+    matched = m.group(0)
+    if "checkServerTrusted" not in matched:
+        return bool(blanked[m.start():m.end()].strip())
+    span = SAST.extract_method_body(
+        text, m.start(), premasked=comment_mask, preblanked=blanked, allow_expression_body=True,
+    )
+    if span is None or span.body_end == -1 or span.truncated or span.depth_exceeded:
+        return False
+    params: list[str] | None = None
+    arity = 0
+    if span.params_start != -1 and span.params_end != -1:
+        params = SAST.extract_param_list(
+            text, span.params_start - 1, premasked=comment_mask, preblanked=blanked,
+        )
+        if params is not None:
+            arity = len(params)
+    if not _is_check_server_trusted_decl(blanked, m.start(), params):
+        return False
+    if span.is_expression_body and blanked[span.body_start:span.body_end].lstrip().startswith("{"):
+        # A Kotlin expression body `= { throw ... }` returns an uninvoked lambda.
+        return True
+    return _check_server_trusted_is_unsafe(blanked, span.body_start, span.body_end, arity)
 
 
 _METHOD_BOUNDARY_RE = re.compile(
@@ -1004,6 +2103,9 @@ def scan_code(src: Path, target_sdk: int | None = None,
             )
             last_hb = now
         ctx_idx: _JavaKotlinContextIndex | None = None
+        blanked_text: str | None = None
+        iv_scope_cache: dict[tuple[str, int, int], list[SAST.Assignment]] = {}
+        iv_scope_index: SAST.ScopeIndex | None = None
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -1028,11 +2130,33 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 c_conf = ""
 
                 if rule_id == "NET-TRUST-ALL":
-                    matched_str = m.group(0)
-                    if "checkServerTrusted" in matched_str and not in_comment:
-                        body_clean = comment_mask[m.start():m.end()]
-                        if re.search(r'\.\s*checkServerTrusted\s*\(', body_clean) and not re.search(r'\bcatch\b', body_clean):
-                            continue
+                    if in_comment:
+                        continue
+                    if blanked_text is None:
+                        blanked_text = _blank_comments_and_strings(text)
+                    if not _is_trust_all_match(text, comment_mask, blanked_text, m):
+                        continue
+
+                elif rule_id == "NET-HOSTNAME":
+                    if in_comment:
+                        continue
+                    if blanked_text is None:
+                        blanked_text = _blank_comments_and_strings(text)
+                    if not _is_net_hostname_match(text, comment_mask, blanked_text, m):
+                        continue
+
+                elif rule_id == "CRYPTO-STATICIV":
+                    if in_comment:
+                        continue
+                    if blanked_text is None:
+                        blanked_text = _blank_comments_and_strings(text)
+                    if iv_scope_index is None and "{" in blanked_text:
+                        iv_scope_index = SAST.build_scope_index(text, preblanked=blanked_text)
+                    if not _is_static_iv_match(
+                        text, comment_mask, blanked_text, m,
+                        scope_cache=iv_scope_cache, scope_index=iv_scope_index,
+                    ):
+                        continue
 
                 elif rule_id == "STORE-PLAINTEXT":
                     matched_str = m.group(0)

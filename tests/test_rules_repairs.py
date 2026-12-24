@@ -96,17 +96,37 @@ class TestFalsePositiveRepairs(unittest.TestCase):
             self.assertTrue(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
                             "a neighbouring throw must not mask the empty body")
 
-    def test_net_trust_all_body_window_is_bounded(self):
-        # Documented limitation of the bounded body window, pinned so a future
-        # change keeps it visible rather than silently altering behaviour.
+    def test_net_trust_all_long_body_is_analyzed_and_depth_guarded(self):
+        # Structural body analysis inspects checkServerTrusted past the old
+        # 120-char regex window while remaining safely bounded on pathological
+        # nesting depth.
+        from lib import static_ast as SAST
+
         with tempfile.TemporaryDirectory() as td:
             src = Path(td)
             long_vuln = ("public void checkServerTrusted(X509Certificate[] c, String a) { "
                          + "logChain(c); " * 40 + "}")
             (src / "LongTm.java").write_text(long_vuln, encoding="utf-8")
             findings = S.scan_code(src)
-            self.assertFalse(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
-                             "a body longer than the bounded window is not matched")
+            self.assertTrue(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                            "a long non-throwing checkServerTrusted body must be detected")
+
+            long_safe = ("public void checkServerTrusted(X509Certificate[] c, String a) { "
+                         + "logChain(c); " * 40
+                         + "throw new CertificateException(\"untrusted\"); }")
+            (src / "LongTm.java").write_text(long_safe, encoding="utf-8")
+            findings_safe = S.scan_code(src)
+            self.assertFalse(any(f.rule_id == "NET-TRUST-ALL" for f in findings_safe),
+                             "a long throwing checkServerTrusted body must stay silent")
+
+            deep = ("public void checkServerTrusted(X509Certificate[] c, String a) "
+                    + "{ " * (SAST.DEFAULT_MAX_DEPTH + 10)
+                    + "logChain(c);"
+                    + " }" * (SAST.DEFAULT_MAX_DEPTH + 10))
+            (src / "LongTm.java").write_text(deep, encoding="utf-8")
+            findings_deep = S.scan_code(src)
+            self.assertFalse(any(f.rule_id == "NET-TRUST-ALL" for f in findings_deep),
+                             "bodies exceeding max nesting depth terminate safely without matching")
 
 
 class TestWebSslErrorRegexBounds(unittest.TestCase):

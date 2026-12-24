@@ -2356,5 +2356,1409 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
             self.assertFalse(SSR._is_binary_resource(p))
 
 
+class TestStructuralStaticRules(unittest.TestCase):
+    """Structural checks for NET-TRUST-ALL, NET-HOSTNAME, and CRYPTO-STATICIV."""
+
+    def setUp(self):
+        self.old_cfg = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+
+    def tearDown(self):
+        C.CONFIG = self.old_cfg
+
+    def _scan(self, filename: str, code: str) -> list:
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / filename).write_text(code, encoding="utf-8")
+            return S.scan_code(src)
+
+    def _has_rule(self, filename: str, code: str, rule_id: str) -> bool:
+        return any(f.rule_id == rule_id for f in self._scan(filename, code))
+
+    def test_net_trust_all_deep_nested_and_long_bodies(self):
+        pad = "logStep(c);\n" * 30
+        nested_vuln = (
+            "package com.example;\n"
+            "class DeepVulnTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        if (c != null) {\n"
+            "            if (a != null) {\n"
+            "                if (c.length > 0) {\n"
+            f"                    {pad}"
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("DeepVulnTm.java", nested_vuln, "NET-TRUST-ALL"))
+
+        nested_safe = (
+            "package com.example;\n"
+            "class DeepSafeTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        if (c != null) {\n"
+            "            if (a != null) {\n"
+            "                if (c.length == 0) {\n"
+            f"                    {pad}"
+            '                    throw new CertificateException("empty chain");\n'
+            "                }\n"
+            "            }\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("DeepSafeTm.java", nested_safe, "NET-TRUST-ALL"))
+
+    def test_net_trust_all_swallowed_try_catch_and_rethrow_semantics(self):
+        swallowed_throw = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        try {\n"
+            '            throw new CertificateException("bad");\n'
+            "        } catch (CertificateException e) {\n"
+            "            log(e);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("T.java", swallowed_throw, "NET-TRUST-ALL"))
+
+        multi_catch_swallow = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        try {\n"
+            "            delegate.checkServerTrusted(c, a);\n"
+            "        } catch (SecurityException e) {\n"
+            "            throw new CertificateException(e);\n"
+            "        } catch (CertificateException e) {\n"
+            "            log(e);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("T.java", multi_catch_swallow, "NET-TRUST-ALL"))
+
+        rethrow_delegate = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        try {\n"
+            "            delegate.checkServerTrusted(c, a);\n"
+            "        } catch (CertificateException e) {\n"
+            "            log(e);\n"
+            "            throw e;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("T.java", rethrow_delegate, "NET-TRUST-ALL"))
+
+        try_finally_delegate = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        try {\n"
+            "            delegate.checkServerTrusted(c, a);\n"
+            "        } finally {\n"
+            "            recordAudit();\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("T.java", try_finally_delegate, "NET-TRUST-ALL"))
+
+        empty_try_throwing_catch = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        try {\n"
+            "        } catch (Exception e) {\n"
+            "            throw new CertificateException(e);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("T.java", empty_try_throwing_catch, "NET-TRUST-ALL"))
+
+        noop_try_throwing_catch = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        try {\n"
+            '            Log.d("SSL", "bypass");\n'
+            "        } catch (Exception e) {\n"
+            "            throw new CertificateException(e);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("T.java", noop_try_throwing_catch, "NET-TRUST-ALL"))
+
+    def test_net_trust_all_ignores_comment_string_inner_throw_and_self_recursion(self):
+        fake_mentions = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            '        Log.d("tm", "throw new CertificateException(); delegate.checkServerTrusted(c, a);");\n'
+            "        // throw new CertificateException();\n"
+            "        new Runnable() { public void run() { throw new RuntimeException(); } };\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("T.java", fake_mentions, "NET-TRUST-ALL"))
+
+        self_recursive = (
+            "class T {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        this.checkServerTrusted(c, a);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("T.java", self_recursive, "NET-TRUST-ALL"))
+
+    def test_net_hostname_long_nested_lambda_and_conditionals(self):
+        pad = "logHost(hostname);\n" * 35
+        long_true = (
+            "class H {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        if (hostname != null) {\n"
+            f"            {pad}"
+            "        }\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("H.java", long_true, "NET-HOSTNAME"))
+
+        lambda_true = (
+            "class H {\n"
+            "    void cfg(HttpsURLConnection conn) {\n"
+            "        conn.setHostnameVerifier((h, s) -> {\n"
+            f"            {pad}"
+            "            return true;\n"
+            "        });\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("H.java", lambda_true, "NET-HOSTNAME"))
+
+        catch_fail_open = (
+            "class H {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        try { return delegate.verify(hostname, session); }\n"
+            "        catch (Exception e) { return true; }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("H.java", catch_fail_open, "NET-HOSTNAME"))
+
+        braceless_same_line = (
+            "class H {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            '        if ("api.example.com".equals(hostname)) return true;\n'
+            "        return false;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("H.java", braceless_same_line, "NET-HOSTNAME"))
+
+        braceless_newline = (
+            "class H {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            '        if ("api.example.com".equals(hostname))\n'
+            "            return true;\n"
+            "        return false;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("H.java", braceless_newline, "NET-HOSTNAME"))
+
+        bool_expr = (
+            "class H {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        return true == checkHost(hostname);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("H.java", bool_expr, "NET-HOSTNAME"))
+
+    def test_crypto_static_iv_distant_declaration_and_scoping(self):
+        filler = "doWorkStep(cipher);\n" * 40  # > 750 chars between decl and use
+        distant_local = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class DistantIv {\n"
+            "    void enc(Object cipher) {\n"
+            "        byte[] staticIv = {\n"
+            "            1, 2, 3, 4, 5, 6, 7, 8,\n"
+            "            9, 10, 11, 12, 13, 14, 15, 16\n"
+            "        };\n"
+            f"        {filler}"
+            "        IvParameterSpec spec = new IvParameterSpec(staticIv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("DistantIv.java", distant_local, "CRYPTO-STATICIV"))
+
+        distant_copy_of = (
+            "package com.example;\n"
+            "import java.util.Arrays;\n"
+            "class DistantCopy {\n"
+            "    void enc(Object cipher) {\n"
+            "        byte[] ivBytes = new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            f"        {filler}"
+            "        byte[] copy = Arrays.copyOf(ivBytes, 16);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("DistantCopy.java", distant_copy_of, "CRYPTO-STATICIV"))
+
+        class_field = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class FieldIv {\n"
+            "    private static final byte[] FIXED_IV = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            f"    void padMethod() {{ {filler} }}\n"
+            "    void enc() {\n"
+            "        new IvParameterSpec(FIXED_IV);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("FieldIv.java", class_field, "CRYPTO-STATICIV"))
+
+        shadowed_param = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class ParamShadow {\n"
+            "    private static final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void enc(byte[] iv) {\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ParamShadow.java", shadowed_param, "CRYPTO-STATICIV"))
+
+        reassigned_random = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class Reassigned {\n"
+            "    void enc(byte[] randomIv) {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            f"        {filler}"
+            "        iv = randomIv;\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("Reassigned.java", reassigned_random, "CRYPTO-STATICIV"))
+
+        different_method_scope = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class OtherMethod {\n"
+            "    void one() {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    }\n"
+            "    void two(byte[] iv) {\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("OtherMethod.java", different_method_scope, "CRYPTO-STATICIV"))
+
+    def test_net_hostname_early_return_guards_multiline_and_qualified_annotations(self):
+        guarded_return_false = (
+            "class GuardedHv implements HostnameVerifier {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            '        if (hostname == null || !"api.example.com".equals(hostname)) {\n'
+            "            return false;\n"
+            "        }\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("GuardedHv.java", guarded_return_false, "NET-HOSTNAME"))
+
+        guarded_throw = (
+            "class GuardedThrowHv implements HostnameVerifier {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            '        if (!"api.example.com".equals(hostname)) {\n'
+            '            throw new SecurityException("bad host");\n'
+            "        }\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("GuardedThrowHv.java", guarded_throw, "NET-HOSTNAME"))
+
+        guarded_catch = (
+            "class GuardedCatchHv implements HostnameVerifier {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        try { return delegate.verify(hostname, session); }\n"
+            "        catch (Exception e) {\n"
+            "            if (!isAllowed(hostname)) { return false; }\n"
+            "            return true;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("GuardedCatchHv.java", guarded_catch, "NET-HOSTNAME"))
+
+        multiline_return = (
+            "class MultiReturnHv {\n"
+            "    public boolean verify(@androidx.annotation.Nullable String hostname, SSLSession session) {\n"
+            "        return\n"
+            "            true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("MultiReturnHv.java", multiline_return, "NET-HOSTNAME"))
+
+        kt_multiline_eq = (
+            "object SafeHv : HostnameVerifier {\n"
+            "    override fun verify(hostname: String, session: SSLSession): Boolean = true\n"
+            "        == checkHost(hostname)\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("SafeHv.kt", kt_multiline_eq, "NET-HOSTNAME"))
+
+    def test_net_trust_all_call_sites_kotlin_try_lambdas_and_chained_delegate(self):
+        kt_call = (
+            "class SafeTm : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            "        delegate.checkServerTrusted(chain, authType)\n"
+            "    }\n"
+            "    fun caller(chain: Array<X509Certificate>, authType: String, verbose: Boolean) {\n"
+            "        checkServerTrusted(chain, authType)\n"
+            '        if (verbose) { log("done") }\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("SafeTm.kt", kt_call, "NET-TRUST-ALL"))
+
+        java_cond_call = (
+            "class Wrapper {\n"
+            "    void run(X509Certificate[] c, String a, boolean shouldCheck) {\n"
+            "        if (shouldCheck && checkServerTrusted(c, a)) { proceed(); }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("Wrapper.java", java_cond_call, "NET-TRUST-ALL"))
+
+        kt_stmt_before_try = (
+            "class KtSwallow : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            '        log("checking")\n'
+            "        try { delegate.checkServerTrusted(chain, authType) }\n"
+            "        catch (e: CertificateException) { log(e) }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("KtSwallow.kt", kt_stmt_before_try, "NET-TRUST-ALL"))
+
+        kt_val_try = (
+            "class KtValTry : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            "        val ok = try { delegate.checkServerTrusted(chain, authType); true }\n"
+            "        catch (e: CertificateException) { log(e); false }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("KtValTry.kt", kt_val_try, "NET-TRUST-ALL"))
+
+        java_else_try = (
+            "class ElseTry {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            '        if (skip) { log("skip"); }\n'
+            "        else try { delegate.checkServerTrusted(c, a); }\n"
+            "        catch (CertificateException e) { log(e); }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("ElseTry.java", java_else_try, "NET-TRUST-ALL"))
+
+        kt_unused_lambda = (
+            "class KtLambda : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            '        val unused = { throw CertificateException("never thrown") }\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("KtLambda.kt", kt_unused_lambda, "NET-TRUST-ALL"))
+
+        chained_delegate = (
+            "class ChainedTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        getDelegate().checkServerTrusted(c, a);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ChainedTm.java", chained_delegate, "NET-TRUST-ALL"))
+
+    def test_crypto_static_iv_anon_conditional_large_file_and_deep_sibling(self):
+        anon_field = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class AnonField {\n"
+            "    private static final byte[] FIXED_IV = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void enc() {\n"
+            "        new Runnable() {\n"
+            "            public void run() {\n"
+            "                new IvParameterSpec(FIXED_IV);\n"
+            "            }\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AnonField.java", anon_field, "CRYPTO-STATICIV"))
+
+        anon_outer_local = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class AnonLocal {\n"
+            "    void enc() {\n"
+            "        final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        new Runnable() {\n"
+            "            public void run() {\n"
+            "                new IvParameterSpec(iv);\n"
+            "            }\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AnonLocal.java", anon_outer_local, "CRYPTO-STATICIV"))
+
+        conditional_overwrite = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class CondIv {\n"
+            "    void enc(boolean useRandom, byte[] randomIv) {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        if (useRandom) { iv = randomIv; }\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("CondIv.java", conditional_overwrite, "CRYPTO-STATICIV"))
+
+        deep_sibling = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class DeepSibling {\n"
+            "    void deep() {\n"
+            + "if (true) { " * 70 + "int x = 1;" + " }" * 70 + "\n"
+            "    }\n"
+            "    void enc() {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("DeepSibling.java", deep_sibling, "CRYPTO-STATICIV"))
+
+        large_file = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class LargeFile {\n"
+            "    void pad() {\n"
+            + "        // " + ("x" * 100) + "\n" * 1
+            + ("        int a = 1; // " + "y" * 90 + "\n") * 4800
+            + "    }\n"
+            "    void enc() {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertGreater(len(large_file), 500_000)
+        self.assertTrue(self._has_rule("LargeFile.java", large_file, "CRYPTO-STATICIV"))
+
+    def test_switch_when_arrows_arg_lambdas_string_literals_and_scope_edges(self):
+        # NET-TRUST-ALL: Kotlin `when` and Java `switch` arrow branches execute.
+        kt_when_safe = (
+            "class WhenTm : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            "        when (authType) {\n"
+            '            "RSA" -> { delegate.checkServerTrusted(chain, authType) }\n'
+            '            else -> { throw CertificateException("unsupported") }\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("WhenTm.kt", kt_when_safe, "NET-TRUST-ALL"))
+
+        java_switch_safe = (
+            "class SwitchTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+            "        switch (a) {\n"
+            '            case "RSA" -> { delegate.checkServerTrusted(c, a); }\n'
+            '            default -> { throw new CertificateException("unsupported"); }\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("SwitchTm.java", java_switch_safe, "NET-TRUST-ALL"))
+
+        # Async/argument lambdas and anonymous classes do not count as direct throw/delegation.
+        async_tm = (
+            "class AsyncTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            '        executor.execute(new Runnable() { public void run() { throw new RuntimeException(); } });\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AsyncTm.java", async_tm, "NET-TRUST-ALL"))
+
+        async_lambda_tm = (
+            "class AsyncLambdaTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            '        executor.execute(() -> { throw new RuntimeException(); });\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AsyncLambdaTm.java", async_lambda_tm, "NET-TRUST-ALL"))
+
+        arg_expr_lambda_tm = (
+            "class ArgLambdaTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        validators.forEach(v -> v.checkServerTrusted(c, a));\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("ArgLambdaTm.java", arg_expr_lambda_tm, "NET-TRUST-ALL"))
+
+        bare_catch_nl = (
+            "class BareCatchTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        try {\n"
+            "            delegate.checkServerTrusted(c, a);\n"
+            "        }\n"
+            "        catch\n"
+            "        (CertificateException e) { log(e); }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("BareCatchTm.java", bare_catch_nl, "NET-TRUST-ALL"))
+
+        kt_annotated_param = (
+            "class KtAnnTm : X509TrustManager {\n"
+            "    override fun checkServerTrusted(@param:NonNull chain: Array<X509Certificate>?, authType: String?) {}\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("KtAnnTm.kt", kt_annotated_param, "NET-TRUST-ALL"))
+
+        kt_expr_unit = (
+            "class KtUnitTm : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("KtUnitTm.kt", kt_expr_unit, "NET-TRUST-ALL"))
+
+        # String literals must not trigger non-body NET-TRUST-ALL / NET-HOSTNAME rules.
+        trust_str = 'class S { String x = "SSLContext.init(null, trustAllCerts, null)"; }\n'
+        self.assertFalse(self._has_rule("S.java", trust_str, "NET-TRUST-ALL"))
+        hv_str = (
+            'class HStr {\n'
+            '    String a = "ALLOW_ALL_HOSTNAME_VERIFIER";\n'
+            '    String b = "setHostnameVerifier((h, s) -> true)";\n'
+            '    String c = "HostnameVerifier { _, _ -> true }";\n'
+            '}\n'
+        )
+        self.assertFalse(self._has_rule("HStr.java", hv_str, "NET-HOSTNAME"))
+
+        # NET-HOSTNAME: switch arrow guard, async throw lambda, multiline &&.
+        hv_switch_guard = (
+            "class HvSw {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        switch (hostname) {\n"
+            '            case "bad" -> { return false; }\n'
+            "        }\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("HvSw.java", hv_switch_guard, "NET-HOSTNAME"))
+
+        hv_async_throw = (
+            "class HvAsync {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            '        executor.execute(() -> { throw new RuntimeException("async"); });\n'
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("HvAsync.java", hv_async_throw, "NET-HOSTNAME"))
+
+        hv_multiline_and = (
+            "class HvAnd {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        return true\n"
+            "            && checkHost(hostname);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("HvAnd.java", hv_multiline_and, "NET-HOSTNAME"))
+
+        hv_bare_ret_multiline_and = (
+            "class HvAnd2 {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        return\n"
+            "            true\n"
+            "            && checkHost(hostname);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("HvAnd2.java", hv_bare_ret_multiline_and, "NET-HOSTNAME"))
+
+        # CRYPTO-STATICIV: C-style param shadow, Kotlin function return type,
+        # anonymous-class own field, closed-block local, static initializer, spaced C-array.
+        c_param_shadow = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class CParam {\n"
+            "    private static final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void enc(byte iv[]) { new IvParameterSpec(iv); }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("CParam.java", c_param_shadow, "CRYPTO-STATICIV"))
+
+        kt_fn_ret = (
+            "package com.example\n"
+            "import javax.crypto.spec.IvParameterSpec\n"
+            "class KtFn {\n"
+            "    private val iv = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)\n"
+            "    fun enc(iv: ByteArray): (String) -> Unit {\n"
+            "        val spec = IvParameterSpec(iv)\n"
+            "        return { }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("KtFn.kt", kt_fn_ret, "CRYPTO-STATICIV"))
+
+        anon_own_static = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class AnonOwnStatic {\n"
+            "    void enc() {\n"
+            "        new Runnable() {\n"
+            "            private final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "            public void run() { new IvParameterSpec(iv); }\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AnonOwnStatic.java", anon_own_static, "CRYPTO-STATICIV"))
+
+        anon_own_shadow = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class AnonOwnShadow {\n"
+            "    private static final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void enc(final byte[] randomIv) {\n"
+            "        new Runnable() {\n"
+            "            private final byte[] iv = randomIv;\n"
+            "            public void run() { new IvParameterSpec(iv); }\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("AnonOwnShadow.java", anon_own_shadow, "CRYPTO-STATICIV"))
+
+        closed_block_local = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class ClosedLocal {\n"
+            "    private byte[] iv;\n"
+            "    void enc(boolean cond) {\n"
+            "        if (cond) { byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}; log(iv); }\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ClosedLocal.java", closed_block_local, "CRYPTO-STATICIV"))
+
+        static_init_override = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "import java.security.SecureRandom;\n"
+            "class StaticInit {\n"
+            "    private static byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    static { iv = SecureRandom.getSeed(16); }\n"
+            "    void enc() { new IvParameterSpec(iv); }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("StaticInit.java", static_init_override, "CRYPTO-STATICIV"))
+
+        spaced_c_array = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class SpacedCArr {\n"
+            "    void enc() {\n"
+            "        byte iv [] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SpacedCArr.java", spaced_c_array, "CRYPTO-STATICIV"))
+
+    def test_param_edges_allman_braces_var_lambdas_when_expr_and_static_iv_nesting(self):
+        # `_param_names` safety and annotation/spacing coverage.
+        from lib import static_scan_code as SSC
+
+        self.assertEqual(SSC._param_names(["[] : ByteArray"]), set())
+        self.assertEqual(SSC._param_names([": ByteArray"]), set())
+        self.assertEqual(SSC._param_names(["@param:NonNull iv: ByteArray"]), {"iv"})
+        self.assertEqual(SSC._param_names(['@Ann("a:b") byte[] iv']), {"iv"})
+        self.assertEqual(SSC._param_names(["byte iv[ ]"]), {"iv"})
+        self.assertEqual(SSC._param_names(["byte iv [ ]"]), {"iv"})
+
+        # Uninvoked local lambdas do not satisfy NET-TRUST-ALL.
+        local_runnable_lambda = (
+            "class LocalLambdaTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        Runnable r = () -> delegate.checkServerTrusted(c, a);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("LocalLambdaTm.java", local_runnable_lambda, "NET-TRUST-ALL"))
+
+        local_consumer_lambda = (
+            "class LocalConsumerTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        Consumer<X509Certificate[]> f = x -> delegate.checkServerTrusted(x, a);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("LocalConsumerTm.java", local_consumer_lambda, "NET-TRUST-ALL"))
+
+        kt_expr_lambda = (
+            "class KtExprLambda : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = {\n"
+            '        throw CertificateException("never runs")\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("KtExprLambda.kt", kt_expr_lambda, "NET-TRUST-ALL"))
+
+        # Allman-style braces on try/catch/when.
+        allman_catch = (
+            "class AllmanCatch {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        try { delegate.checkServerTrusted(c, a); }\n"
+            "        catch (CertificateException e)\n"
+            "        { log(e); }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AllmanCatch.java", allman_catch, "NET-TRUST-ALL"))
+
+        allman_try = (
+            "class AllmanTry {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        try\n"
+            "        { delegate.checkServerTrusted(c, a); }\n"
+            "        catch (CertificateException e) { log(e); }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AllmanTry.java", allman_try, "NET-TRUST-ALL"))
+
+        allman_hv_catch = (
+            "class AllmanHvCatch {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        try { return delegate.verify(hostname, session); }\n"
+            "        catch (Exception e)\n"
+            "        { return true; }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AllmanHvCatch.java", allman_hv_catch, "NET-HOSTNAME"))
+
+        allman_when_tm = (
+            "class AllmanWhenTm : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            "        when (authType)\n"
+            "        {\n"
+            '            "RSA" -> { delegate.checkServerTrusted(chain, authType) }\n'
+            '            else -> { throw CertificateException("bad") }\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("AllmanWhenTm.kt", allman_when_tm, "NET-TRUST-ALL"))
+
+        val_when_tm = (
+            "class ValWhenTm : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            "        val r = when (authType) {\n"
+            '            "RSA" -> { delegate.checkServerTrusted(chain, authType) }\n'
+            '            else -> { throw CertificateException("bad") }\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ValWhenTm.kt", val_when_tm, "NET-TRUST-ALL"))
+
+        hv_val_when = (
+            "class ValWhenHv {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        boolean x = when (hostname) {\n"
+            '            "bad" -> { return false; }\n'
+            "            else -> true\n"
+            "        };\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ValWhenHv.java", hv_val_when, "NET-HOSTNAME"))
+
+        hv_ternary_nl = (
+            "class TernaryHv {\n"
+            "    public boolean verify(String hostname, SSLSession session) {\n"
+            "        return true\n"
+            "            ? checkHost(hostname)\n"
+            "            : false;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("TernaryHv.java", hv_ternary_nl, "NET-HOSTNAME"))
+
+        hv_kt_infix = (
+            "object InfixHv : HostnameVerifier {\n"
+            "    override fun verify(h: String, s: SSLSession): Boolean = true\n"
+            "        and checkHost(h)\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("InfixHv.kt", hv_kt_infix, "NET-HOSTNAME"))
+
+        # CRYPTO-STATICIV: multi-decl bare arrays, outer-local vs anon-field shadowing,
+        # conditional static fallback, overflow region, @get:JvmName, _throws name.
+        multi_arr = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class MultiArr {\n"
+            "    void enc() {\n"
+            "        byte[] a = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},\n"
+            "               b = {16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1};\n"
+            "        new IvParameterSpec(b);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("MultiArr.java", multi_arr, "CRYPTO-STATICIV"))
+
+        anon_field_shadows_outer_local = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class OuterLocalShadow {\n"
+            "    void enc(final byte[] randomIv) {\n"
+            "        final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        new Runnable() {\n"
+            "            private final byte[] iv = randomIv;\n"
+            "            public void run() { new IvParameterSpec(iv); }\n"
+            "        };\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("OuterLocalShadow.java", anon_field_shadows_outer_local, "CRYPTO-STATICIV"))
+
+        cond_static_fallback = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class CondStatic {\n"
+            "    void enc(byte[] randomIv, boolean fallback) {\n"
+            "        byte[] iv = randomIv;\n"
+            "        if (fallback) { iv = new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}; }\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("CondStatic.java", cond_static_fallback, "CRYPTO-STATICIV"))
+
+        overflow_shadow = (
+            "byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "class OverflowC {\n"
+            "    void enc(byte[] iv) {\n"
+            + "if (true) { " * 70 + "new IvParameterSpec(iv);" + " }" * 70 + "\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("OverflowC.java", overflow_shadow, "CRYPTO-STATICIV"))
+
+        kt_use_site = (
+            "package com.example\n"
+            "import javax.crypto.spec.IvParameterSpec\n"
+            "class UseSite {\n"
+            "    private val iv = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)\n"
+            '    @get:JvmName("enc")\n'
+            "    fun enc(iv: ByteArray) { IvParameterSpec(iv) }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("UseSite.kt", kt_use_site, "CRYPTO-STATICIV"))
+
+        underscore_throws = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class UnderscoreThrows {\n"
+            "    private static final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void foo_throws(byte[] iv) { new IvParameterSpec(iv); }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("UnderscoreThrows.java", underscore_throws, "CRYPTO-STATICIV"))
+
+        # Uninvoked lambdas inside Java `switch` `case:` blocks do not satisfy NET-TRUST-ALL.
+        switch_block_lambda = (
+            "class SwitchLambdaTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        switch (a) {\n"
+            '            case "RSA": Runnable r = () -> { throw new RuntimeException(); }; break;\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwitchLambdaTm.java", switch_block_lambda, "NET-TRUST-ALL"))
+
+        switch_expr_lambda = (
+            "class SwitchExprLambdaTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        switch (a) {\n"
+            '            case "RSA": Runnable r = () -> delegate.checkServerTrusted(c, a); break;\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwitchExprLambdaTm.java", switch_expr_lambda, "NET-TRUST-ALL"))
+
+        # Conditional field overwrite inside a method keeps static IV field reachable.
+        cond_field_overwrite = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class CondFieldOverwrite {\n"
+            "    private static byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void enc(boolean cond, byte[] randomIv) {\n"
+            "        if (cond) { iv = randomIv; }\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("CondFieldOverwrite.java", cond_field_overwrite, "CRYPTO-STATICIV"))
+
+        # Multiple Kotlin use-site annotations do not corrupt parameter list parsing.
+        two_use_site_java = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class TwoUseSiteJava {\n"
+            "    private static final byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            '    @get:Ann("x") @param:Bar\n'
+            "    void enc(byte[] iv) { new IvParameterSpec(iv); }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("TwoUseSiteJava.java", two_use_site_java, "CRYPTO-STATICIV"))
+
+        # Balanced annotations with `=` or nested parens after `final` preserve param names.
+        self.assertEqual(SSC._param_names(["final @Size(min = 16) byte[] iv"]), {"iv"})
+        self.assertEqual(SSC._param_names(["@Ann(a = sub(1)) byte[] iv"]), {"iv"})
+        self.assertEqual(SSC._param_names(["@Ann(a = Foo(Bar::class)) iv: ByteArray"]), {"iv"})
+        self.assertTrue(SSC._is_java_typed_param("final @Size(min = 16) byte[] iv"))
+        self.assertFalse(SSC._is_java_typed_param("a" + " " * 4000 + "b!"))
+
+        # Annotated Kotlin return type still matches NET-HOSTNAME.
+        kt_ann_ret_hv = (
+            "object AnnHv : HostnameVerifier {\n"
+            "    override fun verify(h: String, s: SSLSession): @JvmSuppressWildcards Boolean = true\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AnnHv.kt", kt_ann_ret_hv, "NET-HOSTNAME"))
+
+        # Inline declaration inside switch `case 1:`.
+        switch_case_iv = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class SwitchCaseIv {\n"
+            "    void enc(int k) {\n"
+            "        switch (k) {\n"
+            "            case 1: byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};"
+            " new IvParameterSpec(iv); break;\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwitchCaseIv.java", switch_case_iv, "CRYPTO-STATICIV"))
+
+        # Conditional overwrite on a parameter must not fall through to static field/outer local.
+        param_cond_overwrite = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class ParamCondOverwrite {\n"
+            "    private static final byte[] IV = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "    void f(boolean c, byte[] IV, byte[] rnd) {\n"
+            "        if (c) { IV = rnd; }\n"
+            "        new IvParameterSpec(IV);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ParamCondOverwrite.java", param_cond_overwrite, "CRYPTO-STATICIV"))
+
+        # Overwrite inside the same branch before IvParameterSpec clears static IV.
+        same_branch_overwrite = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class SameBranchOverwrite {\n"
+            "    void f(boolean c, byte[] rnd) {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        if (c) { iv = rnd; new IvParameterSpec(iv); }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("SameBranchOverwrite.java", same_branch_overwrite, "CRYPTO-STATICIV"))
+
+        # Ternary lambda inside switch case/default and Kotlin function type with throw.
+        switch_ternary_delegate = (
+            "class SwitchTernaryDel {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        switch (a) {\n"
+            '            case "RSA": Runnable r = flag ? noop : () -> delegate.checkServerTrusted(c, a); break;\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwitchTernaryDel.java", switch_ternary_delegate, "NET-TRUST-ALL"))
+
+        switch_ternary_throw = (
+            "class SwitchTernaryThrow {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        switch (a) {\n"
+            '            case "RSA":\n'
+            "                Runnable r = flag\n"
+            "                    ? noop\n"
+            "                    : () -> { throw new CertificateException(); };\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwitchTernaryThrow.java", switch_ternary_throw, "NET-TRUST-ALL"))
+
+        kt_func_type_throw = (
+            "class KtFuncTypeThrow : X509TrustManager {\n"
+            "    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n"
+            "        val f: () -> Unit = throw CertificateException()\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("KtFuncTypeThrow.kt", kt_func_type_throw, "NET-TRUST-ALL"))
+
+        # Synchronized fail-open return inside catch, nested annotation on HV, whitespace before annotation paren.
+        sync_catch_hv = (
+            "class SyncCatchHv {\n"
+            "    public boolean verify(String host, SSLSession session) {\n"
+            "        try { return strictCheck(host, session); }\n"
+            "        catch (Exception e) { synchronized (this) { return true; } }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SyncCatchHv.java", sync_catch_hv, "NET-HOSTNAME"))
+
+        nested_ann_hv = (
+            "class NestedAnnHv {\n"
+            "    public boolean verify(@Ann(inner = Inner(1)) String host, SSLSession session) {\n"
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("NestedAnnHv.java", nested_ann_hv, "NET-HOSTNAME"))
+
+        ws_ann_tm = (
+            "class WsAnnTm {\n"
+            '    public void checkServerTrusted(@SuppressWarnings ("unchecked") X509Certificate[] c, String a) {}\n'
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("WsAnnTm.java", ws_ann_tm, "NET-TRUST-ALL"))
+
+        # Varargs, inner class type, and linear bracket/annotation handling.
+        self.assertTrue(SSC._is_java_typed_param("final String ...args"))
+        self.assertTrue(SSC._is_java_typed_param("Outer$Inner x"))
+        self.assertFalse(SSC._is_java_typed_param("a" * 50 + "[]" * 2000 + "!"))
+        self.assertIsInstance(SSC._strip_annotations_balanced("@a(" * 50 + "x" * 10000), str)
+
+        # Conditional returns inside catch stay silent; nested synchronized unconditional returns fire.
+        for name, cond_body in (
+            ("BracedIf", "if (host.isEmpty()) { return true; }"),
+            ("BracelessIf", "if (host.isEmpty()) return true;"),
+            ("BracelessIfBareRet", "if (host.isEmpty()) return\n            true;"),
+            ("WhileCond", "while (retry) { return true; }"),
+        ):
+            src = (
+                f"class {name} {{\n"
+                "    public boolean verify(String host, SSLSession session) {\n"
+                "        try { return strictCheck(host, session); }\n"
+                f"        catch (Exception e) {{ {cond_body} return false; }}\n"
+                "    }\n"
+                "}\n"
+            )
+            self.assertFalse(self._has_rule(f"{name}.java", src, "NET-HOSTNAME"), name)
+        nested_sync_hv = (
+            "class NestedSyncHv {\n"
+            "    public boolean verify(String host, SSLSession session) {\n"
+            "        try { return strictCheck(host, session); }\n"
+            "        catch (Exception e) { synchronized (a) { synchronized (b) { return true; } } }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("NestedSyncHv.java", nested_sync_hv, "NET-HOSTNAME"))
+
+        # Multiline ternary and switch arrow assignment lambdas do not satisfy NET-TRUST-ALL.
+        ml_ternary_del = (
+            "class MlTernaryDel {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        Runnable r = flag\n"
+            "            ? noop\n"
+            "            : () -> delegate.checkServerTrusted(c, a);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("MlTernaryDel.java", ml_ternary_del, "NET-TRUST-ALL"))
+        sw_arrow_assign = (
+            "class SwArrowAssign {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        switch (a) {\n"
+            "            case 1 -> r = () -> delegate.checkServerTrusted(c, a);\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwArrowAssign.java", sw_arrow_assign, "NET-TRUST-ALL"))
+
+        # Annotation strings containing ')' still parse for NET-HOSTNAME and NET-TRUST-ALL.
+        ann_paren_hv = (
+            "class AnnParenHv {\n"
+            '    public boolean verify(@Suppress("a)") String host, SSLSession session) {\n'
+            "        return true;\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AnnParenHv.java", ann_paren_hv, "NET-HOSTNAME"))
+        ann_paren_tm = (
+            "class AnnParenTm {\n"
+            '    public void checkServerTrusted(@Deprecated(message = "x)") X509Certificate[] c, String a) {}\n'
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("AnnParenTm.java", ann_paren_tm, "NET-TRUST-ALL"))
+
+        # Whitespace-free varargs, indexed delegate, and finally return suppression vs conditional return.
+        self.assertTrue(SSC._is_java_typed_param("String...args"))
+        self.assertTrue(SSC._is_java_typed_param("X509Certificate...chain"))
+        vararg_tm = (
+            "class VarargTm {\n"
+            "    public void checkServerTrusted(String a, X509Certificate...chain) {}\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("VarargTm.java", vararg_tm, "NET-TRUST-ALL"))
+        idx_delegate_tm = (
+            "class IdxDelegateTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            "        delegates[0].checkServerTrusted(c, a);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("IdxDelegateTm.java", idx_delegate_tm, "NET-TRUST-ALL"))
+        finally_ret_tm = (
+            "class FinallyRetTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            '        try { throw new CertificateException("bad"); } finally { return; }\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("FinallyRetTm.java", finally_ret_tm, "NET-TRUST-ALL"))
+        finally_cond_ret_tm = (
+            "class FinallyCondRetTm {\n"
+            "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+            '        try { throw new CertificateException("bad"); } finally { if (ignore) return; }\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("FinallyCondRetTm.java", finally_cond_ret_tm, "NET-TRUST-ALL"))
+
+        # Conditional random overwrite (braced, braceless, and braceless chained) keeps CRYPTO-STATICIV.
+        for name, ow in (
+            ("BracedOw", "if (flag) { iv = rnd; }"),
+            ("BracelessOw", "if (flag) iv = rnd;"),
+            ("BracelessChainOw", "if (flag) tmp = iv = rnd;"),
+        ):
+            src = (
+                "package com.example;\n"
+                "import javax.crypto.spec.IvParameterSpec;\n"
+                f"class {name} {{\n"
+                "    void enc(boolean flag, byte[] rnd) {\n"
+                "        byte[] tmp;\n"
+                "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+                f"        {ow}\n"
+                "        new IvParameterSpec(iv);\n"
+                "    }\n"
+                "}\n"
+            )
+            self.assertTrue(self._has_rule(f"{name}.java", src, "CRYPTO-STATICIV"), name)
+
+        # Long CRYPTO-STATICIV method containing switch call-arg lambda stays accurate.
+        sw_static_iv = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class SwStaticIv {\n"
+            "    void enc(int k) {\n"
+            "        byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n"
+            "        switch (k) {\n"
+            "            case 1: run(() -> { iv = getRandom(); log(iv); }); break;\n"
+            "        }\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("SwStaticIv.java", sw_static_iv, "CRYPTO-STATICIV"))
+
+        # Multiline braceless if/else/nested/do overwrite, comma-decl, multi-arg anon listener, overflow sibling.
+        for name, body in (
+            ("MlIfOw", "byte[] iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; if (flag)\n    iv = rnd; new IvParameterSpec(iv);"),
+            ("MlElseOw", "byte[] iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; if (flag) log(); else\n    iv = rnd; new IvParameterSpec(iv);"),
+            ("MlChainOw", "byte[] tmp; byte[] iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; if (flag)\n    tmp = iv = rnd; new IvParameterSpec(iv);"),
+            ("CommaDeclIv", "byte[] tmp, iv = {1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; new IvParameterSpec(iv);"),
+            ("NestedIfFb", "byte[] iv = rnd; if (a) if (b) iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; new IvParameterSpec(iv);"),
+            ("DoFb", "byte[] iv = rnd; do iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; while (flag); new IvParameterSpec(iv);"),
+        ):
+            src = (
+                "package com.example;\n"
+                "import javax.crypto.spec.IvParameterSpec;\n"
+                f"class {name} {{ void enc(boolean flag, boolean a, boolean b, byte[] rnd) {{ {body} }} }}\n"
+            )
+            self.assertTrue(self._has_rule(f"{name}.java", src, "CRYPTO-STATICIV"), name)
+        multi_arg_anon = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class MultiArgAnon {\n"
+            "    void f(byte[] rnd) {\n"
+            "        byte[] iv = rnd;\n"
+            "        register(new Listener(1, 2) { { iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16}; } });\n"
+            "        new IvParameterSpec(iv);\n"
+            "    }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("MultiArgAnon.java", multi_arg_anon, "CRYPTO-STATICIV"))
+        deep_sibling_field = (
+            "package com.example;\n"
+            "import javax.crypto.spec.IvParameterSpec;\n"
+            "class DeepSiblingField {\n"
+            "    void deep() { " + "{ " * 66 + "int x = 1;" + " }" * 66 + " }\n"
+            "    static byte[] IV = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};\n"
+            "    void use() { new IvParameterSpec(IV); }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("DeepSiblingField.java", deep_sibling_field, "CRYPTO-STATICIV"))
+
+        # Completed single-line ctrl before unconditional return, multiline if/for in finally, nested try return,
+        # deferred switch branch lambda, modifier/generic varargs, and Kotlin super<T> delegation.
+        for name, body, expect in (
+            ("FinIfLogRet", "try { throw new CertificateException(); } finally { if (debug) log(); return; }", True),
+            ("FinForLogRet", "try { throw new CertificateException(); } finally { for (String s : list) log(s); return; }", True),
+            ("FinMlIfRet", "try { throw new CertificateException(); } finally { if (a &&\n b &&\n c) return; }", False),
+            ("FinForRet", "try { throw new CertificateException(); } finally { for (int i = 0; i < n; i++) return; }", False),
+            ("FinTryRet", "try { throw new CertificateException(); } finally { try { return; } finally { log(); } }", True),
+            ("FinCondTryRet", "try { throw new CertificateException(); } finally { if (c) try { return; } finally { log(); } }", False),
+            ("SwDefLambda", "Runnable r = switch (a) { default -> () -> delegate.checkServerTrusted(c, a); };", True),
+        ):
+            src = f"class {name} {{ public void checkServerTrusted(X509Certificate[] c, String a) {{ {body} }} }}\n"
+            self.assertEqual(self._has_rule(f"{name}.java", src, "NET-TRUST-ALL"), expect, name)
+        for name, body, expect in (
+            ("CatchIfLogRet", "if (cond) log(e); return true;", True),
+            ("CatchForLogRet", "for (int i = 0; i < 2; i++) log(i); return true;", True),
+            ("CatchWhileLogRet", "while (has()) log(); return true;", True),
+            ("CatchIfLogBlkRet", "if (cond) log(); { return true; }", True),
+            ("CatchTryRet", "try { return true; } finally { log(); }", True),
+            ("CatchTryCatchFalse", "try { return true; } catch (Exception e2) { return false; }", False),
+        ):
+            src = (
+                f"class {name} {{ public boolean verify(String h, SSLSession s) {{ "
+                f"try {{ return check(h, s); }} catch (Exception e) {{ {body} }} }} }}\n"
+            )
+            self.assertEqual(self._has_rule(f"{name}.java", src, "NET-HOSTNAME"), expect, name)
+        self.assertTrue(self._has_rule(
+            "ModVararg.java",
+            "class ModVararg { public void checkServerTrusted(final X509Certificate...chain) {} }\n",
+            "NET-TRUST-ALL",
+        ))
+        self.assertTrue(self._has_rule(
+            "GenVararg.java",
+            "class GenVararg { public void checkServerTrusted(Map<String, Object>...args) {} }\n",
+            "NET-TRUST-ALL",
+        ))
+        self.assertFalse(self._has_rule(
+            "KtSuperDel.kt",
+            "class KtSuperDel : X509TrustManager { override fun checkServerTrusted(c: Array<X509Certificate>, a: String) { super<X509TrustManager>.checkServerTrusted(c, a) } }\n",
+            "NET-TRUST-ALL",
+        ))
+        # Non-first Kotlin when branches, unconditional blocks/switch in finally, multiline if-try in finally, 4-dot vararg.
+        for name, body, expect in (
+            ("WhenSecond", 'when (a) { "RSA" -> log()\n "EC" -> delegate.checkServerTrusted(c, a) }', False),
+            ("WhenElse", 'when (a) { "RSA" -> log()\n else -> delegate.checkServerTrusted(c, a) }', False),
+            ("FinBareBlk", "try { delegate.checkServerTrusted(c, a); } finally { { return; } }", True),
+            ("FinSyncBlk", "try { delegate.checkServerTrusted(c, a); } finally { synchronized (this) { return; } }", True),
+            ("FinLblBlk", "try { delegate.checkServerTrusted(c, a); } finally { lbl: { return; } }", True),
+            ("FinSwDefault", "try { delegate.checkServerTrusted(c, a); } finally { switch (a) { default -> return; } }", True),
+            ("FinMlIfTry", "try { delegate.checkServerTrusted(c, a); } finally { if (c != null)\n try { return; } finally { log(); } }", False),
+        ):
+            ext = "kt" if name.startswith("When") else "java"
+            if ext == "kt":
+                src = f"class {name} : X509TrustManager {{ override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {{ {body} }} }}\n"
+            else:
+                src = f"class {name} {{ public void checkServerTrusted(X509Certificate[] c, String a) {{ {body} }} }}\n"
+            self.assertEqual(self._has_rule(f"{name}.{ext}", src, "NET-TRUST-ALL"), expect, name)
+        self.assertFalse(SSC._is_java_typed_param("foo....bar"))
+        # Multiline expression lambda, braced/guarded/partial switch/when in finally, pure return try-catch in finally.
+        for name, body, expect in (
+            ("MlLambda", "Runnable r = () ->\n    delegate.checkServerTrusted(c, a);", True),
+            ("SwMl", "switch (a) { default -> () ->\n delegate.checkServerTrusted(c, a); }", True),
+            ("SwAssignMl", "switch (a) { default -> r = () ->\n delegate.checkServerTrusted(c, a); }", True),
+            ("FinDefBr", "try { delegate.checkServerTrusted(c, a); } finally { switch (a) { default -> { return; } } }", True),
+            ("FinIfSw", "try { delegate.checkServerTrusted(c, a); } finally { if (c != null) switch (a) { default -> return; } }", False),
+            ("FinIfSwMl", "try { delegate.checkServerTrusted(c, a); } finally { if (c != null)\n switch (a) { default -> return; } }", False),
+            ("FinPartSw", 'try { delegate.checkServerTrusted(c, a); } finally { switch (a) { case "RSA" -> log(); default -> return; } }', False),
+            ("FinAllSw", 'try { delegate.checkServerTrusted(c, a); } finally { switch (a) { case "RSA" -> return; default -> return; } }', True),
+            ("FinTryRetCatchThrow", "try { delegate.checkServerTrusted(c, a); } finally { try { return; } catch (Exception e) { throw new CertificateException(e); } }", True),
+            ("FinWhenElseBr", "try { delegate.checkServerTrusted(c, a) } finally { when (a) { else -> { return } } }", True),
+            ("FinWhenPart", "try { delegate.checkServerTrusted(c, a) } finally { when (a) { 1 -> log()\n else -> return } }", False),
+        ):
+            ext = "kt" if "When" in name else "java"
+            if ext == "kt":
+                src = f"class {name} : X509TrustManager {{ override fun checkServerTrusted(c: Array<X509Certificate>, a: String) {{ {body} }} }}\n"
+            else:
+                src = f"class {name} {{ public void checkServerTrusted(X509Certificate[] c, String a) {{ {body} }} }}\n"
+            self.assertEqual(self._has_rule(f"{name}.{ext}", src, "NET-TRUST-ALL"), expect, name)
+
+        # for-header static IV declarations stay scoped to the loop body and
+        # must not shadow a safe outer field after the loop exits.
+        for_leak_safe = (
+            "class ForScope {\n"
+            "  static byte[] iv = randomBytes();\n"
+            "  void braced() {\n"
+            "    for (byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}; ok(); i++) { foo(); }\n"
+            "    new IvParameterSpec(iv);\n"
+            "  }\n"
+            "  void braceless() {\n"
+            "    for (byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}; ok(); i++) foo();\n"
+            "    new IvParameterSpec(iv);\n"
+            "  }\n"
+            "}\n"
+        )
+        self.assertFalse(self._has_rule("ForScope.java", for_leak_safe, "CRYPTO-STATICIV"))
+        for_inside_vuln = (
+            "class ForInside {\n"
+            "  void f() {\n"
+            "    for (byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}; ok(); i++) {\n"
+            "      new IvParameterSpec(iv);\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        self.assertTrue(self._has_rule("ForInside.java", for_inside_vuln, "CRYPTO-STATICIV"))
+
+        # Brace-opened Kotlin typed lambda literal must still be blanked.
+        self.assertEqual(
+            SSC._collapse_ws(SSC._strip_inline_arg_lambdas("{ x: Int -> log(a) }")),
+            "{ x: Int -> }",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

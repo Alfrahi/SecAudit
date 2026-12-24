@@ -794,3 +794,605 @@ class TestFlowdroidBoundaries(unittest.TestCase):
         for f in doc["findings"]:
             self.assertEqual(f["confidence"], "potential")
             self.assertTrue(f["rule_id"].startswith("FLOW-"))
+
+
+class TestMultiHopFocusedFlows(unittest.TestCase):
+    """Bounded multi-hop intra-procedural propagation, cycles, and validation."""
+
+    def _model(
+        self,
+        src_files: dict[str, str],
+        *,
+        max_hops: int = SF.DEFAULT_MAX_FLOW_HOPS,
+    ):
+        pkg = "com.demo.multihop"
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {"AndroidManifest.xml": _manifest(pkg=pkg, exported="true")})
+            _write_tree(src, src_files)
+            graph = _graph_for(ap, src)
+            model = SF.build_focused_flows(
+                src, app_package=pkg, component_graph=graph, max_hops=max_hops,
+            )
+            findings = SF.flow_findings(model)
+            return model, findings
+
+    def test_two_three_and_four_hop_chains_and_code_flows(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void twoHops(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a.trim();\n"
+            "    String c = buildUrl(b);\n"
+            "    wv.loadUrl(c);\n"
+            "  }\n"
+            "  void fourHops(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a.trim();\n"
+            "    String c = buildUrl(b);\n"
+            '    String d = c.replace(" ", "%20");\n'
+            "    String e = wrap(d);\n"
+            "    wv.loadUrl(e);\n"
+            "  }\n"
+            "}\n"
+        )
+        model, findings = self._model({"com/demo/multihop/Main.java": java})
+        self.assertEqual(model["summary"]["flows"], 2)
+        by_method = {o["sink"]["method"]: o for o in model["flows"]}
+        self.assertEqual(by_method["twoHops"]["hops"], 2)
+        self.assertEqual(by_method["fourHops"]["hops"], 4)
+        self.assertEqual(len(by_method["fourHops"]["chain"]), 4)
+        for occ in model["flows"]:
+            self.assertEqual(occ["confidence"], "potential")
+            self.assertEqual(occ["input"]["var"], "a")
+
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f.confidence, "potential")
+        steps = f.extra["code_flows"]
+        self.assertTrue(any("propagated a -> b" in s["detail"] for s in steps))
+        self.assertTrue(any("propagated d -> e" in s["detail"] for s in steps))
+
+        # Five hops exceed the default cap of 4, staying silent until raised.
+        five_hop_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void fiveHops(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a.trim();\n"
+            "    String c = buildUrl(b);\n"
+            "    String d = normalize(c);\n"
+            "    String e = wrap(d);\n"
+            "    String f = finalizeUrl(e);\n"
+            "    wv.loadUrl(f);\n"
+            "  }\n"
+            "}\n"
+        )
+        m_default, f_default = self._model({"com/demo/multihop/Main.java": five_hop_java})
+        self.assertEqual(m_default["flows"], [])
+        self.assertEqual(f_default, [])
+        m_raised, _ = self._model({"com/demo/multihop/Main.java": five_hop_java}, max_hops=5)
+        self.assertEqual(len(m_raised["flows"]), 1)
+        self.assertEqual(m_raised["flows"][0]["hops"], 5)
+
+    def test_cycle_and_diamond_propagation_terminate_cleanly(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void cyclic(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a;\n"
+            "    a = b;\n"
+            "    b = a;\n"
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "  void diamond(WebView wv) {\n"
+            '    String s = getIntent().getStringExtra("d");\n'
+            "    String t = s + s;\n"
+            "    String u = t + t;\n"
+            "    String v = u + u;\n"
+            "    String w = v + v;\n"
+            "    wv.loadUrl(w);\n"
+            "  }\n"
+            "}\n"
+        )
+        model, findings = self._model({"com/demo/multihop/Main.java": java})
+        self.assertEqual(len(model["flows"]), 2)
+        by_method = {o["sink"]["method"]: o for o in model["flows"]}
+        self.assertEqual(by_method["cyclic"]["hops"], 1)
+        self.assertEqual(by_method["diamond"]["hops"], 4)
+        self.assertEqual(findings[0].confidence, "potential")
+
+    def test_validation_along_chain_suppresses_while_callback_validation_does_not(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.net.Uri;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void validatedEarly(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            '    if (!"https".equals(Uri.parse(a).getScheme())) { return; }\n'
+            "    String b = a.trim();\n"
+            "    String c = buildUrl(b);\n"
+            "    wv.loadUrl(c);\n"
+            "  }\n"
+            "  void validatedMidChain(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a.trim();\n"
+            '    if (b == null || !b.startsWith("https://")) { return; }\n'
+            "    String c = buildUrl(b);\n"
+            "    wv.loadUrl(c);\n"
+            "  }\n"
+            "  void deferredValidation(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    wv.post(new Runnable() {\n"
+            "      public void run() {\n"
+            "        if (Uri.parse(a).getScheme() == null) { return; }\n"
+            "      }\n"
+            "    });\n"
+            "    String b = a.trim();\n"
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "}\n"
+        )
+        model, _ = self._model({"com/demo/multihop/Main.java": java})
+        self.assertEqual(len(model["flows"]), 1)
+        self.assertEqual(model["flows"][0]["sink"]["method"], "deferredValidation")
+
+    def test_parameterized_sql_and_member_names_stay_silent(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.database.sqlite.SQLiteDatabase;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void paramSql(SQLiteDatabase db) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a.trim();\n"
+            "    String c = b.toLowerCase();\n"
+            '    db.rawQuery("SELECT * FROM users WHERE name = ?", new String[]{c});\n'
+            "  }\n"
+            "  void unrelatedMember(WebView wv, Helper helper) {\n"
+            '    String u = getIntent().getStringExtra("u");\n'
+            "    String b = helper.u;\n"
+            "    String c = helper.u();\n"
+            '    String d = "u";\n'
+            "    wv.loadUrl(b);\n"
+            "    wv.loadUrl(c);\n"
+            "    wv.loadUrl(d);\n"
+            "  }\n"
+            "}\n"
+        )
+        model, findings = self._model({"com/demo/multihop/Main.java": java})
+        self.assertEqual(model["flows"], [])
+        self.assertEqual(findings, [])
+
+    def test_retaint_after_validation_and_callback_local_isolation(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.net.Uri;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void retaint(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a;\n"
+            '    if (!"https".equals(Uri.parse(b).getScheme())) { return; }\n'
+            "    b = a;\n"
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "  void retaint2hop(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    String b = a;\n"
+            '    if (!"https".equals(Uri.parse(b).getScheme())) { return; }\n'
+            "    String c = a;\n"
+            "    b = c;\n"
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "  void callbackShadow(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    wv.post(new Runnable() {\n"
+            "      public void run() {\n"
+            "        String b = a;\n"
+            "      }\n"
+            "    });\n"
+            '    String b = "https://safe.example.com";\n'
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "}\n"
+        )
+        model, _ = self._model({"com/demo/multihop/Main.java": java})
+        methods = {o["sink"]["method"] for o in model["flows"]}
+        self.assertEqual(methods, {"retaint", "retaint2hop"})
+
+    def test_max_hops_rejects_bool_and_negative(self):
+        for bad in (True, False, -1, "4"):
+            with self.subTest(max_hops=bad):
+                with self.assertRaises(ValueError):
+                    SF.build_focused_flows(None, max_hops=bad)  # type: ignore[arg-type]
+
+    def test_anon_rhs_callback_bang_bang_this_chained_and_multiline_validation(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  String u;\n"
+            "  void anonRhs(WebView wv) {\n"
+            '    final String a = getIntent().getStringExtra("u");\n'
+            "    Runnable r = new Runnable() {\n"
+            "      public void run() {\n"
+            "        String b = a.trim();\n"
+            "        wv.loadUrl(b);\n"
+            "      }\n"
+            "    };\n"
+            "  }\n"
+            "  void argCallback(WebView wv) {\n"
+            '    final String a = getIntent().getStringExtra("u");\n'
+            "    wv.post(new Runnable() {\n"
+            "      public void run() {\n"
+            "        String b = a.trim();\n"
+            "        wv.loadUrl(b);\n"
+            "      }\n"
+            "    });\n"
+            "  }\n"
+            "  void thisField(WebView wv) {\n"
+            '    this.u = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(this.u);\n"
+            "  }\n"
+            "  void chainedSeed(WebView wv) {\n"
+            "    String b;\n"
+            '    String a = b = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "  void multilineValidated(WebView wv) {\n"
+            '    String u = getIntent().getStringExtra("u");\n'
+            "    if (!u\n"
+            "      .trim()\n"
+            '      .startsWith("https://")) { return; }\n'
+            "    wv.loadUrl(u);\n"
+            "  }\n"
+            "}\n"
+        )
+        kt = (
+            "package com.demo.multihop\n"
+            "import android.app.Activity\n"
+            "import android.webkit.WebView\n"
+            "class Main : Activity() {\n"
+            "  fun bangBang(wv: WebView) {\n"
+            '    val a = intent.getStringExtra("u")!!\n'
+            "    val b = a.trim()\n"
+            "    val c = b.toLowerCase()\n"
+            "    wv.loadUrl(c)\n"
+            "  }\n"
+            "}\n"
+        )
+        model_j, _ = self._model({"com/demo/multihop/Main.java": java})
+        self.assertEqual(
+            {o["sink"]["method"] for o in model_j["flows"]},
+            {"run", "thisField", "chainedSeed"},
+        )
+        model_k, _ = self._model({"com/demo/multihop/Main.kt": kt})
+        self.assertEqual(len(model_k["flows"]), 1)
+        self.assertEqual(model_k["flows"][0]["hops"], 2)
+
+    def test_strict_chain_seeds_string_lines_spaced_member_and_wrapped_callback(self):
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void multiDecl(WebView wv) {\n"
+            '    String safe = "https://safe.example.com", u = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(safe);\n"
+            "  }\n"
+            "  void callWrapped(WebView wv) {\n"
+            '    String b;\n'
+            '    boolean ok = check(b = getIntent().getStringExtra("u"));\n'
+            "    wv.loadUrl(ok);\n"
+            "  }\n"
+            "  void spacedMember(WebView wv, Helper helper) {\n"
+            '    String u = getIntent().getStringExtra("u");\n'
+            "    String b = helper . u;\n"
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "  void wrappedArg(WebView wv) {\n"
+            '    String tainted = getIntent().getStringExtra("u");\n'
+            "    String s = helper(new Runnable() { public void run() { int q = 1; } }, tainted);\n"
+            "    wv.loadUrl(s);\n"
+            "  }\n"
+            "  void multilineTernary(WebView wv, boolean cond) {\n"
+            '    String tA = getIntent().getStringExtra("a");\n'
+            "    String s = cond\n"
+            "        ? tA\n"
+            '        : "https://safe.example.com";\n'
+            "    wv.loadUrl(s);\n"
+            "  }\n"
+            "}\n"
+        )
+        kt = (
+            "package com.demo.multihop\n"
+            "import android.app.Activity\n"
+            "import android.webkit.WebView\n"
+            "class Main : Activity() {\n"
+            "  fun literalLines(wv: WebView) {\n"
+            '    val a = intent.getStringExtra("u")\n'
+            '    val b = "https://safe.example.com"\n'
+            "    val c = a.trim()\n"
+            "    wv.loadUrl(b)\n"
+            "    wv.loadUrl(c)\n"
+            "  }\n"
+            "  fun safeBeforeRead(wv: WebView) {\n"
+            '    val safe = "https://safe.example.com"\n'
+            '    val u = intent.getStringExtra("u")\n'
+            "    wv.loadUrl(safe)\n"
+            "  }\n"
+            "}\n"
+        )
+        model_j, _ = self._model({"com/demo/multihop/Main.java": java})
+        self.assertEqual(
+            {o["sink"]["method"] for o in model_j["flows"]},
+            {"wrappedArg", "multilineTernary"},
+        )
+        model_k, _ = self._model({"com/demo/multihop/Main.kt": kt})
+        self.assertEqual(len(model_k["flows"]), 1)
+        self.assertEqual(model_k["flows"][0]["input"]["var"], "a")
+
+        # Lambda-local and block-local declarations must not leak into outer scope,
+        # while Outer.this.field and chained this.b seeds remain tracked.
+        scope_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  String u;\n"
+            "  void javaLambdaLeak(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    wv.post(() -> { String b = a; });\n"
+            '    String b = "https://safe.example.com";\n'
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "  void blockLocalLeak(WebView wv, boolean cond) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            "    if (cond) { String b = a; log(b); }\n"
+            '    String b = "https://safe.example.com";\n'
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "  void outerThisField(WebView wv) {\n"
+            '    this.u = getIntent().getStringExtra("u");\n'
+            "    wv.post(new Runnable() {\n"
+            "      public void run() { wv.loadUrl(Main.this.u); }\n"
+            "    });\n"
+            "  }\n"
+            "  void chainedThisSeed(WebView wv) {\n"
+            '    String a = this.u = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "}\n"
+        )
+        scope_kt = (
+            "package com.demo.multihop\n"
+            "import android.app.Activity\n"
+            "import android.webkit.WebView\n"
+            "class Main : Activity() {\n"
+            "  fun ktLambdaLeak(wv: WebView) {\n"
+            '    val a = intent.getStringExtra("u")\n'
+            "    wv.post { val b = a }\n"
+            '    val b = "https://safe.example.com"\n'
+            "    wv.loadUrl(b)\n"
+            "  }\n"
+            "}\n"
+        )
+        ms_j, _ = self._model({"com/demo/multihop/Main.java": scope_java})
+        self.assertEqual({o["sink"]["method"] for o in ms_j["flows"]}, {"run", "chainedThisSeed"})
+        ms_k, _ = self._model({"com/demo/multihop/Main.kt": scope_kt})
+        self.assertEqual(ms_k["flows"], [])
+
+        # Non-this receiver seeds, Outer.this chained seeds, escaped text block,
+        # and code_flows truncation retaining the final sink step.
+        member_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  String u;\n"
+            "  void nonThisSeed(WebView wv, Helper helper) {\n"
+            '    helper.u = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(u);\n"
+            "    wv.loadUrl(this.u);\n"
+            "  }\n"
+            "  void chainThroughNonThis(WebView wv, Helper helper) {\n"
+            '    String a = helper.u = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "  void chainThroughOuterThis(WebView wv) {\n"
+            '    String a = Main.this.u = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "  void escapedTextBlock(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            '    String tb = """\n'
+            '      \\"""\n'
+            "      String b = a;\n"
+            '    """;\n'
+            "    wv.loadUrl(b);\n"
+            "  }\n"
+            "}\n"
+        )
+        mm, _ = self._model({"com/demo/multihop/Main.java": member_java})
+        self.assertEqual(
+            {o["sink"]["method"] for o in mm["flows"]},
+            {"chainThroughNonThis", "chainThroughOuterThis"},
+        )
+        trunc_group = [{
+            "file": "A.java",
+            "line": 10,
+            "input": {"file": "A.java", "line": 1, "var": "a", "read": "getStringExtra()"},
+            "sink": {"file": "A.java", "line": 10, "call": "loadUrl(", "method": "f"},
+            "chain": [
+                {"file": "A.java", "line": 2, "var": "b", "from_var": "a", "expr": "a"},
+                {"file": "A.java", "line": 3, "var": "c", "from_var": "b", "expr": "b"},
+                {"file": "A.java", "line": 4, "var": "d", "from_var": "c", "expr": "c"},
+            ],
+        }]
+        t_steps = SF._code_flow_steps(trunc_group, limit=4)
+        self.assertEqual(len(t_steps), 4)
+        self.assertTrue(t_steps[-1]["detail"].startswith("sink:"))
+
+        # Generic multi-declarator and complex multi-segment non-this receiver chains.
+        chain_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void genericMulti(WebView wv) {\n"
+            '    String u = getIntent().getStringExtra("u");\n'
+            '    Map<String, Integer> m1 = safe, m2 = wrap(u);\n'
+            "    wv.loadUrl(m2);\n"
+            "  }\n"
+            "  void deepObjChain(WebView wv, Obj obj) {\n"
+            '    String a = obj.inner.b = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "  void thisHelperChain(WebView wv) {\n"
+            '    String a = this.helper.b = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "  void callRecvChain(WebView wv) {\n"
+            '    String a = getHelper().b = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "  void indexedRecvChain(WebView wv, Obj[] arr) {\n"
+            '    String a = arr[0].b = getIntent().getStringExtra("u");\n'
+            "    wv.loadUrl(a);\n"
+            "  }\n"
+            "}\n"
+        )
+        mc, _ = self._model({"com/demo/multihop/Main.java": chain_java})
+        self.assertEqual(
+            {o["sink"]["method"] for o in mc["flows"]},
+            {"genericMulti", "deepObjChain", "thisHelperChain", "callRecvChain", "indexedRecvChain"},
+        )
+        # Ternary receiver chain and multi-level Outer.Inner.this qualifier.
+        self.assertEqual(
+            SF._tainted_vars_for('String a = (flag ? h1 : h2).b = getIntent().getStringExtra("k");', 0, 32),
+            ["a"],
+        )
+        self.assertEqual(
+            SF._tainted_vars_for('String a = Outer.Inner.this.u = getIntent().getStringExtra("k");', 0, 32),
+            ["u", "a"],
+        )
+        # Comma inside a parenthesized lambda block must not terminate blanking early.
+        lam_comma_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void lambdaComma(WebView wv) {\n"
+            '    String a = getIntent().getStringExtra("u");\n'
+            '    String b = foo(x -> { int y = 1, z = 2; return a; }, "safe");\n'
+            '    String c = foo(x -> { int[] arr = {1, 2}; return a; }, "safe");\n'
+            "    wv.loadUrl(b);\n"
+            "    wv.loadUrl(c);\n"
+            "  }\n"
+            "}\n"
+        )
+        mlc, _ = self._model({"com/demo/multihop/Main.java": lam_comma_java})
+        self.assertEqual(mlc["flows"], [])
+        # Outer$Inner.this qualifier and multiline expression lambda RHS.
+        self.assertEqual(
+            SF._tainted_vars_for('String a = Outer$Inner.this.u = getIntent().getStringExtra("k");', 0, 32),
+            ["u", "a"],
+        )
+        ml_lam_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void mlLambda(WebView wv) {\n"
+            '    String u = getIntent().getStringExtra("url");\n'
+            "    Runnable r = () ->\n"
+            "        log(u);\n"
+            "    wv.loadUrl(String.valueOf(r));\n"
+            "  }\n"
+            "}\n"
+        )
+        mll, _ = self._model({"com/demo/multihop/Main.java": ml_lam_java})
+        self.assertEqual(mll["flows"], [])
+
+    def test_lambda_capture_rhs_never_mints_a_propagation_hop(self):
+        """A variable only captured inside a deferred lambda body is not a
+        value copy: ``Runnable r = () -> log(a);`` must not record ``a`` into
+        ``r`` as a propagation hop, directly or through a second variable,
+        while a top-level reference in the same RHS stays tracked."""
+        java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            "  void oneHop(WebView wv) {\n"
+            '    final String a = getIntent().getStringExtra("u");\n'
+            "    Runnable r = () -> log(a);\n"
+            "    wv.loadUrl(r.toString());\n"
+            "  }\n"
+            "  void twoHops(WebView wv) {\n"
+            '    final String a = getIntent().getStringExtra("u");\n'
+            "    Runnable r = () -> log(a);\n"
+            "    String c = r.toString();\n"
+            "    wv.loadUrl(c);\n"
+            "  }\n"
+            "  void topLevelRefNextToLambda(WebView wv) {\n"
+            '    final String a = getIntent().getStringExtra("u");\n'
+            '    String c = "" + list.stream().map(x -> x).count() + a;\n'
+            "    wv.loadUrl(c);\n"
+            "  }\n"
+            "}\n"
+        )
+        model, findings = self._model({"com/demo/multihop/Main.java": java})
+        # The lambda-capture methods are silent; only the genuine top-level
+        # reference (whose value is copied at assignment time) still flows.
+        self.assertEqual({o["sink"]["method"] for o in model["flows"]}, {"topLevelRefNextToLambda"})
+        self.assertEqual(model["flows"][0]["hops"], 1)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].confidence, "potential")
+        self.assertEqual(findings[0].extra["occurrences"], 1)
+
+        # for-header untrusted declarations stay scoped to the loop body
+        # (both braced and braceless) and never leak to an outer field/sink.
+        for_scope_java = (
+            "package com.demo.multihop;\n"
+            "import android.app.Activity;\n"
+            "import android.webkit.WebView;\n"
+            "public class Main extends Activity {\n"
+            '  String u = "https://safe.example";\n'
+            "  void braced(WebView wv, boolean ok) {\n"
+            '    for (String u = getIntent().getStringExtra("k"); ok; ok = false) {\n'
+            "      log(u);\n"
+            "    }\n"
+            "    String safe = u;\n"
+            "    wv.loadUrl(safe);\n"
+            "  }\n"
+            "  void braceless(WebView wv, boolean ok) {\n"
+            '    for (String u = getIntent().getStringExtra("k"); ok; ok = false)\n'
+            "      log(u);\n"
+            "    wv.loadUrl(u);\n"
+            "  }\n"
+            "  void inside(WebView wv, boolean ok) {\n"
+            '    for (String u = getIntent().getStringExtra("k"); ok; ok = false) {\n'
+            "      wv.loadUrl(u);\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        m_for, _ = self._model({"com/demo/multihop/Main.java": for_scope_java})
+        self.assertEqual({o["sink"]["method"] for o in m_for["flows"]}, {"inside"})
