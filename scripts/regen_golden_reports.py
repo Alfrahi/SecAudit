@@ -394,6 +394,7 @@ def sync_golden_reports(*, write: bool = False) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    C.configure_tmp_dir()
     parser = argparse.ArgumentParser(
         description="Regenerate or check golden report files for the four fixture APKs."
     )

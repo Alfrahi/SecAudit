@@ -21,13 +21,32 @@ per session.
 from __future__ import annotations
 
 import os
+import sys
+import tempfile
+from pathlib import Path
+
+# The suite runs under the project interpreter, so the canonical hardened
+# temp-directory setup lives in ``lib.common.paths`` and is reused verbatim
+# here instead of maintaining a second copy: symlink/foreign-owner refusals,
+# 0700 enforcement, and the once-per-process decline warnings all come from
+# the one implementation that the pipeline itself uses.
+_ROOT = Path(__file__).resolve().parent.parent
+for _p in (str(_ROOT), str(_ROOT / "audit")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from lib import common as C  # noqa: E402
 
 # Path redirects only.  The opt-in gates (SECAUDIT_SMOKE, SECAUDIT_DEVICE,
 # SECAUDIT_IOS_DEVICE / SECAUDIT_IOS_IPA) decide which tests run and must
 # stay visible to the suite.
 _AMBIENT_PATH_VARS = ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")
+_TMP_ENV_VARS = ("TMPDIR", "TEMP", "TMP")
 
 _saved_ambient_path_env: dict[str, str | None] = {}
+_saved_tmp_env: dict[str, str | None] = {}
+_saved_tempfile_tempdir: str | None = None
+_tmp_env_saved: bool = False
 
 
 def scrub_ambient_path_env() -> dict[str, str | None]:
@@ -76,10 +95,22 @@ def pytest_configure(config):
 
 
 def pytest_sessionstart(session):
-    """Scrub ambient path redirects once, before any test module is collected."""
+    """Scrub ambient path redirects and direct temp files to ``<repo>/.tmp``."""
+    global _saved_tempfile_tempdir, _tmp_env_saved
     _saved_ambient_path_env.update(scrub_ambient_path_env())
+    if not _tmp_env_saved:
+        _saved_tmp_env.clear()
+        _saved_tmp_env.update({name: os.environ.get(name) for name in _TMP_ENV_VARS})
+        _saved_tempfile_tempdir = tempfile.tempdir
+        _tmp_env_saved = True
+    C.configure_tmp_dir()
 
 
 def pytest_sessionfinish(session, exitstatus):
     """Restore the pre-session environment when the run ends."""
+    global _tmp_env_saved
     restore_ambient_path_env(_saved_ambient_path_env)
+    if _tmp_env_saved:
+        restore_ambient_path_env(_saved_tmp_env)
+        tempfile.tempdir = _saved_tempfile_tempdir
+        _tmp_env_saved = False

@@ -1370,6 +1370,7 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
 
 
 def main(argv=None) -> int:
+    C.configure_tmp_dir()
     args = build_parser().parse_args(argv)
     log_fmt_arg = getattr(args, "log_format", None)
     prev_log_fmt = C.set_log_format(log_fmt_arg) if log_fmt_arg is not None else None

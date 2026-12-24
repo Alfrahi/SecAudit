@@ -141,6 +141,7 @@ from .paths import (
     apks_dir,
     AUDIT,
     cleanup_temp_dirs,
+    configure_tmp_dir,
     LIB,
     load_work_index,
     P,
@@ -148,6 +149,7 @@ from .paths import (
     reports_dir,
     ROOT,
     temp_dir,
+    tmp_dir,
     update_work_index,
     work_dir,
     work_index_path,
@@ -217,7 +219,7 @@ __all__ = [
     # paths
     "P", "apks_dir", "work_dir", "reports_dir", "work_index_path",
     "load_work_index", "update_work_index", "remove_work_index_entry",
-    "workdir_for", "temp_dir", "cleanup_temp_dirs",
+    "workdir_for", "temp_dir", "tmp_dir", "configure_tmp_dir", "cleanup_temp_dirs",
     # exec
     "child_env", "is_credential_env_key", "kill_process_tree", "run",
     "run_bounded", "spawn_detached",

@@ -461,7 +461,18 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def _configure_project_tmp() -> None:
+    """Delegate to the shared bootstrap helper (see ``scripts/_project_tmp.py``)."""
+    _scripts_dir = str(Path(__file__).resolve().parent)
+    if _scripts_dir not in sys.path:
+        sys.path.insert(0, _scripts_dir)
+    from _project_tmp import configure_project_tmp
+
+    configure_project_tmp(ROOT)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _configure_project_tmp()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="cmd", required=True)
 

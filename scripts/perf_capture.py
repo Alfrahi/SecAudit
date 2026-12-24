@@ -1354,6 +1354,7 @@ def _print_gate(fresh: dict, baseline: dict, *, budgets: dict) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point: capture (default) or the two-document ``--check`` gate."""
+    C.configure_tmp_dir()
     parser = argparse.ArgumentParser(
         description=(
             "Capture fixed-host cold/warm performance distributions for the "

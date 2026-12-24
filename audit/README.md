@@ -459,6 +459,25 @@ only the `mobsf`/`zap` config sections; `--config` and `--strict` apply there,
 `zap export` honours the path overrides, and every stage does too. The four
 globals may be given before or after the command at any nesting depth.
 
+### Temporary files (`<repo>/.tmp`)
+
+At startup the CLI points `tempfile` and `TMPDIR`/`TEMP`/`TMP` at
+`<repo>/.tmp` (git-ignored, mode `0700`), so scratch files from the toolkit
+and its child tools land inside the checkout instead of a shared `/tmp`. An
+explicit non-`/tmp` `TMPDIR` set by the operator is honoured when it is an
+existing writable directory and otherwise declined. `<repo>/.tmp` itself is
+created with mode `0700`; an existing directory is adopted only when it is a
+directory owned by the current user carrying no group/other permission bits —
+a permissive directory owned by the current user is tightened to `0700`, and
+anything foreign-owned, symlinked, or otherwise unsecurable is refused
+(`chmod` cannot take access away from a foreign owner). Every refusal is
+reported once as a warning (`not using … as the temporary directory …`), after
+which temporary files use the default system location; a configured directory
+that vanishes mid-run degrades the same way instead of aborting the stage. The
+pre-toolchain scripts (`fetch_tools`, `build_wheelhouse`) share the same
+semantics through `scripts/_project_tmp.py`, and the test suite configures its
+session through the same `lib.common.paths` implementation.
+
 | Command | Purpose |
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
@@ -4290,7 +4309,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3189 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3201 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

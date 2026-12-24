@@ -12,7 +12,7 @@ import tempfile
 import time
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -1140,6 +1140,279 @@ class TestWorkDirFallback(unittest.TestCase):
                  mock.patch.object(C, "_is_writable", return_value=True):
                 wd = C.work_dir()
                 self.assertEqual(wd, foreign_dir)
+
+
+class TestTempDirConfiguration(unittest.TestCase):
+    """``configure_tmp_dir``: hardened creation, refusal, and override envs."""
+
+    def setUp(self):
+        self._old_env = {k: os.environ.get(k) for k in ("TMPDIR", "TEMP", "TMP")}
+        self._old_tempdir = tempfile.tempdir
+        for k in ("TMPDIR", "TEMP", "TMP"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        for k, v in self._old_env.items():
+            if v is not None:
+                os.environ[k] = v
+            else:
+                os.environ.pop(k, None)
+        tempfile.tempdir = self._old_tempdir
+
+    def test_fresh_tmp_dir_is_created_0700_regardless_of_umask(self):
+        """A new ``<repo>/.tmp`` must never leak default-umask permission bits."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / ".tmp"
+            old_umask = os.umask(0o000)
+            try:
+                created = C.configure_tmp_dir(base=target)
+            finally:
+                os.umask(old_umask)
+            self.assertEqual(created, target)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(os.environ["TMPDIR"], str(target))
+            self.assertEqual(os.environ["TEMP"], str(target))
+            self.assertEqual(os.environ["TMP"], str(target))
+            self.assertEqual(tempfile.tempdir, str(target))
+
+    def test_unsecurable_new_tmp_dir_is_refused(self):
+        """A directory whose 0700 hardening fails is never adopted as TMPDIR."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / ".tmp"
+            captured_warnings = []
+            with mock.patch("os.chmod", side_effect=PermissionError(13, "denied")), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+            self.assertTrue(target.is_dir())
+            self.assertNotIn("TMPDIR", os.environ)
+            self.assertIs(tempfile.tempdir, self._old_tempdir)
+            self.assertTrue(any("cannot be secured" in w and str(target) in w for w in captured_warnings))
+
+    def test_windows_temp_override_is_honored(self):
+        """On Windows the documented override envs are TEMP/TMP, not TMPDIR."""
+        with tempfile.TemporaryDirectory() as td:
+            win_temp = Path(td) / "win-temp"
+            win_temp.mkdir()
+            os.environ["TEMP"] = str(win_temp)
+            os.environ["TMP"] = str(win_temp)
+            with mock.patch("os.name", "nt"):
+                # Under a patched os.name, Path() itself constructs the other
+                # flavour — compare the location through that flavour.
+                self.assertEqual(
+                    PureWindowsPath(str(C.configure_tmp_dir())), PureWindowsPath(win_temp)
+                )
+            self.assertNotIn("TMPDIR", os.environ)
+            self.assertIs(tempfile.tempdir, self._old_tempdir)
+
+    def test_posix_ignores_temp_and_targets_repo_tmp(self):
+        """On POSIX only TMPDIR is an override; TEMP alone never wins."""
+        with tempfile.TemporaryDirectory() as td:
+            sandbox = Path(td) / ".tmp"
+            os.environ["TEMP"] = str(Path(td) / "elsewhere")
+            with mock.patch("lib.common.paths.tmp_dir", return_value=sandbox):
+                self.assertEqual(C.configure_tmp_dir(), sandbox)
+            self.assertEqual(sandbox.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(os.environ["TMPDIR"], str(sandbox))
+
+    def test_existing_permissive_tmp_dir_is_tightened(self):
+        """A pre-existing user-owned permissive ``.tmp`` is hardened, not adopted."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / ".tmp"
+            target.mkdir(mode=0o777)
+            os.chmod(target, 0o777)
+            created = C.configure_tmp_dir(base=target)
+            self.assertEqual(created, target)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(os.environ["TMPDIR"], str(target))
+
+    def test_existing_foreign_owned_dir_is_declined(self):
+        """A directory owned by another UID is never adopted, even when permissive."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / ".tmp"
+            target.mkdir(mode=0o777)
+            os.chmod(target, 0o777)
+            captured_warnings = []
+            foreign_uid = (os.getuid() if hasattr(os, "getuid") else 1000) + 4242
+            with mock.patch("os.getuid", return_value=foreign_uid), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+            # Root must not adopt a foreign-owned 0700 .tmp either (mock fstat so it holds when run as real UID 0).
+            os.chmod(target, 0o700)
+            real_fstat = os.fstat
+            real_stat = target.stat()
+
+            class _FakeStat:
+                st_mode = real_stat.st_mode
+                st_uid = 1234
+
+            with mock.patch("os.getuid", return_value=0), \
+                 mock.patch("os.fstat", side_effect=lambda fd: _FakeStat() if fd >= 0 else real_fstat(fd)), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+            os.chmod(target, 0o777)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o777)
+            self.assertNotIn("TMPDIR", os.environ)
+            self.assertTrue(any("owned by UID" in w and str(target) in w for w in captured_warnings))
+
+    def test_existing_non_directory_tmp_is_declined(self):
+        """A stale ``.tmp`` file is refused with an observable reason."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / ".tmp"
+            target.write_text("stale", encoding="utf-8")
+            captured_warnings = []
+            with mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+            self.assertNotIn("TMPDIR", os.environ)
+            self.assertIs(tempfile.tempdir, self._old_tempdir)
+            self.assertTrue(any("not a directory" in w and str(target) in w for w in captured_warnings))
+
+    def test_existing_symlinked_tmp_is_declined(self):
+        """A symlinked ``.tmp`` is refused before any stat or creation happens."""
+        with tempfile.TemporaryDirectory() as td:
+            outside = Path(td) / "outside"
+            outside.mkdir()
+            target = Path(td) / ".tmp"
+            target.symlink_to(outside)
+            captured_warnings = []
+            with mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+            self.assertNotIn("TMPDIR", os.environ)
+            self.assertTrue(any("symlink" in w and str(target) in w for w in captured_warnings))
+
+            # Double-slash POSIX //tmp is treated as system /tmp; TOCTOU race before os.mkdir refuses symlink.
+            from lib.common import paths as paths_mod
+            self.assertTrue(paths_mod._is_system_tmp("//tmp"))
+            self.assertTrue(paths_mod._is_system_tmp("//tmp/"))
+            race_root = Path(td) / "race"
+            race_root.mkdir()
+            victim = race_root / "victim"
+            victim.mkdir(mode=0o755)
+            os.chmod(victim, 0o755)
+            race_target = race_root / ".tmp"
+            real_mkdir = os.mkdir
+
+            def plant_symlink(path, mode=0o777, *args, **kwargs):
+                if Path(path) == race_target:
+                    race_target.symlink_to(victim)
+                    raise FileExistsError(17, "exists")
+                return real_mkdir(path, mode, *args, **kwargs)
+
+            with mock.patch("os.mkdir", side_effect=plant_symlink), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=race_target))
+            self.assertEqual(victim.stat().st_mode & 0o777, 0o755)
+
+            # Standalone scripts/_project_tmp.py matches Windows TEMP/TMP and TOCTOU refusal.
+            scripts_dir = str(ROOT / "scripts")
+            if scripts_dir not in sys.path:
+                sys.path.insert(0, scripts_dir)
+            import _project_tmp as PT
+
+            win_temp = Path(td) / "win-pt"
+            win_temp.mkdir()
+            with mock.patch.dict(os.environ, {"TEMP": str(win_temp), "TMP": str(win_temp)}, clear=False), \
+                 mock.patch("os.name", "nt"):
+                os.environ.pop("TMPDIR", None)
+                self.assertEqual(PureWindowsPath(str(PT.configure_project_tmp(root=race_root))), PureWindowsPath(win_temp))
+            pt_race_root = Path(td) / "pt-race"
+            pt_race_root.mkdir()
+            pt_victim = pt_race_root / "victim"
+            pt_victim.mkdir(mode=0o755)
+            os.chmod(pt_victim, 0o755)
+            pt_target = pt_race_root / ".tmp"
+
+            def plant_pt_symlink(path, mode=0o777, *args, **kwargs):
+                if Path(path) == pt_target:
+                    pt_target.symlink_to(pt_victim)
+                    raise FileExistsError(17, "exists")
+                return real_mkdir(path, mode, *args, **kwargs)
+
+            with mock.patch("os.mkdir", side_effect=plant_pt_symlink), \
+                 mock.patch("sys.stderr", io.StringIO()):
+                self.assertIsNone(PT.configure_project_tmp(root=pt_race_root))
+            self.assertEqual(pt_victim.stat().st_mode & 0o777, 0o755)
+
+    def test_existing_usable_tmpdir_env_is_honored_verbatim(self):
+        """An explicit writable TMPDIR is used as-is: no creation, no env rewrite."""
+        with tempfile.TemporaryDirectory() as td:
+            os.environ["TMPDIR"] = td
+            created = C.configure_tmp_dir()
+            self.assertEqual(created, Path(td))
+            self.assertFalse((Path(td) / ".tmp").exists())
+            self.assertIs(tempfile.tempdir, self._old_tempdir)
+
+    def test_unusable_tmpdir_env_falls_back_to_project_tmp(self):
+        """A non-directory TMPDIR is declined and the hardened project dir wins."""
+        with tempfile.TemporaryDirectory() as td:
+            bogus = Path(td) / "bogus"
+            bogus.write_text("not a dir", encoding="utf-8")
+            sandbox = Path(td) / "project-tmp"
+            os.environ["TMPDIR"] = str(bogus)
+            captured_warnings = []
+            with mock.patch("lib.common.paths.tmp_dir", return_value=sandbox), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                created = C.configure_tmp_dir()
+            self.assertEqual(created, sandbox)
+            self.assertEqual(os.environ["TMPDIR"], str(sandbox))
+            self.assertTrue(any(str(bogus) in w and "TMPDIR" in w for w in captured_warnings))
+
+    def test_decline_warning_is_logged_once_per_candidate_and_reason(self):
+        """Repeated refusals of the same candidate do not repeat the warning."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / ".tmp"
+            target.write_text("stale", encoding="utf-8")
+            captured_warnings = []
+            with mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+                self.assertIsNone(C.configure_tmp_dir(base=target))
+            self.assertEqual(len([w for w in captured_warnings if str(target) in w]), 1)
+
+    def test_mkdtemp_in_degrades_when_parent_refuses(self):
+        """A temp parent that vanishes between validation and mkdtemp degrades."""
+        from lib.common import paths as paths_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            captured_warnings = []
+            real_mkdtemp = tempfile.mkdtemp
+
+            def flaky_mkdtemp(*args, **kwargs):
+                if kwargs.get("dir") == td:
+                    raise FileNotFoundError(2, "vanished")
+                return real_mkdtemp(*args, **kwargs)
+
+            with mock.patch("tempfile.mkdtemp", side_effect=flaky_mkdtemp), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                tempfile.tempdir = td
+                d = paths_mod._mkdtemp_in(td, "secaudit-degrade-")
+                self.assertNotEqual(tempfile.tempdir, td)
+            try:
+                self.assertTrue(d.is_dir())
+                self.assertFalse(str(d).startswith(str(td)))
+            finally:
+                shutil.rmtree(d, ignore_errors=True)
+            self.assertTrue(any("mkdtemp mid-run" in w for w in captured_warnings))
+
+            # Calling pytest_sessionstart twice must not overwrite the original saved TMPDIR/tempdir.
+            import tests.conftest as cf
+            saved_flag, saved_env, saved_td = cf._tmp_env_saved, dict(cf._saved_tmp_env), cf._saved_tempfile_tempdir
+            cf._tmp_env_saved = False
+            try:
+                os.environ["TMPDIR"] = td
+                tempfile.tempdir = td
+                with mock.patch.object(C, "configure_tmp_dir"):
+                    cf.pytest_sessionstart(None)
+                    os.environ["TMPDIR"] = str(Path(td) / "inner")
+                    tempfile.tempdir = str(Path(td) / "inner")
+                    cf.pytest_sessionstart(None)
+                cf.pytest_sessionfinish(None, 0)
+                self.assertEqual(os.environ.get("TMPDIR"), td)
+                self.assertEqual(tempfile.tempdir, td)
+            finally:
+                cf._tmp_env_saved = saved_flag
+                cf._saved_tmp_env.clear()
+                cf._saved_tmp_env.update(saved_env)
+                cf._saved_tempfile_tempdir = saved_td
 
 
 class TestSlugify(unittest.TestCase):

@@ -1154,6 +1154,7 @@ def _write_document(doc: dict, out_path: Path | None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    C.configure_tmp_dir()
     parser = argparse.ArgumentParser(description="Benchmark a gated plugin against labelled fixtures.")
     parser.add_argument("--plugin", required=True, help="plugin name (as discovered by the plugin host)")
     parser.add_argument("--apk", action="append", default=None, help="APK to benchmark (repeatable; default: apks/*.apk)")

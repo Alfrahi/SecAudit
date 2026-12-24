@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
 # SecAudit CLI wrapper - runs on the project's Python venv.
+# Temp-directory redirection to <repo>/.tmp is owned by audit.py's startup
+# (lib.common.paths.configure_tmp_dir), which hardens and validates the
+# directory and reports declines; the wrapper deliberately does not duplicate it.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec "$HERE/.venv/bin/python" "$HERE/audit/audit.py" "$@"
