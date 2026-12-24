@@ -27,6 +27,7 @@ paths = [
   # literals exist to match and mask secret shapes, so a token-shaped string
   # here is a pattern, not a credential.
   '''^audit/lib/rules_code\.py$''',
+  '''^audit/lib/rules/''',
   '''^audit/lib/ios/rules_ios\.py$''',
   '''^audit/lib/common/redact\.py$''',
   '''^audit/lib/secrets\.py$''',

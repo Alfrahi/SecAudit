@@ -653,6 +653,7 @@ class TestSecretScanningInCi(unittest.TestCase):
     # a security-relevant act that must fail here until done deliberately.
     ALLOWED_PATHS = {
         r"^audit/lib/rules_code\.py$",
+        r"^audit/lib/rules/",
         r"^audit/lib/ios/rules_ios\.py$",
         r"^audit/lib/common/redact\.py$",
         r"^audit/lib/secrets\.py$",

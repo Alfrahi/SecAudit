@@ -77,6 +77,7 @@ HOLDOUT_MANIFEST_PATH = OCCURRENCE_CORPUS_DIR / "holdout_manifest.json"
 # Detector identity: the pure rule/data modules that decide what fires.
 _DETECTOR_MODULES = (
     Path("rules_code.py"),
+    Path("rules"),
     Path("rules_manifest.py"),
     Path("ios") / "rules_ios.py",
 )
@@ -123,6 +124,17 @@ def detector_hash() -> str:
     h = hashlib.sha256()
     for rel in _DETECTOR_MODULES:
         p = base / rel
+        if p.is_dir():
+            for child in sorted(c for c in p.rglob("*.py") if "__pycache__" not in c.parts):
+                child_rel = child.relative_to(base)
+                h.update(child_rel.as_posix().encode("utf-8"))
+                h.update(b"\x00")
+                try:
+                    h.update(child.read_bytes())
+                except OSError:
+                    h.update(b"<missing>")
+                h.update(b"\x00")
+            continue
         h.update(rel.as_posix().encode("utf-8"))
         h.update(b"\x00")
         try:
