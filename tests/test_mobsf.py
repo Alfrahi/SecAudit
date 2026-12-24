@@ -340,6 +340,83 @@ class TestMobsfService(unittest.TestCase):
             self.assertEqual(kf.read_text(encoding="utf-8"), "token123\n")
             self.assertTrue(any("not git-ignored" in str(arg) for call in mock_warn.call_args_list for arg in call[0]))
 
+    def test_write_key_warns_when_key_file_unwritable(self):
+        from lib import mobsf as M
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / ".mobsf" / "api-key"
+            with mock.patch.object(C, "ROOT", Path(td)), \
+                 mock.patch.object(C, "warn") as mock_warn, \
+                 mock.patch.object(M, "key_file", return_value=kf), \
+                 mock.patch.object(
+                     C, "run_bounded",
+                     return_value=C.BoundedResult(0, "", "", False, 0.01),
+                 ), \
+                 mock.patch("os.open", side_effect=PermissionError("read-only")):
+                self.assertFalse(M._write_key("token123"))
+            self.assertTrue(
+                any("could not persist mobsf API key" in str(c[0][0]) and "PermissionError" in str(c[0][0])
+                    for c in mock_warn.call_args_list),
+                mock_warn.call_args_list,
+            )
+
+    def test_write_key_closes_fd_and_warns_on_fdopen_error(self):
+        from lib import mobsf as M
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / ".mobsf" / "api-key"
+            with mock.patch.object(C, "ROOT", Path(td)), \
+                 mock.patch.object(C, "warn") as mock_warn, \
+                 mock.patch.object(M, "key_file", return_value=kf), \
+                 mock.patch.object(
+                     C, "run_bounded",
+                     return_value=C.BoundedResult(0, "", "", False, 0.01),
+                 ), \
+                 mock.patch("os.open", return_value=42), \
+                 mock.patch("os.fdopen", side_effect=OSError("bad fd")), \
+                 mock.patch("os.close") as mock_close:
+                self.assertFalse(M._write_key("token123"))
+            mock_close.assert_called_once_with(42)
+            self.assertTrue(
+                any("could not persist mobsf API key" in str(c[0][0]) and "OSError" in str(c[0][0])
+                    for c in mock_warn.call_args_list),
+                mock_warn.call_args_list,
+            )
+
+    def test_write_key_warns_when_git_check_ignore_fails(self):
+        from lib import mobsf as M
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / ".mobsf" / "api-key"
+            with mock.patch.object(C, "ROOT", Path(td)), \
+                 mock.patch.object(C, "warn") as mock_warn, \
+                 mock.patch.object(M, "key_file", return_value=kf), \
+                 mock.patch.object(C, "run_bounded", side_effect=OSError("git missing")):
+                self.assertTrue(M._write_key("token123"))
+            self.assertEqual(kf.read_text(encoding="utf-8"), "token123\n")
+            self.assertTrue(
+                any("git-ignore status" in str(c[0][0]) and "OSError" in str(c[0][0])
+                    for c in mock_warn.call_args_list),
+                mock_warn.call_args_list,
+            )
+
+    def test_start_aborts_when_key_persistence_fails(self):
+        from lib import mobsf as M
+        with mock.patch.object(M, "_docker_required"), \
+             mock.patch.object(M, "digest_problem", return_value=""), \
+             mock.patch.object(M, "_api_key", return_value=("", "not configured")), \
+             mock.patch.object(M, "_write_key", return_value=False), \
+             mock.patch.object(M, "_container_state") as mock_state, \
+             mock.patch.object(C, "err") as mock_err:
+            rc = M.start()
+        self.assertEqual(rc, 1)
+        mock_state.assert_not_called()
+        mock_err.assert_called_once()
+
+    def test_api_status_returns_zero_on_request_error(self):
+        import requests
+        from lib import mobsf as M
+        with mock.patch.object(M, "_api", return_value=("http://127.0.0.1:8000", {"Authorization": "k"})), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("refused")):
+            self.assertEqual(M._api_status(), 0)
+
 
 class TestMobsfImagePin(unittest.TestCase):
     """`mobsf.image_digest` pins the engine; empty keeps behaviour unchanged."""

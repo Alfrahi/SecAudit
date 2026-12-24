@@ -7,6 +7,7 @@ credentials from benign configuration and public identifiers.
 from __future__ import annotations
 
 import base64
+import binascii
 import math
 import re
 from collections import Counter
@@ -68,8 +69,8 @@ def is_jwt(s: str) -> bool:
         decoded = base64.urlsafe_b64decode(header_b64 + pad).decode("utf-8", errors="ignore")
         if "alg" in decoded or "typ" in decoded:
             return True
-    except Exception:
-        pass
+    except (binascii.Error, ValueError):
+        return False
     return False
 
 

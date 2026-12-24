@@ -788,6 +788,24 @@ class TestResourceSecretScan(unittest.TestCase):
         self.assertEqual(f.severity, "info")
         self.assertTrue(f.extra.get("positive"))
 
+    def test_is_jwt_valid_and_malformed_base64(self):
+        import base64
+
+        def _b64(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        hdr = _b64(b'{"alg":"HS256","typ":"JWT"}')
+        pay = _b64(b'{"sub":"1"}')
+        valid = f"{hdr}.{pay}.sig"
+        self.assertTrue(SEC.is_jwt(valid))
+        # Header length 13 (13 % 4 == 1) raises binascii.Error on base64 decode.
+        self.assertFalse(SEC.is_jwt("A" * 13 + ".eyJhIjoxfQ.sig"))
+        # Valid base64 header without alg/typ claims.
+        plain_hdr = _b64(b'{"foo":"bar"}')
+        no_claims = f"{plain_hdr}.{pay}.sig"
+        self.assertFalse(SEC.is_jwt(no_claims))
+        self.assertFalse(SEC.is_jwt("not.a.valid.jwt"))
+
 
 if __name__ == "__main__":
     unittest.main()

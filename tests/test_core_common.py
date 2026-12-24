@@ -1141,6 +1141,45 @@ class TestWorkDirFallback(unittest.TestCase):
                 wd = C.work_dir()
                 self.assertEqual(wd, foreign_dir)
 
+    def test_check_dir_ownership_warns_on_unexpected_stat_error(self):
+        if not hasattr(os, "getuid") or os.getuid() == 0:
+            self.skipTest("requires non-root POSIX UID")
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "work"
+            target.mkdir()
+            warnings: list[str] = []
+            with mock.patch("pathlib.Path.stat", side_effect=PermissionError("denied")), \
+                 mock.patch.object(C, "warn", side_effect=warnings.append):
+                C._check_dir_ownership(target)
+            self.assertTrue(
+                any("could not verify ownership" in w and "PermissionError" in w for w in warnings),
+                warnings,
+            )
+
+            warnings.clear()
+            with mock.patch("pathlib.Path.stat", side_effect=FileNotFoundError("vanished")), \
+                 mock.patch.object(C, "warn", side_effect=warnings.append):
+                C._check_dir_ownership(target)
+            self.assertEqual(warnings, [])
+
+    def test_fallback_dir_warns_when_seeding_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            unwritable = Path(td) / "unwritable_work"
+            unwritable.mkdir()
+            (unwritable / "marker.txt").write_text("hello", encoding="utf-8")
+            os.environ["SECAUDIT_WORK_DIR"] = str(unwritable)
+            warnings: list[str] = []
+            with mock.patch.object(C, "_is_writable", return_value=False), \
+                 mock.patch("shutil.copy2", side_effect=OSError("copy failed")), \
+                 mock.patch.object(C, "warn", side_effect=warnings.append):
+                fb = C.work_dir()
+            self.assertTrue(fb.exists())
+            self.assertEqual(fb.stat().st_mode & 0o777, 0o700)
+            self.assertTrue(
+                any("could not seed fallback work directory" in w and "OSError" in w for w in warnings),
+                warnings,
+            )
+
 
 class TestTempDirConfiguration(unittest.TestCase):
     """``configure_tmp_dir``: hardened creation, refusal, and override envs."""

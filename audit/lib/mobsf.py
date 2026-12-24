@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -86,9 +87,14 @@ def _api_key() -> tuple[str, str]:
     return "", "not configured"
 
 
-def _write_key(key: str) -> None:
+def _write_key(key: str) -> bool:
     kf = key_file()
-    kf.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        kf.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        C.warn(f"could not create mobsf key directory {C.redact(str(kf.parent))}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
+        return False
     try:
         rel = kf.resolve().relative_to(C.ROOT.resolve())
         p = C.run_bounded(
@@ -98,14 +104,29 @@ def _write_key(key: str) -> None:
         )
         if not p.timed_out and p.returncode != 0:
             C.warn(f"mobsf data_dir ({rel.parent}) is under repository root but not git-ignored")
-    except Exception:
+    except ValueError:
+        # Key file is outside the repository root; git-ignore check does not apply.
         pass
-    fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except (OSError, subprocess.SubprocessError) as exc:
+        C.warn(f"could not check git-ignore status for mobsf data_dir "
+               f"({C.redact(str(kf.parent))}): {type(exc).__name__}: {C.redact(str(exc))}")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            f = os.fdopen(fd, "w", encoding="utf-8")
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        with f:
             f.write(key + "\n")
-    except Exception:
-        pass
+    except OSError as exc:
+        C.warn(f"could not persist mobsf API key to {C.redact(str(kf))}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
+        return False
+    return True
 
 
 def _api() -> tuple[str, dict]:
@@ -121,11 +142,14 @@ def _api_status() -> int:
     url, headers = _api()
     try:
         import requests
-
+    except ImportError as exc:
+        C.warn(f"MobSF API check unavailable: {type(exc).__name__}")
+        return 0
+    try:
         r = requests.get(f"{url}/api/v1/scans", headers=headers,
                          params={"page": 1, "page_size": 1}, timeout=10)
         return r.status_code
-    except Exception:
+    except (requests.RequestException, OSError):
         return 0
 
 
@@ -554,11 +578,20 @@ def _container_env_file(key: str) -> str:
     ``docker run`` has returned.
     """
     fd, name = tempfile.mkstemp(prefix=".secaudit-mobsf-env-", suffix=".txt")
+    fd_owned = True
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh = os.fdopen(fd, "w", encoding="utf-8")
+        fd_owned = False
+        with fh:
             fh.write(f"MOBSF_API_KEY={key}\n")
         os.chmod(name, 0o600)
     except Exception:
+        # Cleanup-and-reraise boundary: never leave the secret env-file on disk.
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             os.unlink(name)
         except OSError:
@@ -621,7 +654,9 @@ def start() -> int:
         # Same idea as zap.start()'s ephemeral token, but persisted: the
         # scanning stage runs in a separate process and must reuse it.
         key = secrets.token_hex(16)
-        _write_key(key)
+        if not _write_key(key):
+            C.err("refusing to start MobSF container without a persisted API key")
+            return 1
         key, source = _api_key()
         C.log("no MOBSF_API_KEY configured; generated a local container key "
               f"({key_file()})")
@@ -792,7 +827,9 @@ def engine_facts(cfg: C.Config | dict | None = None) -> dict[str, str]:
     try:
         p = C.run(["docker", "inspect", "-f", "{{.Image}}|{{.Config.Image}}", name],
                   timeout=30)
-    except Exception:
+    except (OSError, subprocess.SubprocessError) as exc:
+        C.warn(f"could not inspect MobSF container {C.redact(name)}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
         p = None
     if p is not None and p.returncode == 0 and "|" in (p.stdout or ""):
         image_id, _, created_from = (p.stdout or "").partition("|")
@@ -965,11 +1002,11 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
                 )
                 timeouts[str(apk)] = "stage deadline exceeded during the MobSF scan"
                 continue
-            # A transient API failure (network blip, malformed body surfaced as
-            # an exception) fails its own target and the remaining targets
-            # still run: one uncooperative request must not discard the batch.
-            C.err(f"{apk.name}: MobSF scan error: {C.redact(str(exc))}")
-            failures[str(apk)] = f"{apk.name}: MobSF scan error: {C.redact(str(exc))}"
+            # Per-target batch-isolation boundary: any API/network/parse failure
+            # fails only this target so remaining targets in the batch still run.
+            detail = f"{type(exc).__name__}: {C.redact(str(exc))}"
+            C.err(f"{apk.name}: MobSF scan error: {detail}")
+            failures[str(apk)] = f"{apk.name}: MobSF scan error: {detail}"
             failed = True
             continue
         C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")

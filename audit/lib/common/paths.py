@@ -317,16 +317,21 @@ atexit.register(cleanup_temp_dirs)
 
 def _check_dir_ownership(path: Path) -> None:
     from .. import common as C
-    if path.exists() and hasattr(os, "getuid"):
-        uid = os.getuid()
-        if uid != 0:
-            try:
-                stat_info = path.stat()
-                if stat_info.st_uid != uid:
-                    C.die(f"refusing to use foreign-owned directory: {path} "
-                          f"(owned by UID {stat_info.st_uid}, current UID {uid})")
-            except OSError:
-                pass
+    if not hasattr(os, "getuid"):
+        return
+    uid = os.getuid()
+    if uid == 0:
+        return
+    try:
+        stat_info = path.stat()
+        if stat_info.st_uid != uid:
+            C.die(f"refusing to use foreign-owned directory: {path} "
+                  f"(owned by UID {stat_info.st_uid}, current UID {uid})")
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        C.warn(f"could not verify ownership of directory {C.redact(str(path))}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
 
 
 def _resolve_fallback_dir(kind: str, original: Path) -> Path:
@@ -353,8 +358,9 @@ def _resolve_fallback_dir(kind: str, original: Path) -> Path:
                     else:
                         shutil.copy2(str(item), str(dest))
             (fallback / ".seeded").touch()
-        except Exception:
-            pass
+        except (OSError, shutil.Error) as exc:
+            C.warn(f"could not seed fallback {kind} directory '{C.redact(str(fallback))}' "
+                   f"from '{C.redact(str(original))}': {type(exc).__name__}: {C.redact(str(exc))}")
 
     _FALLBACK_DIRS[kind] = fallback
     return fallback

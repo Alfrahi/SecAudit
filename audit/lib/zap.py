@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import socket
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -246,8 +247,8 @@ def ensure_proxy_listener(cfg: C.Config | dict | None = None, *, verify_tcp: boo
     try:
         r = requests.get(_url("/network/view/getLocalServers/", cfg=c),
                          params=_params(cfg=c), timeout=10)
-    except Exception as exc:
-        C.warn(f"ZAP local servers check failed: {exc}")
+    except (requests.RequestException, OSError) as exc:
+        C.warn(f"ZAP local servers check failed: {type(exc).__name__}: {C.redact(str(exc))}")
         return False
     if r.status_code != 200:
         C.warn(f"ZAP local servers check failed: HTTP {r.status_code}")
@@ -274,8 +275,9 @@ def ensure_proxy_listener(cfg: C.Config | dict | None = None, *, verify_tcp: boo
             ),
             timeout=10,
         )
-    except Exception as exc:
-        C.warn(f"ZAP failed to add proxy listener on {h}:{p_port}: {exc}")
+    except (requests.RequestException, OSError) as exc:
+        C.warn(f"ZAP failed to add proxy listener on {h}:{p_port}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
         return False
     if add_r.status_code != 200:
         detail = ""
@@ -320,13 +322,22 @@ def config_file() -> Path:
 
 def _write_key(key: str) -> None:
     kf = key_file()
-    kf.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        kf.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            f = os.fdopen(fd, "w", encoding="utf-8")
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        with f:
             f.write(key + "\n")
-    except Exception:
-        pass
+    except OSError as exc:
+        C.warn(f"could not persist ZAP API key to {C.redact(str(kf))}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
 
 
 def _api_key(cfg: C.Config | dict | None = None) -> str:
@@ -379,7 +390,8 @@ def start(cfg: C.Config | dict | None = None) -> int:
             if p_port != port and not ensure_proxy_listener(cfg=c, verify_tcp=True):
                 return 1
             return 0
-    except Exception:
+    except (requests.RequestException, OSError):
+        # Expected when no ZAP daemon is listening yet.
         pass
 
     script = Path(C.tool("zap_sh", cfg=c))
@@ -405,7 +417,6 @@ def start(cfg: C.Config | dict | None = None) -> int:
         return 1
 
     cfg_file = config_file()
-    cfg_file.parent.mkdir(parents=True, exist_ok=True)
     # Both environment and generated keys are written to the 0600 config file
     # (.zap/zap.properties) because -configfile is the only argv-safe channel.
     cfg_lines = [
@@ -425,12 +436,23 @@ def start(cfg: C.Config | dict | None = None) -> int:
             "network.localServers.servers.server(0).enabled=true",
         ])
     cfg_props = "\n".join(cfg_lines) + "\n"
-    fd = os.open(cfg_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        cfg_file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(cfg_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            f = os.fdopen(fd, "w", encoding="utf-8")
+        except OSError:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise
+        with f:
             f.write(cfg_props)
-    except Exception:
-        pass
+    except OSError as exc:
+        C.warn(f"could not write ZAP config file {C.redact(str(cfg_file))}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
+        return 1
     cmd = [str(script), "-daemon", "-host", host, "-port", str(port),
            "-configfile", str(cfg_file)]
     if p_port != port:
@@ -448,7 +470,8 @@ def start(cfg: C.Config | dict | None = None) -> int:
                 if p_port != port and not ensure_proxy_listener(cfg=c, verify_tcp=True):
                     return 1
                 return 0
-        except Exception:
+        except (requests.RequestException, OSError):
+            # Expected while the newly spawned daemon is still binding its port.
             pass
         # Sleep on every iteration: while the port is closed the request raises
         # (caught above), but a reachable daemon that is not ready yet answers
@@ -489,8 +512,8 @@ def config_passive(cfg: C.Config | dict | None = None) -> None:
                 payload = {}
             if isinstance(payload, dict) and payload.get("code") and payload.get("message"):
                 C.warn(f"zap config {path}: {payload.get('message')}")
-        except Exception as exc:
-            C.warn(f"zap config {path}: {exc}")
+        except (requests.RequestException, OSError) as exc:
+            C.warn(f"zap config {path}: {type(exc).__name__}: {C.redact(str(exc))}")
 
 
 def _fetch_passive_session(
@@ -511,9 +534,10 @@ def _fetch_passive_session(
     try:
         r = requests.get(_url("/pscan/view/recordsToScan/", cfg=c), params=_params(cfg=c), timeout=30)
         r2 = requests.get(_url("/core/view/sites/", cfg=c), params=_params(cfg=c), timeout=30)
-    except Exception as exc:
-        C.warn(f"ZAP export failed (is the daemon running?): {exc}")
-        return False, f"daemon unreachable: {exc}", {}, [], []
+    except (requests.RequestException, OSError) as exc:
+        detail = f"{type(exc).__name__}: {C.redact(str(exc))}"
+        C.warn(f"ZAP export failed (is the daemon running?): {detail}")
+        return False, f"daemon unreachable: {detail}", {}, [], []
     if r2.status_code != 200:
         C.warn(f"ZAP sites request failed: HTTP {r2.status_code}")
         return False, f"sites request failed: HTTP {r2.status_code}", {}, [], []
@@ -543,8 +567,9 @@ def _fetch_passive_session(
                     params=_params({"baseurl": site, "start": str(start), "count": str(page_size)}, cfg=c),
                     timeout=60,
                 )
-            except Exception as exc:
-                C.warn(f"ZAP alerts request failed for {site} (start={start}): {exc}")
+            except (requests.RequestException, OSError) as exc:
+                C.warn(f"ZAP alerts request failed for {C.redact(str(site))} (start={start}): "
+                       f"{type(exc).__name__}: {C.redact(str(exc))}")
                 break
             if a.status_code != 200:
                 C.warn(f"ZAP alerts request returned HTTP {a.status_code} for {site}")
@@ -712,7 +737,7 @@ def _daemon_alert_count(cfg: C.Config | dict | None = None) -> int | None:
     try:
         r = requests.get(_url("/core/view/numberOfAlerts/", cfg=cfg),
                          params=_params(cfg=cfg), timeout=10)
-    except Exception:
+    except (requests.RequestException, OSError):
         return None
     if r.status_code != 200:
         return None
@@ -735,8 +760,8 @@ def _snapshot_session(cfg: C.Config | dict | None = None) -> tuple[bool, str]:
     try:
         r = requests.get(_url("/core/action/snapshotSession/", cfg=cfg),
                          params=_params(cfg=cfg), timeout=60)
-    except Exception as exc:
-        return False, f"snapshot request failed: {C.redact(str(exc))[:120]}"
+    except (requests.RequestException, OSError) as exc:
+        return False, f"snapshot request failed: {type(exc).__name__}: {C.redact(str(exc))[:120]}"
     if r.status_code != 200:
         return False, f"snapshot failed: HTTP {r.status_code}"
     try:
@@ -756,8 +781,8 @@ def _new_session(label: str, cfg: C.Config | dict | None = None) -> tuple[bool, 
         r = requests.get(_url("/core/action/newSession/", cfg=cfg),
                          params=_params({"name": f"secaudit-capture-{label}"}, cfg=cfg),
                          timeout=60)
-    except Exception as exc:
-        return False, f"session reset request failed: {C.redact(str(exc))[:120]}"
+    except (requests.RequestException, OSError) as exc:
+        return False, f"session reset request failed: {type(exc).__name__}: {C.redact(str(exc))[:120]}"
     if r.status_code != 200:
         return False, f"session reset failed: HTTP {r.status_code}"
     try:
@@ -907,8 +932,8 @@ def _endpoint_observations(
             rec = NE.from_zap_alert(
                 a, target=target, run_id=run_id, capture_id=capture_id,
             )
-        except Exception as exc:
-            C.warn(f"ZAP: endpoint observation skipped: {C.redact(str(exc))[:120]}")
+        except (TypeError, ValueError, KeyError, AttributeError) as exc:
+            C.warn(f"ZAP: endpoint observation skipped: {type(exc).__name__}: {C.redact(str(exc))[:120]}")
             continue
         if rec is not None:
             out.append(rec)
@@ -1083,7 +1108,8 @@ def get_proxy_on_device(serial: str) -> str | None:
     try:
         p = D.adb("-s", serial, "shell", "settings", "get", "global", "http_proxy",
                   timeout=20)
-    except Exception:
+    except (OSError, subprocess.SubprocessError) as exc:
+        C.warn(f"could not read device http_proxy setting: {type(exc).__name__}: {C.redact(str(exc))}")
         return None
     if getattr(p, "returncode", 1) != 0:
         return None

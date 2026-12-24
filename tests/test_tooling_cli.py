@@ -568,7 +568,7 @@ class TestToolingHygiene(unittest.TestCase):
         with mock.patch("lib.preflight.detect_tool_version", return_value="99.99.99"), \
              mock.patch.object(preflight.D, "list_devices", return_value=[]), \
              mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
-             mock.patch("requests.get", side_effect=Exception("skip network")):
+             mock.patch("requests.get", side_effect=OSError("skip network")):
             warnings = []
             with mock.patch.object(C, "warn", side_effect=warnings.append):
                 preflight.run()

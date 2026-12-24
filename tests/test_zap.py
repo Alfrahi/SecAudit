@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import requests
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "audit"))
@@ -535,6 +537,14 @@ class TestZapProxy(unittest.TestCase):
             self.assertEqual(Z.get_proxy_on_device("emulator-5554"), "10.0.2.2:8888")
         with mock.patch.object(D, "adb", return_value=CompletedProcess([], 0, "[::1]:8090\n", "")):
             self.assertEqual(Z.get_proxy_on_device("emulator-5554"), "[::1]:8090")
+        with mock.patch.object(D, "adb", side_effect=OSError("adb not found")), \
+             mock.patch.object(C, "warn") as mock_warn:
+            self.assertIsNone(Z.get_proxy_on_device("emulator-5554"))
+        self.assertTrue(
+            any("http_proxy" in str(c[0][0]) and "OSError" in str(c[0][0])
+                for c in mock_warn.call_args_list),
+            mock_warn.call_args_list,
+        )
 
         adb_calls = []
         with mock.patch.object(D, "adb", side_effect=lambda *a, **k: (adb_calls.append(a), CompletedProcess(a, 0, "", ""))[1]):
@@ -813,7 +823,7 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.object(C, "ROOT", Path(td)), \
              mock.patch("subprocess.Popen", fake_popen), \
              mock.patch.object(Z, "Path", return_value=FakePath()), \
-             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("not running")), \
              mock.patch("time.sleep", return_value=None), \
              mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
             Z.start()
@@ -841,7 +851,7 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.object(C, "ROOT", Path(td)), \
              mock.patch("subprocess.Popen", fake_popen), \
              mock.patch.object(Z, "Path", return_value=FakePath()), \
-             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("not running")), \
              mock.patch("time.sleep", return_value=None), \
              mock.patch.dict(os.environ, {
                  "ZAP_TEST_KEY": "secret_zap_token",
@@ -881,7 +891,7 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.object(Z, "_EPHEMERAL_KEY", ""), \
              mock.patch("subprocess.Popen", fake_popen), \
              mock.patch.object(Z, "Path", return_value=FakePath()), \
-             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("not running")), \
              mock.patch("time.sleep", return_value=None), \
              mock.patch.dict(os.environ, {}, clear=True):
             Z.start()
@@ -904,10 +914,65 @@ class TestZapCommandLine(unittest.TestCase):
         C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
                     "zap": {"port": 8090, "api_key_env": "ZAP_TEST_BAD_KEY"}}
         with mock.patch.object(Z, "Path", return_value=FakePath()), \
-             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("not running")), \
              mock.patch.dict(os.environ, {"ZAP_TEST_BAD_KEY": "injected\napi.addrs.addr.name=.*"}):
             with self.assertRaises((SystemExit, C.StageUnavailable)):
                 Z.start()
+
+    def test_write_key_warns_when_key_file_unwritable(self):
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / ".zap" / "api-key"
+            with mock.patch.object(Z, "key_file", return_value=kf), \
+                 mock.patch.object(C, "warn") as mock_warn, \
+                 mock.patch("os.open", side_effect=PermissionError("read-only")):
+                Z._write_key("token123")
+            self.assertTrue(
+                any("could not persist ZAP API key" in str(c[0][0]) and "PermissionError" in str(c[0][0])
+                    for c in mock_warn.call_args_list),
+                mock_warn.call_args_list,
+            )
+
+    def test_start_aborts_and_warns_when_config_file_write_fails(self):
+        class FakePath:
+            def exists(self): return True
+            def __str__(self): return "/bin/zap.sh"
+
+        C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
+                    "zap": {"port": 8090, "api_key_env": "ZAP_TEST_KEY"}}
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "ROOT", Path(td)), \
+             mock.patch.object(Z, "Path", return_value=FakePath()), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("not running")), \
+             mock.patch("os.open", side_effect=PermissionError("disk readonly")), \
+             mock.patch.object(C, "spawn_detached") as mock_spawn, \
+             mock.patch.object(C, "warn") as mock_warn, \
+             mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
+            rc = Z.start()
+        self.assertEqual(rc, 1)
+        mock_spawn.assert_not_called()
+        self.assertTrue(
+            any("could not write ZAP config file" in str(c[0][0]) and "PermissionError" in str(c[0][0])
+                for c in mock_warn.call_args_list),
+            mock_warn.call_args_list,
+        )
+
+    def test_fetch_passive_session_redacts_request_error(self):
+        secret_url = "http://127.0.0.1:8090/JSON/core/view/sites/?apikey=supersecretkeyvalue123"
+        with mock.patch("requests.get", side_effect=requests.ConnectionError(secret_url)), \
+             mock.patch.object(C, "warn") as mock_warn:
+            ok, reason, _scanners, sites, alerts = Z._fetch_passive_session(
+                cfg={"zap": {"port": 8090, "api_key_env": "TEST_ZAP_KEY"}}
+            )
+        self.assertFalse(ok)
+        self.assertEqual(sites, [])
+        self.assertEqual(alerts, [])
+        self.assertIn("ConnectionError", reason)
+        self.assertNotIn("supersecretkeyvalue123", reason)
+        self.assertTrue(mock_warn.call_args_list)
+        self.assertTrue(
+            all("supersecretkeyvalue123" not in str(c[0][0]) for c in mock_warn.call_args_list),
+            mock_warn.call_args_list,
+        )
 
     def test_start_with_custom_proxy_port_configures_secondary_listener(self):
         cmd_run = []
@@ -1050,7 +1115,7 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.object(C, "ROOT", Path(td)), \
              mock.patch("subprocess.Popen", fake_popen), \
              mock.patch.object(Z, "Path", return_value=FakePath()), \
-             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("not running")), \
              mock.patch("time.sleep", return_value=None), \
              mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
             Z.start()

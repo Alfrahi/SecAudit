@@ -751,8 +751,8 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
     try:
         doc["assessment"] = AC.assessment_block(wd, apk=apk_path, cfg=c)
         C.write_json(artefact_path, doc)
-    except Exception as exc:  # identity must never fail an honest plugin run
-        C.warn(f"could not record artefact identity: {C.redact(str(exc))[:120]}")
+    except Exception as exc:  # noqa: BLE001 - identity stamp boundary must not fail a validated plugin run
+        C.warn(f"could not record artefact identity: {type(exc).__name__}: {C.redact(str(exc))[:120]}")
     result["status"] = STATUS_OK if doc["findings"] else STATUS_RAN_NO_FINDINGS
     return result
 
