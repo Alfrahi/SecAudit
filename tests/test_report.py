@@ -1664,7 +1664,11 @@ class TestReportSortingAndOrder(unittest.TestCase):
         self.assertIn("&lt;br/&gt; literal marker", html_txt)
         self.assertIn("literal marker<br>\n<strong>Impact:</strong> Second line", html_txt)
 
-    def test_render_html_includes_strict_csp_and_no_script_tags(self):
+    def test_render_html_includes_strict_csp_and_hashed_inline_script(self):
+        import base64
+        import hashlib
+        import re as _re
+
         f = {
             "rule_id": "NET-CLEARTEXT",
             "title": "Cleartext endpoint",
@@ -1675,10 +1679,252 @@ class TestReportSortingAndOrder(unittest.TestCase):
             "evidence": "Cleartext request",
         }
         html_out = R.render_html([f], context={"pkg": "com.example"})
-        self.assertIn(
-            '<meta http-equiv="Content-Security-Policy" content="'
-            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\">",
+
+        m_csp = _re.search(
+            r'<meta http-equiv="Content-Security-Policy" content="([^"]+)">',
             html_out,
         )
-        self.assertNotIn("<script", html_out.lower())
+        self.assertIsNotNone(m_csp)
+        csp = m_csp.group(1)
+        self.assertIn("default-src 'none'", csp)
+        self.assertIn("base-uri 'none'", csp)
+        self.assertIn("form-action 'none'", csp)
+        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertIn("img-src data:", csp)
+
+        m_script_src = _re.search(r"script-src ([^;]+)", csp)
+        self.assertIsNotNone(m_script_src)
+        script_src = m_script_src.group(1)
+        self.assertNotIn("unsafe-inline", script_src)
+        self.assertNotIn("unsafe-eval", script_src)
+        self.assertNotIn("http:", script_src)
+        self.assertNotIn("https:", script_src)
+        self.assertNotIn("*", script_src)
+
+        m_hash = _re.fullmatch(r"'sha256-([A-Za-z0-9+/=]+)'", script_src.strip())
+        self.assertIsNotNone(m_hash, f"Expected single sha256 hash in script-src, got: {script_src}")
+
+        scripts = _re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", html_out, flags=_re.S | _re.I)
+        self.assertEqual(len(scripts), 1)
+        script_body = scripts[0]
+        actual_hash = base64.b64encode(hashlib.sha256(script_body.encode("utf-8")).digest()).decode("ascii")
+        self.assertEqual(m_hash.group(1), actual_hash)
+
+        # Inline script must never use HTML-injection or dynamic-eval sinks.
+        for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+            self.assertNotIn(forbidden, script_body)
+
+        # Zero external network requests in document markup or stylesheet.
+        self.assertNotIn("<link ", html_out.lower())
+        self.assertNotIn("@import", html_out.lower())
+        self.assertNotIn("<script src=", html_out.lower())
+        m_style = _re.search(r"<style>\n(.*?)\n</style>", html_out, flags=_re.S)
+        self.assertIsNotNone(m_style)
+        self.assertIsNone(_re.search(r"url\(\s*['\"]?https?://", m_style.group(1), flags=_re.I))
+
+    def test_render_html_escapes_xss_in_text_and_attributes(self):
+        import re as _re
+
+        payload = '"><img src=x onerror=alert(1)><script>alert(2)</script>'
+        attr_payload = 'FOO" onmouseover="alert(3)'
+        f = {
+            "rule_id": attr_payload,
+            "title": payload,
+            "severity": "high",
+            "confidence": "confirmed",
+            "masvs": f'MASVS-NETWORK-1" data-evil="{payload}',
+            "cwe": 'CWE-79"><svg onload=alert(4)>',
+            "location": f"app/Main.java:10 {payload}",
+            "evidence": payload,
+            "snippet": f"</pre></code><script>alert(5)</script>{payload}",
+            "remediation": f"Fix it {payload}",
+        }
+        html_out = R.render_html(
+            [f],
+            context={"pkg": f"com.evil.{payload}", "findings": R._block(f, 1)},
+        )
+
+        # Only our single hashed filter script tag may exist.
+        scripts = _re.findall(r"<script(?:\s[^>]*)?>", html_out, flags=_re.I)
+        self.assertEqual(len(scripts), 1)
+        self.assertNotIn("<img src=x", html_out)
+        self.assertNotIn("<svg onload=", html_out)
+        self.assertNotIn('onmouseover="alert(3)"', html_out)
+        self.assertNotIn("<script>alert(", html_out)
+
+        # Escaped sequences are preserved cleanly in DOM text and data-search.
+        self.assertIn("&lt;img src=x onerror=alert(1)&gt;", html_out)
+        self.assertIn("&lt;script&gt;alert(5)&lt;/script&gt;", html_out)
+        m_card = _re.search(r'<article class="finding-card" ([^>]+)>', html_out)
+        self.assertIsNotNone(m_card)
+        attrs = m_card.group(1)
+        self.assertIn('data-severity="high"', attrs)
+        self.assertIn('data-confidence="confirmed"', attrs)
+        self.assertIn("&quot; onmouseover=&quot;alert(3)", attrs)
+
+    def test_render_html_interactive_controls_badges_details_and_styles(self):
+        long_snippet = "\n".join(f"line {i}: var x = {i};" for i in range(1, 8))
+        f_long = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Weak cipher mode",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "masvs": "MASVS-CRYPTO-1",
+            "cwe": "CWE-327",
+            "location": "Crypto.java:12",
+            "evidence": "AES/ECB used",
+            "verification_state": "static_observed",
+            "snippet": long_snippet,
+            "remediation": "Use AES/GCM/NoPadding with a random IV.",
+            "verify": "Inspect Cipher.getInstance calls.",
+        }
+        f_short = {
+            "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+            "title": "Exported component inventory",
+            "severity": "info",
+            "confidence": "likely",
+            "masvs": "MASVS-PLATFORM-2",
+            "location": "AndroidManifest.xml",
+            "evidence": "1 exported activity",
+            "snippet": "android:exported=\"true\"",
+        }
+        rendered_blocks = "\n".join([R._block(f_long, 1), R._block(f_short, 2)])
+        html_out = R.render_html(
+            [f_long, f_short],
+            context={"pkg": "com.example.interactive", "findings": rendered_blocks},
+        )
+
+        # Filter toolbar & severity chips
+        self.assertIn('<section class="report-controls"', html_out)
+        for sev_id, label in (
+            ("critical", "Critical"),
+            ("high", "High"),
+            ("medium", "Medium"),
+            ("low", "Low"),
+            ("informational", "Info"),
+        ):
+            self.assertIn(f'id="sev-filter-{sev_id}"', html_out)
+            self.assertIn(f'for="sev-filter-{sev_id}">{label}<span class="chip-count"', html_out)
+        self.assertIn('id="finding-search"', html_out)
+        self.assertIn('id="filter-status"', html_out)
+        self.assertIn('aria-live="polite"', html_out)
+        self.assertIn("<noscript>", html_out)
+
+        # CSS-only severity filtering fallback, dark mode, responsive & print styles
+        self.assertIn("prefers-color-scheme: dark", html_out)
+        self.assertIn("@media print", html_out)
+        self.assertIn("@media (max-width: 640px)", html_out)
+        self.assertIn("body:has(#sev-filter-critical:not(:checked))", html_out)
+        self.assertIn('<div class="table-wrap">', html_out)
+
+        # Confidence badges and normalized informational severity
+        self.assertIn('class="badge conf-confirmed"', html_out)
+        self.assertIn('class="badge conf-likely"', html_out)
+        self.assertIn('data-severity="informational"', html_out)
+        self.assertIn('class="badge sev-informational"', html_out)
+
+        # Collapsible <details>: long snippet collapsed, short snippet open,
+        # remediation & verification guidance collapsed, verification_state kept in core list.
+        self.assertIn('<details class="finding-details evidence-details"><summary>Evidence snippet (7 lines,', html_out)
+        self.assertIn('<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line,', html_out)
+        self.assertIn('<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary>', html_out)
+        # Verification state remains outside remediation-details
+        rem_idx = html_out.index('class="finding-details remediation-details"')
+        state_idx = html_out.index("<code>static_observed</code>")
+        self.assertLess(state_idx, rem_idx)
+
+    def test_render_html_wraps_third_party_and_appendix_b_cards(self):
+        from lib import report_render as _RR
+
+        md = (
+            "# Security Assessment Report — com.example\n\n"
+            "## 4. Findings\n\n"
+            "### 4.1 Third-Party Dependencies\n\n"
+            "#### com.vendor.sdk (1 finding(s) — 1 medium)\n\n"
+            "##### 1. SDK tracking call\n\n"
+            "- **ID:** SDK-TRACK\n"
+            "- **Severity:** Medium\n"
+            "- **MASVS:** MASVS-PRIVACY-2\n"
+            "- **Confidence:** likely\n"
+            "- **Location:** `sdk/Track.java:5`\n"
+            "- **Evidence:** tracking call\n\n"
+            "## Appendix B — Analyst triage (unverified leads)\n\n"
+            "### B1. Heuristic lead\n\n"
+            "- **ID:** LEAD-1\n"
+            "- **Severity:** Low\n"
+            "- **MASVS:** MASVS-CODE-4\n"
+            "- **Confidence:** potential\n"
+            "- **Location:** `app/Lead.java:9`\n"
+            "- **Evidence:** heuristic hit\n"
+        )
+        html_out = _RR._markdown_to_html(md)
+        self.assertEqual(html_out.count('<article class="finding-card"'), 2)
+        self.assertIn('data-severity="medium"', html_out)
+        self.assertIn('data-severity="low"', html_out)
+        self.assertIn('data-confidence="potential"', html_out)
+        self.assertIn('<h4 id="com-vendor-sdk-1-finding-s-1-medium">com.vendor.sdk', html_out)
+        self.assertIn('<h5 id="1-sdk-tracking-call">1. SDK tracking call</h5>', html_out)
+        self.assertIn('<h3 id="b1-heuristic-lead">B1. Heuristic lead</h3>', html_out)
+
+    def test_render_html_edge_cases_files_more_trailing_and_post_snippet(self):
+        from lib import report_render as _RR
+
+        # 1. Both files and locations: **Files:** precedes **More:** in the same paragraph block.
+        f_both = {
+            "rule_id": "TEST-BOTH",
+            "title": "Both files and locations",
+            "severity": "high",
+            "confidence": "confirmed",
+            "masvs": "MASVS-STORAGE-1",
+            "location": "Main.java:1",
+            "evidence": "Multiple files and snippets",
+            "files": ["AndroidManifest.xml", "res/xml/net.xml"],
+            "locations": [
+                {"file": "Foo.java", "line": 10, "snippet": "foo()"},
+                {"file": "Bar.java", "line": 20, "snippet": "bar()"},
+                {"file": "Baz.java", "line": 30, "snippet": "baz()"},
+            ],
+            "snippet": "primary()",
+            "note": "Analyst triage note",
+            "remediation": "Fix all occurrences.",
+            "verify": "Re-scan.",
+        }
+        html_both = _RR._markdown_to_html(R._block(f_both, 1))
+        self.assertIn("Additional locations (3)", html_both)
+        # >2 additional snippets starts collapsed.
+        self.assertIn('<details class="finding-details evidence-details"><summary>Additional locations (3)</summary>', html_both)
+        # Files paragraph stays before Additional locations, and all locations are indexed in data-search.
+        self.assertLess(html_both.index("<strong>Files:</strong>"), html_both.index("Additional locations (3)"))
+        self.assertIn("Foo.java:10", html_both.split('data-search="', 1)[1].split('"', 1)[0])
+        # Post-snippet note stays after the snippet block rather than hoisted above it.
+        self.assertGreater(html_both.index("Analyst triage note"), html_both.index("primary()"))
+
+        # 2. Trailing text after **Severity:** / **Confidence:** is preserved and escaped.
+        from lib import report_render_html as _RH
+
+        sev_li = _RH._render_list_item("**Severity:** High (downgraded <script>x</script>)")
+        self.assertIn('<span class="badge sev-high">High</span>', sev_li)
+        self.assertIn("(downgraded &lt;script&gt;x&lt;/script&gt;)", sev_li)
+        conf_li = _RH._render_list_item("**Confidence:** confirmed (runtime verified)")
+        self.assertIn('<span class="badge conf-confirmed">confirmed</span>', conf_li)
+        self.assertIn("(runtime verified)", conf_li)
+
+        # 3. **Verification:** after **Remediation:** collapses even if **Evidence:** is omitted.
+        md_no_ev = (
+            "### 1. Missing evidence bullet\n\n"
+            "- **ID:** NO-EV\n"
+            "- **Severity:** Low\n"
+            "- **Remediation:** Patch it.\n"
+            "- **Verification:** Confirm patched.\n"
+        )
+        html_no_ev = _RR._markdown_to_html(md_no_ev)
+        rem_part = html_no_ev.split('class="finding-details remediation-details"', 1)[1]
+        self.assertIn("Confirm patched.", rem_part)
+
+        # 4. Unclosed fenced code block at EOF is flushed instead of silently dropped.
+        md_unclosed = "### 1. Unclosed\n\n```text\nretained_payload_line\n"
+        html_unclosed = _RR._markdown_to_html(md_unclosed)
+        self.assertIn("retained_payload_line", html_unclosed)
+
+        # 5. Double beforeprint guard exists in inline script.
+        self.assertIn("if (printSnapshot)", R.render_html([], context={"pkg": "com.example"}))

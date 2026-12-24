@@ -3,29 +3,396 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rglEc+X4gpuIRMkF9B5y/AVSoRWLJjeJMMpM83Iy214='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>SecAudit Report - com.secaudit.fixture.clean</title>
 <style>
-body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }
-h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }
-nav.toc { background: #f6f8fa; border: 1px solid #dfe2e5; border-radius: 6px; padding: 12px 18px; margin: 16px 0; }
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #24292e;
+  --muted: #57606a;
+  --surface: #f6f8fa;
+  --surface-alt: #f8f9fb;
+  --card-bg: #ffffff;
+  --border: #dfe2e5;
+  --border-subtle: #eaecef;
+  --link: #0366d6;
+  --code-bg: rgba(27, 31, 35, 0.06);
+  --focus: #0969da;
+  --btn-bg: #ffffff;
+  --btn-hover: #f3f4f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --surface: #161b22;
+    --surface-alt: #13181f;
+    --card-bg: #11161d;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --link: #58a6ff;
+    --code-bg: rgba(110, 118, 129, 0.28);
+    --focus: #58a6ff;
+    --btn-bg: #21262d;
+    --btn-hover: #30363d;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: var(--fg);
+  background-color: var(--bg);
+  max-width: 1080px;
+  margin: 32px auto;
+  padding: 0 20px 48px;
+}
+a { color: var(--link); }
+h1, h2, h3, h4, h5 {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 0.3em;
+  margin-top: 24px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+nav.toc {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 18px;
+  margin: 16px 0;
+}
 nav.toc ul { margin: 6px 0 0 0; padding-left: 1.4em; }
-nav.toc a { color: #0366d6; text-decoration: none; }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 12px; font-size: 85%; font-weight: 600; color: #fff; }
+nav.toc a { color: var(--link); text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.js-only { display: none; }
+html.js-enabled .js-only { display: inline-flex; }
+html.js-enabled input.js-only,
+html.js-enabled div.js-only { display: flex; }
+.report-controls {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 18px 0;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 85%;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  border: 2px solid transparent;
+  opacity: 0.48;
+  transition: opacity 0.12s ease, border-color 0.12s ease;
+}
+.sev-toggle:checked + .filter-chip { opacity: 1; }
+.sev-toggle:focus-visible + .filter-chip {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.chip-critical { background-color: #b60205; color: #fff; }
+.chip-high { background-color: #d93f0b; color: #fff; }
+.chip-medium { background-color: #dbab09; color: #24292e; }
+.chip-low { background-color: #0e8a16; color: #fff; }
+.chip-informational { background-color: #6a737d; color: #fff; }
+.search-wrap {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+.finding-search {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+}
+.finding-search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.filter-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 88%;
+  color: var(--muted);
+}
+.filter-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ctrl-btn {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--btn-bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+  cursor: pointer;
+}
+.ctrl-btn:hover { background: var(--btn-hover); }
+.ctrl-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.no-script-note {
+  margin: 8px 0 0;
+  font-size: 85%;
+  color: var(--muted);
+}
+.no-matches {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: center;
+}
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 12px;
+  font-size: 85%;
+  font-weight: 600;
+  color: #fff;
+  vertical-align: middle;
+}
 .sev-critical { background-color: #b60205; }
 .sev-high { background-color: #d93f0b; }
 .sev-medium { background-color: #dbab09; color: #24292e; }
 .sev-low { background-color: #0e8a16; }
 .sev-informational { background-color: #6a737d; }
-table { border-collapse: collapse; width: 100%; margin: 16px 0; }
-th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }
-th { background-color: #f6f8fa; font-weight: 600; }
-tr:nth-child(2n) { background-color: #f8f8f8; }
-code { background-color: rgba(27,31,35,0.05); border-radius: 3px; padding: 0.2em 0.4em; font-family: monospace; font-size: 85%; }
-pre { background-color: #f6f8fa; border-radius: 3px; padding: 16px; overflow: auto; line-height: 1.45; }
-pre code { background-color: transparent; padding: 0; }
-blockquote { margin: 0; padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; }
+.conf-confirmed { background-color: #0e8a16; }
+.conf-likely { background-color: #0969da; }
+.conf-potential { background-color: #6a737d; }
+.conf-refuted { background-color: #57606a; }
+.finding-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 8px;
+  margin: 14px 0;
+  overflow: hidden;
+}
+.finding-card[data-severity="critical"] { border-left-color: #b60205; }
+.finding-card[data-severity="high"] { border-left-color: #d93f0b; }
+.finding-card[data-severity="medium"] { border-left-color: #dbab09; }
+.finding-card[data-severity="low"] { border-left-color: #0e8a16; }
+.finding-card[data-severity="informational"] { border-left-color: #6a737d; }
+body:has(#sev-filter-critical:not(:checked)) .finding-card[data-severity="critical"],
+body:has(#sev-filter-high:not(:checked)) .finding-card[data-severity="high"],
+body:has(#sev-filter-medium:not(:checked)) .finding-card[data-severity="medium"],
+body:has(#sev-filter-low:not(:checked)) .finding-card[data-severity="low"],
+body:has(#sev-filter-informational:not(:checked)) .finding-card[data-severity="informational"] {
+  display: none;
+}
+.finding-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  cursor: pointer;
+  list-style: none;
+}
+.finding-summary::-webkit-details-marker { display: none; }
+.finding-summary::before {
+  content: "\25B8";
+  font-size: 90%;
+  color: var(--muted);
+  margin-right: 4px;
+  transition: transform 0.12s ease;
+}
+.finding-disclosure[open] > .finding-summary::before { transform: rotate(90deg); }
+.finding-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.finding-summary h3,
+.finding-summary h4,
+.finding-summary h5 {
+  flex: 1 1 260px;
+  border-bottom: none;
+  padding: 0;
+  margin: 0;
+  font-size: 1.05em;
+}
+.finding-meta-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pill-id {
+  font-size: 80%;
+  background: var(--code-bg);
+  color: var(--fg);
+}
+.finding-content {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.finding-content > ul { margin: 6px 0 10px; }
+.finding-details {
+  margin-top: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+.finding-details > summary {
+  padding: 7px 12px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 90%;
+  color: var(--fg);
+}
+.finding-details > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.finding-details > pre {
+  margin: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 6px 6px;
+}
+.finding-details > ul,
+.finding-details > p {
+  margin: 8px 14px;
+}
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 16px 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 6px 13px;
+  text-align: left;
+  vertical-align: top;
+}
+th { background-color: var(--surface); font-weight: 600; }
+tr:nth-child(2n) { background-color: var(--surface-alt); }
+code {
+  background-color: var(--code-bg);
+  border-radius: 3px;
+  padding: 0.15em 0.38em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+  overflow-wrap: anywhere;
+}
+pre {
+  background-color: var(--surface);
+  border-radius: 4px;
+  padding: 14px 16px;
+  overflow: auto;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+pre code { background-color: transparent; padding: 0; overflow-wrap: normal; }
+blockquote {
+  margin: 10px 0;
+  padding: 0 1em;
+  color: var(--muted);
+  border-left: 0.25em solid var(--border);
+}
 ul { padding-left: 2em; }
+li { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  body { margin: 16px auto; padding: 0 12px 32px; }
+  .search-wrap { flex-basis: 100%; min-width: 0; }
+  .finding-summary { padding: 9px 12px; }
+  .finding-content { padding: 8px 12px 12px; }
+  th, td { padding: 5px 8px; font-size: 92%; }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --fg: #000000;
+    --muted: #444444;
+    --surface: #f4f4f4;
+    --surface-alt: #fafafa;
+    --card-bg: #ffffff;
+    --border: #cccccc;
+    --border-subtle: #dddddd;
+    --link: #000000;
+    --code-bg: #f0f0f0;
+  }
+  body {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    color: #000;
+    background: #fff;
+    font-size: 10pt;
+  }
+  .report-controls,
+  .no-script-note,
+  .no-matches {
+    display: none !important;
+  }
+  h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; }
+  .finding-card,
+  pre,
+  blockquote,
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .finding-summary::before { content: none; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible;
+  }
+  a { text-decoration: none; color: #000; }
+  nav.toc { break-inside: avoid; }
+}
 </style>
 </head>
 <body>
@@ -41,6 +408,7 @@ ul { padding-left: 2em; }
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
 <p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="1-summary">1. Summary</h2>
+<div class="table-wrap">
 <table>
 <tr><th>Severity</th><th>Count</th></tr>
 <tr><td>Critical</td><td>0</td></tr>
@@ -50,10 +418,12 @@ ul { padding-left: 2em; }
 <tr><td>Informational</td><td>1</td></tr>
 <tr><td>Heuristic leads (Appendix B)</td><td>1</td></tr>
 </table>
+</div>
 <p><strong>Risk score: 100/100</strong> — no material findings _Population: §1 counts primary defects only (1 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 0 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
 <pre><code>Score: 100 (no material findings)
 Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <h3 id="1-1-stage-coverage">1.1 Stage coverage</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Stage</th><th>Result</th><th>Age</th><th>Raw items</th><th>Covers</th></tr>
 <tr><td>inventory</td><td>ran</td><td>today</td><td>0</td><td>signer certificate + manifest metadata</td></tr>
@@ -63,8 +433,10 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <tr><td>dynamic</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
 <tr><td>zap</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>passive proxy traffic alerts</td></tr>
 </table>
+</div>
 <p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent evidence is not evidence of absence._ _Raw items counts entries in each stage&#x27;s result file before cross-engine dedupe and §1 partitioning, so it can legitimately exceed §1&#x27;s totals; inventory carries metadata only and counts 0._</p>
 <h3 id="1-2-control-coverage-masvs-v2-1-0">1.2 Control coverage (MASVS v2.1.0)</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
 <tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>0</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
@@ -92,13 +464,17 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>0/4 (+3 gaps)</td><td>0</td><td>—</td></tr>
 <tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td><code>not_automated</code></td><td>0/3 (+3 gaps)</td><td>0</td><td>—</td></tr>
 </table>
+</div>
 <p>_Control coverage (24 controls, pessimistic roll-up): <code>not_run</code>: 21, <code>not_automated</code>: 1, <code>partial</code>: 1, <code>tested_no_finding</code>: 1._</p>
 <h3 id="1-3-occurrences-by-rule">1.3 Occurrences by rule</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
 <tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
+</div>
 <h2 id="2-coverage-by-masvs-control">2. Coverage by MASVS control</h2>
+<div class="table-wrap">
 <table>
 <tr><th>Control</th><th>Findings</th><th>Worst severity</th><th>Result</th><th>Examples</th></tr>
 <tr><td>MASVS-NETWORK-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
@@ -107,6 +483,7 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <tr><td>MASVS-RESILIENCE-1</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 </table>
+</div>
 <p>_Population: primary defects (<code>confirmed</code>/<code>likely</code>), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
 <p>_No failures for a control means no defect was *detected*, not that the control was exhaustively verified; &quot;positive&quot; rows are controls observed in the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
 <h2 id="3-positive-controls-public-configuration">3. Positive controls / public configuration</h2>
@@ -116,13 +493,46 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <li>Screen capture and recents snapshot protection enabled — 1 occurrence(s) across 1 file(s)</li>
 <li>Hardcoded Google API key — Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource</li>
 </ul>
+<section class="report-controls" aria-label="Filter findings">
+<div class="filter-row">
+<div class="filter-chips" role="group" aria-label="Filter by severity">
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-critical" value="critical" checked>
+<label class="filter-chip chip-critical" for="sev-filter-critical">Critical<span class="chip-count" data-count-for="critical"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-high" value="high" checked>
+<label class="filter-chip chip-high" for="sev-filter-high">High<span class="chip-count" data-count-for="high"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-medium" value="medium" checked>
+<label class="filter-chip chip-medium" for="sev-filter-medium">Medium<span class="chip-count" data-count-for="medium"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-low" value="low" checked>
+<label class="filter-chip chip-low" for="sev-filter-low">Low<span class="chip-count" data-count-for="low"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-informational" value="informational" checked>
+<label class="filter-chip chip-informational" for="sev-filter-informational">Info<span class="chip-count" data-count-for="informational"></span></label>
+</div>
+<div class="search-wrap js-only">
+<label class="sr-only" for="finding-search">Search findings</label>
+<input type="search" id="finding-search" class="finding-search" placeholder="Search rule ID, title, location, CWE, or MASVS..." autocomplete="off">
+</div>
+</div>
+<div class="filter-meta js-only">
+<span id="filter-status" class="filter-status" aria-live="polite"></span>
+<span class="filter-actions">
+<button type="button" id="expand-all-btn" class="ctrl-btn">Expand all</button>
+<button type="button" id="collapse-all-btn" class="ctrl-btn">Collapse all</button>
+<button type="button" id="reset-filters-btn" class="ctrl-btn">Reset</button>
+</span>
+</div>
+<noscript><p class="no-script-note">Severity filter chips and collapsible finding cards work without JavaScript; enable JavaScript for live text search and bulk expand/collapse.</p></noscript>
+</section>
+<p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>
 <h2 id="4-findings">4. Findings</h2>
-<h3 id="1-exported-component-inventory">1. Exported component inventory</h3>
+<article class="finding-card" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 1. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="1-exported-component-inventory">1. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>observation</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -133,24 +543,33 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Full inventory of exported components and whether they are permission-guarded or launcher-exempt.</li>
 <li><strong>Impact:</strong> Inventory finding for triage of the dynamic component-probing stage.</li>
-<li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 <li><strong>Reachability:</strong> <code>launcher</code> — (1 internal, 1 launcher; 0 unresolved edge(s))</li>
 </ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
+</ul></details>
+</div>
+</details>
+</article>
 <h3 id="component-reachability-webview-trust-boundaries">Component Reachability &amp; WebView Trust Boundaries</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Component</th><th>Type</th><th>Exported</th><th>Guard / Permission</th><th>Reachability</th><th>Entry Points / Extras</th></tr>
 <tr><td><code>.MainActivity</code></td><td>activity</td><td>yes</td><td>none</td><td><code>launcher</code></td><td>—</td></tr>
 <tr><td><code>.CleanService</code></td><td>service</td><td>no</td><td>none</td><td><code>internal</code></td><td>—</td></tr>
 </table>
+</div>
 <ul>
 <li><strong>Graph summary:</strong> 2 component(s), 1 exported, 0 unresolved edge(s).</li>
 </ul>
 <h4 id="webview-trust-boundary-model">WebView Trust-Boundary Model</h4>
+<div class="table-wrap">
 <table>
 <tr><th>Class</th><th>Verdict</th><th>Content Origins</th><th>Bridge / Settings</th></tr>
 <tr><td><code>com.secaudit.fixture.clean.MainActivity</code></td><td><code>clean_disabled</code></td><td>none statically observed</td><td>js=false</td></tr>
 </table>
+</div>
 <h2 id="5-methodology">5. Methodology</h2>
 <p>1. Inventory: certificate + manifest metadata (<code>audit inventory</code>). 2. Static: apktool decode + jadx decompile + MASVS-aligned rule scan. 3. Native: ASCII strings of bundled <code>lib/&lt;abi&gt;/*.so</code> for endpoints and secrets. 4. Dependency scan: OWASP dependency-check against bundled libraries. 5. Static cross-check: MobSF rule engine (Docker, REST API). 6. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS trust, WebView, IPC, logging. 7. Proxy: ZAP in <strong>passive</strong> mode only; no active scanning of third parties. Observation scope: <strong>observed hosts</strong> — every host contacted by the app under test on the authorised device/emulator, not a pre-declared target list. 8. Binary/SDK triage (optional plugin): APKiD invoked strictly via subprocess (<code>apkid -j</code>) when installed and enabled (<code>analyzers.apkid.enabled</code>); GPL-3.0-or-later / Commercial dual-license (rules are not bundled or imported).</p>
 <h2 id="6-limitations">6. Limitations</h2>
@@ -164,26 +583,144 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 1</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<h3 id="b1-symmetric-cipher-used-without-an-iv">B1. Symmetric cipher used without an IV</h3>
+<article class="finding-card" data-severity="informational" data-confidence="potential" data-search="CRYPTO-NOIV B1. Symmetric cipher used without an IV com/secaudit/fixture/clean/MainActivity.java:74 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/clean/MainActivity.java:74 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b1-symmetric-cipher-used-without-an-iv">B1. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-NOIV</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-NOIV</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-329</li>
 <li><strong>Description:</strong> CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 56 chars)</summary><pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/GCM/NoPadding&quot;);</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.</li>
 <li><strong>Verification:</strong> Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.</li>
-</ul>
-<pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/GCM/NoPadding&quot;);</code></pre>
+</ul></details>
+</div>
+</details>
+</article>
+<script>(function () {
+  "use strict";
+  document.documentElement.classList.add("js-enabled");
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".finding-card"));
+  var toggles = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
+  var search = document.getElementById("finding-search");
+  var status = document.getElementById("filter-status");
+  var emptyMsg = document.getElementById("no-matches-msg");
+  var expandBtn = document.getElementById("expand-all-btn");
+  var collapseBtn = document.getElementById("collapse-all-btn");
+  var resetBtn = document.getElementById("reset-filters-btn");
+  var countNodes = Array.prototype.slice.call(document.querySelectorAll("[data-count-for]"));
+
+  var sevCounts = {};
+  cards.forEach(function (card) {
+    var sev = card.dataset.severity || "unknown";
+    sevCounts[sev] = (sevCounts[sev] || 0) + 1;
+  });
+  countNodes.forEach(function (node) {
+    var sev = node.dataset.countFor || "";
+    node.textContent = " (" + (sevCounts[sev] || 0) + ")";
+  });
+
+  function applyFilters() {
+    var toggleVals = {};
+    var allowed = {};
+    toggles.forEach(function (cb) {
+      toggleVals[cb.value] = true;
+      if (cb.checked) {
+        allowed[cb.value] = true;
+      }
+    });
+    var query = search ? search.value.trim().toLowerCase() : "";
+    var visible = 0;
+    cards.forEach(function (card) {
+      var sev = card.dataset.severity || "unknown";
+      var sevOk = !toggleVals[sev] || Boolean(allowed[sev]);
+      var hay = (card.dataset.search || "").toLowerCase();
+      var textOk = !query || hay.indexOf(query) !== -1;
+      var show = sevOk && textOk;
+      card.hidden = !show;
+      if (show) {
+        visible += 1;
+      }
+    });
+    if (status) {
+      status.textContent = "Showing " + visible + " of " + cards.length + " finding(s)";
+    }
+    if (emptyMsg) {
+      emptyMsg.hidden = !(cards.length > 0 && visible === 0);
+    }
+  }
+
+  toggles.forEach(function (cb) {
+    cb.addEventListener("change", applyFilters);
+  });
+  if (search) {
+    search.addEventListener("input", applyFilters);
+  }
+  if (expandBtn) {
+    expandBtn.addEventListener("click", function () {
+      document.querySelectorAll(".finding-card details").forEach(function (d) {
+        d.open = true;
+      });
+    });
+  }
+  if (collapseBtn) {
+    collapseBtn.addEventListener("click", function () {
+      document.querySelectorAll(".finding-card details.finding-disclosure").forEach(function (d) {
+        d.open = false;
+      });
+      document.querySelectorAll(".finding-card details.finding-details").forEach(function (d) {
+        d.open = false;
+      });
+    });
+  }
+  if (resetBtn) {
+    resetBtn.addEventListener("click", function () {
+      toggles.forEach(function (cb) {
+        cb.checked = true;
+      });
+      if (search) {
+        search.value = "";
+      }
+      applyFilters();
+    });
+  }
+
+  var printSnapshot = null;
+  window.addEventListener("beforeprint", function () {
+    if (printSnapshot) {
+      return;
+    }
+    var allDetails = Array.prototype.slice.call(document.querySelectorAll(".finding-card details"));
+    printSnapshot = allDetails.map(function (d) {
+      var prev = d.open;
+      d.open = true;
+      return { el: d, open: prev };
+    });
+  });
+  window.addEventListener("afterprint", function () {
+    if (!printSnapshot) {
+      return;
+    }
+    printSnapshot.forEach(function (item) {
+      item.el.open = item.open;
+    });
+    printSnapshot = null;
+  });
+
+  applyFilters();
+})();</script>
 </body>
 </html>

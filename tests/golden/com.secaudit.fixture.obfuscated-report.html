@@ -3,29 +3,396 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rglEc+X4gpuIRMkF9B5y/AVSoRWLJjeJMMpM83Iy214='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>SecAudit Report - com.secaudit.fixture.obfuscated</title>
 <style>
-body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }
-h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }
-nav.toc { background: #f6f8fa; border: 1px solid #dfe2e5; border-radius: 6px; padding: 12px 18px; margin: 16px 0; }
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #24292e;
+  --muted: #57606a;
+  --surface: #f6f8fa;
+  --surface-alt: #f8f9fb;
+  --card-bg: #ffffff;
+  --border: #dfe2e5;
+  --border-subtle: #eaecef;
+  --link: #0366d6;
+  --code-bg: rgba(27, 31, 35, 0.06);
+  --focus: #0969da;
+  --btn-bg: #ffffff;
+  --btn-hover: #f3f4f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --surface: #161b22;
+    --surface-alt: #13181f;
+    --card-bg: #11161d;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --link: #58a6ff;
+    --code-bg: rgba(110, 118, 129, 0.28);
+    --focus: #58a6ff;
+    --btn-bg: #21262d;
+    --btn-hover: #30363d;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: var(--fg);
+  background-color: var(--bg);
+  max-width: 1080px;
+  margin: 32px auto;
+  padding: 0 20px 48px;
+}
+a { color: var(--link); }
+h1, h2, h3, h4, h5 {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 0.3em;
+  margin-top: 24px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+nav.toc {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 18px;
+  margin: 16px 0;
+}
 nav.toc ul { margin: 6px 0 0 0; padding-left: 1.4em; }
-nav.toc a { color: #0366d6; text-decoration: none; }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 12px; font-size: 85%; font-weight: 600; color: #fff; }
+nav.toc a { color: var(--link); text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.js-only { display: none; }
+html.js-enabled .js-only { display: inline-flex; }
+html.js-enabled input.js-only,
+html.js-enabled div.js-only { display: flex; }
+.report-controls {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 18px 0;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 85%;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  border: 2px solid transparent;
+  opacity: 0.48;
+  transition: opacity 0.12s ease, border-color 0.12s ease;
+}
+.sev-toggle:checked + .filter-chip { opacity: 1; }
+.sev-toggle:focus-visible + .filter-chip {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.chip-critical { background-color: #b60205; color: #fff; }
+.chip-high { background-color: #d93f0b; color: #fff; }
+.chip-medium { background-color: #dbab09; color: #24292e; }
+.chip-low { background-color: #0e8a16; color: #fff; }
+.chip-informational { background-color: #6a737d; color: #fff; }
+.search-wrap {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+.finding-search {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+}
+.finding-search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.filter-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 88%;
+  color: var(--muted);
+}
+.filter-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ctrl-btn {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--btn-bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+  cursor: pointer;
+}
+.ctrl-btn:hover { background: var(--btn-hover); }
+.ctrl-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.no-script-note {
+  margin: 8px 0 0;
+  font-size: 85%;
+  color: var(--muted);
+}
+.no-matches {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: center;
+}
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 12px;
+  font-size: 85%;
+  font-weight: 600;
+  color: #fff;
+  vertical-align: middle;
+}
 .sev-critical { background-color: #b60205; }
 .sev-high { background-color: #d93f0b; }
 .sev-medium { background-color: #dbab09; color: #24292e; }
 .sev-low { background-color: #0e8a16; }
 .sev-informational { background-color: #6a737d; }
-table { border-collapse: collapse; width: 100%; margin: 16px 0; }
-th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }
-th { background-color: #f6f8fa; font-weight: 600; }
-tr:nth-child(2n) { background-color: #f8f8f8; }
-code { background-color: rgba(27,31,35,0.05); border-radius: 3px; padding: 0.2em 0.4em; font-family: monospace; font-size: 85%; }
-pre { background-color: #f6f8fa; border-radius: 3px; padding: 16px; overflow: auto; line-height: 1.45; }
-pre code { background-color: transparent; padding: 0; }
-blockquote { margin: 0; padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; }
+.conf-confirmed { background-color: #0e8a16; }
+.conf-likely { background-color: #0969da; }
+.conf-potential { background-color: #6a737d; }
+.conf-refuted { background-color: #57606a; }
+.finding-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 8px;
+  margin: 14px 0;
+  overflow: hidden;
+}
+.finding-card[data-severity="critical"] { border-left-color: #b60205; }
+.finding-card[data-severity="high"] { border-left-color: #d93f0b; }
+.finding-card[data-severity="medium"] { border-left-color: #dbab09; }
+.finding-card[data-severity="low"] { border-left-color: #0e8a16; }
+.finding-card[data-severity="informational"] { border-left-color: #6a737d; }
+body:has(#sev-filter-critical:not(:checked)) .finding-card[data-severity="critical"],
+body:has(#sev-filter-high:not(:checked)) .finding-card[data-severity="high"],
+body:has(#sev-filter-medium:not(:checked)) .finding-card[data-severity="medium"],
+body:has(#sev-filter-low:not(:checked)) .finding-card[data-severity="low"],
+body:has(#sev-filter-informational:not(:checked)) .finding-card[data-severity="informational"] {
+  display: none;
+}
+.finding-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  cursor: pointer;
+  list-style: none;
+}
+.finding-summary::-webkit-details-marker { display: none; }
+.finding-summary::before {
+  content: "\25B8";
+  font-size: 90%;
+  color: var(--muted);
+  margin-right: 4px;
+  transition: transform 0.12s ease;
+}
+.finding-disclosure[open] > .finding-summary::before { transform: rotate(90deg); }
+.finding-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.finding-summary h3,
+.finding-summary h4,
+.finding-summary h5 {
+  flex: 1 1 260px;
+  border-bottom: none;
+  padding: 0;
+  margin: 0;
+  font-size: 1.05em;
+}
+.finding-meta-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pill-id {
+  font-size: 80%;
+  background: var(--code-bg);
+  color: var(--fg);
+}
+.finding-content {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.finding-content > ul { margin: 6px 0 10px; }
+.finding-details {
+  margin-top: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+.finding-details > summary {
+  padding: 7px 12px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 90%;
+  color: var(--fg);
+}
+.finding-details > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.finding-details > pre {
+  margin: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 6px 6px;
+}
+.finding-details > ul,
+.finding-details > p {
+  margin: 8px 14px;
+}
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 16px 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 6px 13px;
+  text-align: left;
+  vertical-align: top;
+}
+th { background-color: var(--surface); font-weight: 600; }
+tr:nth-child(2n) { background-color: var(--surface-alt); }
+code {
+  background-color: var(--code-bg);
+  border-radius: 3px;
+  padding: 0.15em 0.38em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+  overflow-wrap: anywhere;
+}
+pre {
+  background-color: var(--surface);
+  border-radius: 4px;
+  padding: 14px 16px;
+  overflow: auto;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+pre code { background-color: transparent; padding: 0; overflow-wrap: normal; }
+blockquote {
+  margin: 10px 0;
+  padding: 0 1em;
+  color: var(--muted);
+  border-left: 0.25em solid var(--border);
+}
 ul { padding-left: 2em; }
+li { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  body { margin: 16px auto; padding: 0 12px 32px; }
+  .search-wrap { flex-basis: 100%; min-width: 0; }
+  .finding-summary { padding: 9px 12px; }
+  .finding-content { padding: 8px 12px 12px; }
+  th, td { padding: 5px 8px; font-size: 92%; }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --fg: #000000;
+    --muted: #444444;
+    --surface: #f4f4f4;
+    --surface-alt: #fafafa;
+    --card-bg: #ffffff;
+    --border: #cccccc;
+    --border-subtle: #dddddd;
+    --link: #000000;
+    --code-bg: #f0f0f0;
+  }
+  body {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    color: #000;
+    background: #fff;
+    font-size: 10pt;
+  }
+  .report-controls,
+  .no-script-note,
+  .no-matches {
+    display: none !important;
+  }
+  h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; }
+  .finding-card,
+  pre,
+  blockquote,
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .finding-summary::before { content: none; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible;
+  }
+  a { text-decoration: none; color: #000; }
+  nav.toc { break-inside: avoid; }
+}
 </style>
 </head>
 <body>
@@ -41,6 +408,7 @@ ul { padding-left: 2em; }
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
 <p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="1-summary">1. Summary</h2>
+<div class="table-wrap">
 <table>
 <tr><th>Severity</th><th>Count</th></tr>
 <tr><td>Critical</td><td>5</td></tr>
@@ -50,6 +418,7 @@ ul { padding-left: 2em; }
 <tr><td>Informational</td><td>1</td></tr>
 <tr><td>Heuristic leads (Appendix B)</td><td>9</td></tr>
 </table>
+</div>
 <p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
 <pre><code>Score: 5 (critical)
 Base: 100 - total_penalty(144.4312) -&gt; raw_score=5
@@ -59,6 +428,7 @@ Base: 100 - total_penalty(144.4312) -&gt; raw_score=5
   low: count=2 total_weight=1.7500 weight=2.0 cap=10.0 penalty=2.9531
 Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</code></pre>
 <h3 id="1-1-stage-coverage">1.1 Stage coverage</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Stage</th><th>Result</th><th>Age</th><th>Raw items</th><th>Covers</th></tr>
 <tr><td>inventory</td><td>ran</td><td>today</td><td>0</td><td>signer certificate + manifest metadata</td></tr>
@@ -68,8 +438,10 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>dynamic</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
 <tr><td>zap</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>passive proxy traffic alerts</td></tr>
 </table>
+</div>
 <p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent evidence is not evidence of absence._ _Raw items counts entries in each stage&#x27;s result file before cross-engine dedupe and §1 partitioning, so it can legitimately exceed §1&#x27;s totals; inventory carries metadata only and counts 0._</p>
 <h3 id="1-2-control-coverage-masvs-v2-1-0">1.2 Control coverage (MASVS v2.1.0)</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
 <tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
@@ -97,8 +469,10 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>0/4 (+3 gaps)</td><td>0</td><td>—</td></tr>
 <tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td><code>not_automated</code></td><td>0/3 (+3 gaps)</td><td>0</td><td>—</td></tr>
 </table>
+</div>
 <p>_Control coverage (24 controls, pessimistic roll-up): <code>not_run</code>: 21, <code>not_automated</code>: 1, <code>partial</code>: 2._</p>
 <h3 id="1-3-occurrences-by-rule">1.3 Occurrences by rule</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
 <tr><td><code>SECRET-JWT-TOKEN</code></td><td>High</td><td>1</td><td>5</td></tr>
@@ -125,7 +499,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>WEB-JS-ENABLED</code></td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
+</div>
 <h2 id="2-coverage-by-masvs-control">2. Coverage by MASVS control</h2>
+<div class="table-wrap">
 <table>
 <tr><th>Control</th><th>Findings</th><th>Worst severity</th><th>Result</th><th>Examples</th></tr>
 <tr><td>MASVS-CODE-1</td><td>1</td><td>Low</td><td>fail</td><td>Weak SDK levels or missing latest-platform protections</td></tr>
@@ -140,19 +516,53 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>External storage used for app data; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>3</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key</td></tr>
 </table>
+</div>
 <p>_Population: primary defects (<code>confirmed</code>/<code>likely</code>), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
 <p>_No failures for a control means no defect was *detected*, not that the control was exhaustively verified; &quot;positive&quot; rows are controls observed in the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
 <h2 id="3-positive-controls-public-configuration">3. Positive controls / public configuration</h2>
 <ul>
 <li>APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)</li>
 </ul>
+<section class="report-controls" aria-label="Filter findings">
+<div class="filter-row">
+<div class="filter-chips" role="group" aria-label="Filter by severity">
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-critical" value="critical" checked>
+<label class="filter-chip chip-critical" for="sev-filter-critical">Critical<span class="chip-count" data-count-for="critical"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-high" value="high" checked>
+<label class="filter-chip chip-high" for="sev-filter-high">High<span class="chip-count" data-count-for="high"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-medium" value="medium" checked>
+<label class="filter-chip chip-medium" for="sev-filter-medium">Medium<span class="chip-count" data-count-for="medium"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-low" value="low" checked>
+<label class="filter-chip chip-low" for="sev-filter-low">Low<span class="chip-count" data-count-for="low"></span></label>
+<input type="checkbox" class="sev-toggle sr-only" id="sev-filter-informational" value="informational" checked>
+<label class="filter-chip chip-informational" for="sev-filter-informational">Info<span class="chip-count" data-count-for="informational"></span></label>
+</div>
+<div class="search-wrap js-only">
+<label class="sr-only" for="finding-search">Search findings</label>
+<input type="search" id="finding-search" class="finding-search" placeholder="Search rule ID, title, location, CWE, or MASVS..." autocomplete="off">
+</div>
+</div>
+<div class="filter-meta js-only">
+<span id="filter-status" class="filter-status" aria-live="polite"></span>
+<span class="filter-actions">
+<button type="button" id="expand-all-btn" class="ctrl-btn">Expand all</button>
+<button type="button" id="collapse-all-btn" class="ctrl-btn">Collapse all</button>
+<button type="button" id="reset-filters-btn" class="ctrl-btn">Reset</button>
+</span>
+</div>
+<noscript><p class="no-script-note">Severity filter chips and collapsible finding cards work without JavaScript; enable JavaScript for live text search and bulk expand/collapse.</p></noscript>
+</section>
+<p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>
 <h2 id="4-findings">4. Findings</h2>
-<h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3>
+<article class="finding-card" data-severity="critical" data-confidence="confirmed" data-search="CRYPTO-HARDCODED-KEY 1. Hardcoded symmetric key in code smali/com/secaudit/fixture/VulnApp.smali:147 CWE-321 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:147 ,  smali/com/secaudit/fixture/VulnApp.smali:204 ,  smali/com/secaudit/fixture/VulnApp.smali:261 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">CRYPTO-HARDCODED-KEY</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-HARDCODED-KEY</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -160,18 +570,16 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:147</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 9.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-321</li>
+<li><strong>Description:</strong> Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:147</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:204</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></p>
+<details class="finding-details evidence-details"><summary>Additional locations (3)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:147</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:204</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:147</code>: <code>const-string v2, &quot;sk_live_9f2a7c41&quot; invoke-virtual {v2}, Ljava/lang/String;-&gt;getBytes()[B move-result-object v2 const-st</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:204</code>: <code>const-string v3, &quot;sk_live_9f2a7c41&quot; invoke-virtual {v3}, Ljava/lang/String;-&gt;getBytes()[B move-result-object v3 const-st</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:261</code>: <code>const-string v3, &quot;sk_live_9f2a7c41&quot; invoke-virtual {v3}, Ljava/lang/String;-&gt;getBytes()[B move-result-object v3 const-st</code></li>
-<li><strong>CWE:</strong> CWE-321</li>
-<li><strong>Description:</strong> Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.</li>
-<li><strong>Remediation:</strong> Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.</li>
-<li><strong>Verification:</strong> Confirm SecretKeySpec is not initialized from byte arrays or string literals.</li>
-</ul>
-<pre><code>const-string v2, &quot;sk_live_9f2a7c41&quot;
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (9 lines, 247 chars)</summary><pre><code>const-string v2, &quot;sk_live_9f2a7c41&quot;
 
     invoke-virtual {v2}, Ljava/lang/String;-&gt;getBytes()[B
 
@@ -179,13 +587,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 
     const-string v3, &quot;AES&quot;
 
-    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre>
-<h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3>
+    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.</li>
+<li><strong>Verification:</strong> Confirm SecretKeySpec is not initialized from byte arrays or string literals.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 2. Hardcoded Stripe live secret key res/values/strings.xml:3 CWE-798 MASVS-STORAGE-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -194,16 +612,24 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Evidence:</strong> Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource (CVSS 9.8, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
+</ul>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 42 chars)</summary><pre><code>&lt;string name=&quot;api_key&quot;&gt;[REDACTED]&lt;/string&gt;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
-</ul>
-<pre><code>&lt;string name=&quot;api_key&quot;&gt;[REDACTED]&lt;/string&gt;</code></pre>
-<h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 3. Hardcoded Stripe live secret key smali/com/secaudit/fixture/SecretActivity.smali:22 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/SecretActivity.smali:22 ,  smali/com/secaudit/fixture/VulnApp.smali:15 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -211,38 +637,44 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: getSecret] (CVSS 9.8, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
+</ul>
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 41 chars)</summary><pre><code>const-string v0, &quot;sk_live_9f2a[REDACTED]&quot;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
-</ul>
-<pre><code>const-string v0, &quot;sk_live_9f2a[REDACTED]&quot;</code></pre>
-<h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="critical" data-confidence="likely" data-search="NET-TRUST-ALL 4. TLS trust manager accepts any certificate smali/com/secaudit/fixture/VulnApp$2.smali:6 CWE-295 MASVS-NETWORK-2  smali/com/secaudit/fixture/VulnApp$2.smali:6 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-TRUST-ALL</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-TRUST-ALL</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2] (CVSS 9.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code>: <code>.implements Ljavax/net/ssl/X509TrustManager; # annotations .annotation system Ldalvik/annotation/EnclosingMethod; value </code></li>
 <li><strong>CWE:</strong> CWE-295</li>
 <li><strong>Description:</strong> TrustManager.checkServerTrusted returns without throwing CertificateException.</li>
-<li><strong>Remediation:</strong> Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
-<li><strong>Verification:</strong> Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.</li>
 </ul>
-<pre><code>.implements Ljavax/net/ssl/X509TrustManager;
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code>: <code>.implements Ljavax/net/ssl/X509TrustManager; # annotations .annotation system Ldalvik/annotation/EnclosingMethod; value </code></li>
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (12 lines, 299 chars)</summary><pre><code>.implements Ljavax/net/ssl/X509TrustManager;
 
 
 # annotations
@@ -253,13 +685,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 .annotation system Ldalvik/annotation/InnerClass;
     accessFlags = 0x0
     name = null
-.end annotation</code></pre>
-<h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3>
+.end annotation</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
+<li><strong>Verification:</strong> Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="critical" data-confidence="likely" data-search="WEB-SSL-ERROR 5. WebView proceeds through TLS errors smali/com/secaudit/fixture/VulnApp$1.smali:47 CWE-295 MASVS-NETWORK-2  smali/com/secaudit/fixture/VulnApp$1.smali:47 ,  smali/com/secaudit/fixture/VulnApp.smali:707 ,  smali/com/secaudit/fixture/VulnApp.smali:713 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-SSL-ERROR</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-SSL-ERROR</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -267,23 +709,31 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali (CVSS 9.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-295</li>
+<li><strong>Description:</strong> Ignoring certificate errors permits silent MITM.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:707</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:713</code></p>
+<details class="finding-details evidence-details" open><summary>Additional locations (2)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:707</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:713</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:707</code>: <code>invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;-&gt;proceed()V</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:713</code>: <code>invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;-&gt;proceed()V</code></li>
-<li><strong>CWE:</strong> CWE-295</li>
-<li><strong>Description:</strong> Ignoring certificate errors permits silent MITM.</li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 65 chars)</summary><pre><code>invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;-&gt;proceed()V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.</li>
 <li><strong>Verification:</strong> Inspect onReceivedSslError overrides for handler.proceed() calls.</li>
-</ul>
-<pre><code>invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;-&gt;proceed()V</code></pre>
-<h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-CLEARTEXT 6. android:usesCleartextTraffic=true CWE-319 MASVS-NETWORK-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-CLEARTEXT</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-CLEARTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -293,15 +743,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-319</li>
 <li><strong>Description:</strong> The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.</li>
 <li><strong>Impact:</strong> Session cookies, tokens and PII readable on hostile networks; credential capture.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:usesCleartextTraffic=&quot;true&quot;.</li>
-</ul>
-<h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-DEBUGGABLE 7. Application declares android:debuggable=true CWE-489 MASVS-RESILIENCE-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEBUGGABLE</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEBUGGABLE</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -311,15 +769,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-489</li>
 <li><strong>Description:</strong> A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.</li>
 <li><strong>Impact:</strong> Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.</li>
 <li><strong>Verification:</strong> <code>apktool d</code> decoded AndroidManifest.xml -&gt; android:debuggable=&quot;true&quot;.</li>
-</ul>
-<h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 8. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -329,16 +795,24 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
-<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported service reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 9. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -348,16 +822,24 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
-<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported provider reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-NETSEC-CFG 10. network_security_config weaknesses apktool/res/xml/network_security_config.xml CWE-16 MASVS-NETWORK-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-NETSEC-CFG</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NETSEC-CFG</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -367,36 +849,50 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-16</li>
 <li><strong>Description:</strong> Cleartext domains, user-trust anchors, or missing certificate pinning in the app&#x27;s network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.</li>
 <li><strong>Impact:</strong> Some or all traffic remains interceptable despite a modern TLS configuration.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.</li>
 <li><strong>Verification:</strong> decoded res/xml/network_security_config*.xml</li>
-</ul>
-<h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="CRYPTO-ECB 11. Weak cipher mode (ECB / no IV) smali/com/secaudit/fixture/VulnApp.smali:138 CWE-327 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:138 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-ECB</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-ECB</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:138</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: encryptEcb] (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:138</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-327</li>
 <li><strong>Description:</strong> ECB leaks plaintext structure; identical blocks map to identical ciphertext.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:138</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 39 chars)</summary><pre><code>const-string v0, &quot;AES/ECB/PKCS5Padding&quot;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.</li>
 <li><strong>Verification:</strong> Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.</li>
-</ul>
-<pre><code>const-string v0, &quot;AES/ECB/PKCS5Padding&quot;</code></pre>
-<h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) smali/com/secaudit/fixture/VulnApp.smali:399 CWE-470 MASVS-RESILIENCE-2  smali/com/secaudit/fixture/VulnApp.smali:399 ,  smali/com/secaudit/fixture/VulnApp.smali:403 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">IPC-DYNAMIC-LOAD</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-DYNAMIC-LOAD</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -404,43 +900,57 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: loadPlugin] (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:403</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:403</code>: <code>invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-&gt;&lt;init&gt;(Ljava/lang/String;Ljava/lang/String;Ljava/lan</code></li>
 <li><strong>CWE:</strong> CWE-470</li>
 <li><strong>Description:</strong> Runtime-loaded code cannot be statically audited and is a common hiding place.</li>
+</ul>
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:403</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:403</code>: <code>invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-&gt;&lt;init&gt;(Ljava/lang/String;Ljava/lang/String;Ljava/lan</code></li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 47 chars)</summary><pre><code>new-instance v0, Ldalvik/system/DexClassLoader;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.</li>
 <li><strong>Verification:</strong> List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.</li>
-</ul>
-<pre><code>new-instance v0, Ldalvik/system/DexClassLoader;</code></pre>
-<h3 id="13-cleartext-http-endpoint-in-code">13. Cleartext HTTP endpoint in code</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="NET-CLEARTEXT 13. Cleartext HTTP endpoint in code smali/com/secaudit/fixture/VulnApp.smali:81 CWE-319 MASVS-NETWORK-1  smali/com/secaudit/fixture/VulnApp.smali:81 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="13-cleartext-http-endpoint-in-code">13. Cleartext HTTP endpoint in code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-CLEARTEXT</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:81</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: callApi] (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:81</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-319</li>
 <li><strong>Description:</strong> Plain HTTP exposes traffic to interception on hostile networks.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:81</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 57 chars)</summary><pre><code>const-string v1, &quot;http://api.sec-fixture.test/v1/balance&quot;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.</li>
 <li><strong>Verification:</strong> Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.</li>
-</ul>
-<pre><code>const-string v1, &quot;http://api.sec-fixture.test/v1/balance&quot;</code></pre>
-<h3 id="14-hardcoded-json-web-token-jwt">14. Hardcoded JSON Web Token (JWT)</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="SECRET-JWT-TOKEN 14. Hardcoded JSON Web Token (JWT) smali/com/secaudit/fixture/BootReceiver.smali:26 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/BootReceiver.smali:26 ,  smali/com/secaudit/fixture/MainActivity.smali:53 ,  smali/com/secaudit/fixture/SyncService.smali:34 ,  smali/com/secaudit/fixture/VulnApp$Bridge.smali:49 ,  smali/com/secaudit/fixture/VulnApp.smali:17 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="14-hardcoded-json-web-token-jwt">14. Hardcoded JSON Web Token (JWT)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">SECRET-JWT-TOKEN</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-JWT-TOKEN</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -448,89 +958,109 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/BootReceiver.smali:26</code></li>
 <li><strong>Occurrences:</strong> 5</li>
 <li><strong>Evidence:</strong> 5 occurrence(s) in smali (CVSS 7.5, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-798</li>
+<li><strong>Description:</strong> Hardcoded JWT found in bytecode; may grant persistent session privileges.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/BootReceiver.smali:26</code>, <code>smali/com/secaudit/fixture/MainActivity.smali:53</code>, <code>smali/com/secaudit/fixture/SyncService.smali:34</code>, <code>smali/com/secaudit/fixture/VulnApp$Bridge.smali:49</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code></p>
+<details class="finding-details evidence-details"><summary>Additional locations (3)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/BootReceiver.smali:26</code>, <code>smali/com/secaudit/fixture/MainActivity.smali:53</code>, <code>smali/com/secaudit/fixture/SyncService.smali:34</code>, <code>smali/com/secaudit/fixture/VulnApp$Bridge.smali:49</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/MainActivity.smali:53</code>: <code>const-string v1, &quot;[REDACTED_JWT]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/SyncService.smali:34</code>: <code>const-string p2, &quot;[REDACTED_JWT]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
-<li><strong>CWE:</strong> CWE-798</li>
-<li><strong>Description:</strong> Hardcoded JWT found in bytecode; may grant persistent session privileges.</li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 33 chars)</summary><pre><code>const-string v0, &quot;[REDACTED_JWT]&quot;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.</li>
 <li><strong>Verification:</strong> Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.</li>
-</ul>
-<pre><code>const-string v0, &quot;[REDACTED_JWT]&quot;</code></pre>
-<h3 id="15-webview-file-universal-access-from-file-urls-enabled">15. WebView file/universal access from file URLs enabled</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="WEB-FILE-ACCESS 15. WebView file/universal access from file URLs enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-79 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="15-webview-file-universal-access-from-file-urls-enabled">15. WebView file/universal access from file URLs enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-FILE-ACCESS</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-FILE-ACCESS</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:99</code>: <code>const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V .line 101 invo</code></li>
 <li><strong>CWE:</strong> CWE-79</li>
 <li><strong>Description:</strong> Allows file:// pages to reach local data and other origins.</li>
-<li><strong>Remediation:</strong> Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).</li>
-<li><strong>Verification:</strong> Confirm all three WebView file-access settings are false in every WebView configuration path.</li>
 </ul>
-<pre><code>const/4 v1, 0x1
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:99</code>: <code>const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V .line 101 invo</code></li>
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (7 lines, 223 chars)</summary><pre><code>const/4 v1, 0x1
 
     .line 100
     invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V
 
     .line 101
-    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setAllowFileAccessFromFileURLs(Z)V</code></pre>
-<h3 id="16-javascript-bridge-exposed-to-webview">16. JavaScript bridge exposed to WebView</h3>
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setAllowFileAccessFromFileURLs(Z)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).</li>
+<li><strong>Verification:</strong> Confirm all three WebView file-access settings are false in every WebView configuration path.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="WEB-JS-BRIDGE 16. JavaScript bridge exposed to WebView smali/com/secaudit/fixture/VulnApp.smali:117 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:117 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="16-javascript-bridge-exposed-to-webview">16. JavaScript bridge exposed to WebView</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-BRIDGE</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-JS-BRIDGE</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:117</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:117</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-749</li>
 <li><strong>Description:</strong> Injected objects are reachable by any page the WebView loads.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:117</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 116 chars)</summary><pre><code>invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;-&gt;addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.</li>
 <li><strong>Verification:</strong> Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.</li>
-</ul>
-<pre><code>invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;-&gt;addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V</code></pre>
-<h3 id="17-webview-universal-file-access-enabled">17. WebView universal file access enabled</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="likely" data-search="WEB-UNIVERSAL-FILE-ACCESS 17. WebView universal file access enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-79 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="17-webview-universal-file-access-enabled">17. WebView universal file access enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-UNIVERSAL-FILE-ACCESS</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-UNIVERSAL-FILE-ACCESS</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 8.1, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:99</code>: <code>const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V .line 101 invo</code></li>
 <li><strong>CWE:</strong> CWE-79</li>
 <li><strong>Description:</strong> file:// content may request any origin, letting local files be read by injected script.</li>
-<li><strong>Remediation:</strong> Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.</li>
-<li><strong>Verification:</strong> Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).</li>
 </ul>
-<pre><code>const/4 v1, 0x1
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:99</code>: <code>const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V .line 101 invo</code></li>
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (10 lines, 300 chars)</summary><pre><code>const/4 v1, 0x1
 
     .line 100
     invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V
@@ -539,13 +1069,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
     invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setAllowFileAccessFromFileURLs(Z)V
 
     .line 102
-    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;se</code></pre>
-<h3 id="18-android-allowbackup-true-data-extractable-via-backup-transport">18. android:allowBackup=true (data extractable via backup transport)</h3>
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;se</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.</li>
+<li><strong>Verification:</strong> Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-ALLOWBACKUP 18. android:allowBackup=true (data extractable via backup transport) CWE-530 MASVS-STORAGE-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="18-android-allowbackup-true-data-extractable-via-backup-transport">18. android:allowBackup=true (data extractable via backup transport)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-ALLOWBACKUP</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-ALLOWBACKUP</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -555,15 +1095,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-530</li>
 <li><strong>Description:</strong> Backup-enabled apps can have their private data exported by a malicious backup transport on the device.</li>
 <li><strong>Impact:</strong> Extraction of tokens/sessions from app storage without root.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:allowBackup=&quot;true&quot;.</li>
-</ul>
-<h3 id="19-deep-link-app-link-handler-on-exported-component">19. Deep link / App Link handler on exported component</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-DEEPLINK 19. Deep link / App Link handler on exported component AndroidManifest.xml CWE-939 MASVS-PLATFORM-3">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="19-deep-link-app-link-handler-on-exported-component">19. Deep link / App Link handler on exported component</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEEPLINK</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEEPLINK</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -573,16 +1121,24 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-939</li>
 <li><strong>Description:</strong> URL schemes handled by exported components are attacker-reachable from a browser or another app.</li>
 <li><strong>Impact:</strong> Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.</li>
-<li><strong>Remediation:</strong> Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml &lt;intent-filter&gt; with &lt;data android:scheme&gt;.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="20-exported-component-without-permission-guard">20. Exported component without permission guard</h3>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml &lt;intent-filter&gt; with &lt;data android:scheme&gt;.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 20. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="20-exported-component-without-permission-guard">20. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -592,16 +1148,24 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
-<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="21-exported-component-without-permission-guard">21. Exported component without permission guard</h3>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 21. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="21-exported-component-without-permission-guard">21. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -611,58 +1175,78 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
-<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported receiver reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="22-legacy-deprecated-cipher-or-hash">22. Legacy/deprecated cipher or hash</h3>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="CRYPTO-LEGACY 22. Legacy/deprecated cipher or hash smali/com/secaudit/fixture/VulnApp.smali:377 CWE-327 MASVS-CRYPTO-2  smali/com/secaudit/fixture/VulnApp.smali:377 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="22-legacy-deprecated-cipher-or-hash">22. Legacy/deprecated cipher or hash</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-LEGACY</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-LEGACY</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:377</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: legacyDigest] (CVSS 5.9, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:377</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-327</li>
 <li><strong>Description:</strong> MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:377</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 22 chars)</summary><pre><code>const-string v0, &quot;MD5&quot;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.</li>
 <li><strong>Verification:</strong> Search decompiled sources for MessageDigest.getInstance(&quot;MD5&quot;/&quot;SHA-1&quot;) and DES-family Cipher instances.</li>
-</ul>
-<pre><code>const-string v0, &quot;MD5&quot;</code></pre>
-<h3 id="23-external-storage-used-for-app-data">23. External storage used for app data</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 23. External storage used for app data smali/com/secaudit/fixture/VulnApp.smali:568 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:568 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="23-external-storage-used-for-app-data">23. External storage used for app data</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: storeExternalImage] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-312</li>
 <li><strong>Description:</strong> Files on shared external storage are readable by other apps with storage permissions.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 87 chars)</summary><pre><code>invoke-static {}, Landroid/os/Environment;-&gt;getExternalStorageDirectory()Ljava/io/File;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.</li>
 <li><strong>Verification:</strong> Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.</li>
-</ul>
-<pre><code>invoke-static {}, Landroid/os/Environment;-&gt;getExternalStorageDirectory()Ljava/io/File;</code></pre>
-<h3 id="24-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-PLAINTEXT 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption smali/com/secaudit/fixture/VulnApp.smali:510 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:510 ,  smali/com/secaudit/fixture/VulnApp.smali:517 ,  smali/com/secaudit/fixture/VulnApp.smali:524 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="24-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-PLAINTEXT</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-PLAINTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -670,27 +1254,35 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:510</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali [static call site: saveToken] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-312</li>
+<li><strong>Description:</strong> Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:510</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:517</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
+<details class="finding-details evidence-details"><summary>Additional locations (3)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:510</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:517</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:510</code>: <code>const-string v0, &quot;auth_token&quot; .line 75 invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;-&gt;putStr</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:517</code>: <code>const-string v0, &quot;user_pin&quot; .line 76 invoke-interface {p1, v0, p3}, Landroid/content/SharedPreferences$Editor;-&gt;putStrin</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:524</code>: <code>const-string p3, &quot;password&quot; const-string v0, &quot;Sup3rS3cretDbPwd!&quot; .line 77 invoke-interface {p1, p3, v0}, Landroid/conten</code></li>
-<li><strong>CWE:</strong> CWE-312</li>
-<li><strong>Description:</strong> Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.</li>
-<li><strong>Remediation:</strong> Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.</li>
-<li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
-</ul>
-<pre><code>const-string v0, &quot;auth_token&quot;
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (4 lines, 212 chars)</summary><pre><code>const-string v0, &quot;auth_token&quot;
 
     .line 75
-    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;-&gt;putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;</code></pre>
-<h3 id="25-weak-sdk-levels-or-missing-latest-platform-protections">25. Weak SDK levels or missing latest-platform protections</h3>
+    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;-&gt;putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.</li>
+<li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="low" data-confidence="confirmed" data-search="MANIFEST-SDK 25. Weak SDK levels or missing latest-platform protections CWE-1104 MASVS-CODE-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="25-weak-sdk-levels-or-missing-latest-platform-protections">25. Weak SDK levels or missing latest-platform protections</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-SDK</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-SDK</li>
 <li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
 <li><strong>MASVS:</strong> MASVS-CODE-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -700,39 +1292,53 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-1104</li>
 <li><strong>Description:</strong> minSdk/targetSdk levels that leave the app on outdated platform hardening.</li>
 <li><strong>Impact:</strong> Legacy permission model, cleartext defaults, and unpatched platform behaviors.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Raise targetSdk to a current level and retire support for legacy Android versions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml uses-sdk.</li>
-</ul>
-<h3 id="26-webview-javascript-execution-enabled">26. WebView JavaScript execution enabled</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="low" data-confidence="likely" data-search="WEB-JS-ENABLED 26. WebView JavaScript execution enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="26-webview-javascript-execution-enabled">26. WebView JavaScript execution enabled</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-ENABLED</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-JS-ENABLED</li>
 <li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> likely</li>
+<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-749</li>
 <li><strong>Description:</strong> Only an issue when combined with remote content or bridges.</li>
-<li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
-<li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
 </ul>
-<pre><code>const/4 v1, 0x1
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (4 lines, 114 chars)</summary><pre><code>const/4 v1, 0x1
 
     .line 100
-    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V</code></pre>
-<h3 id="27-exported-component-inventory">27. Exported component inventory</h3>
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
+<li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 27. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="27-exported-component-inventory">27. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Confidence:</strong> <span class="badge conf-confirmed">confirmed</span></li>
 <li><strong>Kind:</strong> <code>observation</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -743,11 +1349,17 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Full inventory of exported components and whether they are permission-guarded or launcher-exempt.</li>
 <li><strong>Impact:</strong> Inventory finding for triage of the dynamic component-probing stage.</li>
-<li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (5 any app; 0 unresolved edge(s))</li>
 </ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
+</ul></details>
+</div>
+</details>
+</article>
 <h3 id="component-reachability-webview-trust-boundaries">Component Reachability &amp; WebView Trust Boundaries</h3>
+<div class="table-wrap">
 <table>
 <tr><th>Component</th><th>Type</th><th>Exported</th><th>Guard / Permission</th><th>Reachability</th><th>Entry Points / Extras</th></tr>
 <tr><td><code>.BootReceiver</code></td><td>receiver</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>android.intent.action.BOOT_COMPLETED</td></tr>
@@ -756,6 +1368,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>.SecretActivity</code></td><td>activity</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>—</td></tr>
 <tr><td><code>.SyncService</code></td><td>service</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>—</td></tr>
 </table>
+</div>
 <ul>
 <li><strong>Graph summary:</strong> 5 component(s), 5 exported, 0 unresolved edge(s).</li>
 </ul>
@@ -774,12 +1387,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 9</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3>
+<article class="finding-card" data-severity="high" data-confidence="potential" data-search="CRYPTO-KEYSTORE B1. Key material stored outside Android Keystore smali/com/secaudit/fixture/VulnApp.smali:155 CWE-922 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:155 ,  smali/com/secaudit/fixture/VulnApp.smali:212 ,  smali/com/secaudit/fixture/VulnApp.smali:269 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-KEYSTORE</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-KEYSTORE</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -787,23 +1403,31 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.7, <code>CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-922</li>
+<li><strong>Description:</strong> Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:212</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:269</code></p>
+<details class="finding-details evidence-details" open><summary>Additional locations (2)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:212</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:269</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:212</code>: <code>invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:269</code>: <code>invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></li>
-<li><strong>CWE:</strong> CWE-922</li>
-<li><strong>Description:</strong> Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.</li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 92 chars)</summary><pre><code>invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.</li>
-</ul>
-<pre><code>invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre>
-<h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="potential" data-search="CRYPTO-STATICIV B2. Hardcoded IV / salt in crypto setup smali/com/secaudit/fixture/VulnApp.smali:204 CWE-1204 MASVS-CRYPTO-2  smali/com/secaudit/fixture/VulnApp.smali:204 ,  smali/com/secaudit/fixture/VulnApp.smali:261 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-STATICIV</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -811,17 +1435,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:204</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.4, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-1204</li>
+<li><strong>Description:</strong> Static IV/salt defeats semantic security; must be random per record.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:204</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></p>
+<details class="finding-details evidence-details" open><summary>Additional locations (2)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:204</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:204</code>: <code>const-string v3, &quot;sk_live_9f2a7c41&quot; invoke-virtual {v3}, Ljava/lang/String;-&gt;getBytes()[B move-result-object v3 const-st</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:261</code>: <code>const-string v3, &quot;sk_live_9f2a7c41&quot; invoke-virtual {v3}, Ljava/lang/String;-&gt;getBytes()[B move-result-object v3 const-st</code></li>
-<li><strong>CWE:</strong> CWE-1204</li>
-<li><strong>Description:</strong> Static IV/salt defeats semantic security; must be random per record.</li>
-<li><strong>Remediation:</strong> Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.</li>
-<li><strong>Verification:</strong> Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.</li>
-</ul>
-<pre><code>const-string v3, &quot;sk_live_9f2a7c41&quot;
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (11 lines, 300 chars)</summary><pre><code>const-string v3, &quot;sk_live_9f2a7c41&quot;
 
     invoke-virtual {v3}, Ljava/lang/String;-&gt;getBytes()[B
 
@@ -831,34 +1453,50 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 
     invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V
 
-    new-instance v3, Ljavax/crypto/spec/IvParameter</code></pre>
-<h3 id="b3-shell-command-execution-from-app-code">B3. Shell command execution from app code</h3>
+    new-instance v3, Ljavax/crypto/spec/IvParameter</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.</li>
+<li><strong>Verification:</strong> Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="potential" data-search="IPC-EXEC B3. Shell command execution from app code smali/com/secaudit/fixture/VulnApp.smali:485 CWE-78 MASVS-PLATFORM-1  smali/com/secaudit/fixture/VulnApp.smali:485 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b3-shell-command-execution-from-app-code">B3. Shell command execution from app code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXEC</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:485</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: runRootCheck] (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:485</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-78</li>
 <li><strong>Description:</strong> Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:485</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 90 chars)</summary><pre><code>invoke-virtual {v0, v1}, Ljava/lang/Runtime;-&gt;exec([Ljava/lang/String;)Ljava/lang/Process;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.</li>
 <li><strong>Verification:</strong> Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.</li>
-</ul>
-<pre><code>invoke-virtual {v0, v1}, Ljava/lang/Runtime;-&gt;exec([Ljava/lang/String;)Ljava/lang/Process;</code></pre>
-<h3 id="b4-hardcoded-credential-shaped-literal">B4. Hardcoded credential-shaped literal</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="high" data-confidence="potential" data-search="SECRET-ASSIGN B4. Hardcoded credential-shaped literal smali/com/secaudit/fixture/VulnApp.smali:15 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/VulnApp.smali:15 ,  smali/com/secaudit/fixture/VulnApp.smali:17 ,  smali/com/secaudit/fixture/VulnApp.smali:19 ,  smali/com/secaudit/fixture/VulnApp.smali:450 ,  smali/com/secaudit/fixture/VulnApp.smali:524 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b4-hardcoded-credential-shaped-literal">B4. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">SECRET-ASSIGN</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -866,24 +1504,32 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></li>
 <li><strong>Occurrences:</strong> 5</li>
 <li><strong>Evidence:</strong> 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.5, <code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-798</li>
+<li><strong>Description:</strong> Hardcoded credential-shaped constant or literal found in bytecode.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:19</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:450</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
+<details class="finding-details evidence-details"><summary>Additional locations (3)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:19</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:450</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:19</code>: <code>.field private static final DB_PASSWORD:[REDACTED] = &quot;Sup3rS3cretDbPwd!&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:450</code>: <code>const-string v1, &quot;secret&quot; const-string v2, &quot;Sup3rS3cretDbPwd!&quot;</code></li>
-<li><strong>CWE:</strong> CWE-798</li>
-<li><strong>Description:</strong> Hardcoded credential-shaped constant or literal found in bytecode.</li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 72 chars)</summary><pre><code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
-</ul>
-<pre><code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></pre>
-<h3 id="b5-untrusted-intent-extra-consumed-without-validation">B5. Untrusted Intent extra consumed without validation</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="potential" data-search="IPC-EXPLICIT-INTENT B5. Untrusted Intent extra consumed without validation smali/com/secaudit/fixture/VulnApp.smali:328 CWE-20 MASVS-PLATFORM-3  smali/com/secaudit/fixture/VulnApp.smali:328 ,  smali/com/secaudit/fixture/VulnApp.smali:350 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b5-untrusted-intent-extra-consumed-without-validation">B5. Untrusted Intent extra consumed without validation</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXPLICIT-INTENT</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -891,71 +1537,93 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: handleIntent] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:350</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:350</code>: <code>invoke-virtual {p1, v0}, Landroid/content/Intent;-&gt;getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;</code></li>
 <li><strong>CWE:</strong> CWE-20</li>
 <li><strong>Description:</strong> Intent extras from exported components are attacker-controlled.</li>
+</ul>
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:350</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:350</code>: <code>invoke-virtual {p1, v0}, Landroid/content/Intent;-&gt;getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;</code></li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 103 chars)</summary><pre><code>invoke-virtual {v0, v2}, Landroid/content/Intent;-&gt;getStringExtra(Ljava/lang/String;)Ljava/lang/String;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.</li>
 <li><strong>Verification:</strong> Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.</li>
-</ul>
-<pre><code>invoke-virtual {v0, v2}, Landroid/content/Intent;-&gt;getStringExtra(Ljava/lang/String;)Ljava/lang/String;</code></pre>
-<h3 id="b6-possibly-sensitive-data-written-to-logcat">B6. Possibly sensitive data written to logcat</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="potential" data-search="LOG-SENSITIVE B6. Possibly sensitive data written to logcat smali/com/secaudit/fixture/VulnApp.smali:414 CWE-532 MASVS-PRIVACY-1  smali/com/secaudit/fixture/VulnApp.smali:414 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b6-possibly-sensitive-data-written-to-logcat">B6. Possibly sensitive data written to logcat</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">LOG-SENSITIVE</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> LOG-SENSITIVE</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:414</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: logSession] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:414</code></p>
-<ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:414</code>: <code>const-string v1, &quot;token=&quot; invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-&gt;&lt;init&gt;(Ljava/lang/String;)V invoke-virtual </code></li>
 <li><strong>CWE:</strong> CWE-532</li>
 <li><strong>Description:</strong> Logcat is readable by privileged debugging tools or bugreport captures.</li>
-<li><strong>Remediation:</strong> Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.</li>
-<li><strong>Verification:</strong> Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.</li>
 </ul>
-<pre><code>const-string v1, &quot;token=&quot;
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:414</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:414</code>: <code>const-string v1, &quot;token=&quot; invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-&gt;&lt;init&gt;(Ljava/lang/String;)V invoke-virtual </code></li>
+</ul></details>
+<details class="finding-details evidence-details"><summary>Evidence snippet (7 lines, 300 chars)</summary><pre><code>const-string v1, &quot;token=&quot;
 
     invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-&gt;&lt;init&gt;(Ljava/lang/String;)V
 
     invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;-&gt;append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
-    invoke-virtual {v0}, Ljava/lang/StringBuilder;-&gt;toString()Ljava/lang/String;</code></pre>
-<h3 id="b7-sensitive-data-broadcast-without-permission">B7. Sensitive data broadcast without permission</h3>
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;-&gt;toString()Ljava/lang/String;</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.</li>
+<li><strong>Verification:</strong> Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.</li>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="medium" data-confidence="potential" data-search="PRIV-BROADCAST B7. Sensitive data broadcast without permission smali/com/secaudit/fixture/VulnApp.smali:65 CWE-927 MASVS-PRIVACY-1  smali/com/secaudit/fixture/VulnApp.smali:65 ">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b7-sensitive-data-broadcast-without-permission">B7. Sensitive data broadcast without permission</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">PRIV-BROADCAST</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> PRIV-BROADCAST</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>weakness</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:65</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: broadcastToken] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:65</code></p>
-<ul>
 <li><strong>CWE:</strong> CWE-927</li>
 <li><strong>Description:</strong> Unprotected broadcasts are visible to any receiver-declaring app.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:65</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 92 chars)</summary><pre><code>invoke-virtual {p1, v0}, Landroid/content/Context;-&gt;sendBroadcast(Landroid/content/Intent;)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.</li>
 <li><strong>Verification:</strong> List sendBroadcast* call sites and confirm receiver permissions/scope.</li>
-</ul>
-<pre><code>invoke-virtual {p1, v0}, Landroid/content/Context;-&gt;sendBroadcast(Landroid/content/Intent;)V</code></pre>
-<h3 id="b8-no-flag-secure-protection-on-activity">B8. No FLAG_SECURE protection on activity</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="informational" data-confidence="potential" data-search="MANIFEST-FLAG-SECURE B8. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b8-no-flag-secure-protection-on-activity">B8. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-FLAG-SECURE</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -965,15 +1633,23 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-200</li>
 <li><strong>Description:</strong> No window FLAG_SECURE usage found in code.</li>
 <li><strong>Impact:</strong> Screenshots and screen-recording of sensitive screens are possible.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.</li>
 <li><strong>Verification:</strong> Absence of FLAG_SECURE in decompiled sources.</li>
-</ul>
-<h3 id="b9-no-certificate-pinning-declared">B9. No certificate pinning declared</h3>
+</ul></details>
+</div>
+</details>
+</article>
+<article class="finding-card" data-severity="informational" data-confidence="potential" data-search="MANIFEST-NO-PINNING B9. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b9-no-certificate-pinning-declared">B9. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-NO-PINNING</code></span></summary>
+<div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
-<li><strong>Confidence:</strong> potential</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
 <li><strong>Kind:</strong> <code>configuration_issue</code></li>
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
@@ -983,8 +1659,125 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>CWE:</strong> CWE-295</li>
 <li><strong>Description:</strong> No pin-set / CertificatePinner evidence found in config or code.</li>
 <li><strong>Impact:</strong> TLS interception with any CA cert would succeed where the client trusts it.</li>
+</ul>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.</li>
 <li><strong>Verification:</strong> Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.</li>
-</ul>
+</ul></details>
+</div>
+</details>
+</article>
+<script>(function () {
+  "use strict";
+  document.documentElement.classList.add("js-enabled");
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".finding-card"));
+  var toggles = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
+  var search = document.getElementById("finding-search");
+  var status = document.getElementById("filter-status");
+  var emptyMsg = document.getElementById("no-matches-msg");
+  var expandBtn = document.getElementById("expand-all-btn");
+  var collapseBtn = document.getElementById("collapse-all-btn");
+  var resetBtn = document.getElementById("reset-filters-btn");
+  var countNodes = Array.prototype.slice.call(document.querySelectorAll("[data-count-for]"));
+
+  var sevCounts = {};
+  cards.forEach(function (card) {
+    var sev = card.dataset.severity || "unknown";
+    sevCounts[sev] = (sevCounts[sev] || 0) + 1;
+  });
+  countNodes.forEach(function (node) {
+    var sev = node.dataset.countFor || "";
+    node.textContent = " (" + (sevCounts[sev] || 0) + ")";
+  });
+
+  function applyFilters() {
+    var toggleVals = {};
+    var allowed = {};
+    toggles.forEach(function (cb) {
+      toggleVals[cb.value] = true;
+      if (cb.checked) {
+        allowed[cb.value] = true;
+      }
+    });
+    var query = search ? search.value.trim().toLowerCase() : "";
+    var visible = 0;
+    cards.forEach(function (card) {
+      var sev = card.dataset.severity || "unknown";
+      var sevOk = !toggleVals[sev] || Boolean(allowed[sev]);
+      var hay = (card.dataset.search || "").toLowerCase();
+      var textOk = !query || hay.indexOf(query) !== -1;
+      var show = sevOk && textOk;
+      card.hidden = !show;
+      if (show) {
+        visible += 1;
+      }
+    });
+    if (status) {
+      status.textContent = "Showing " + visible + " of " + cards.length + " finding(s)";
+    }
+    if (emptyMsg) {
+      emptyMsg.hidden = !(cards.length > 0 && visible === 0);
+    }
+  }
+
+  toggles.forEach(function (cb) {
+    cb.addEventListener("change", applyFilters);
+  });
+  if (search) {
+    search.addEventListener("input", applyFilters);
+  }
+  if (expandBtn) {
+    expandBtn.addEventListener("click", function () {
+      document.querySelectorAll(".finding-card details").forEach(function (d) {
+        d.open = true;
+      });
+    });
+  }
+  if (collapseBtn) {
+    collapseBtn.addEventListener("click", function () {
+      document.querySelectorAll(".finding-card details.finding-disclosure").forEach(function (d) {
+        d.open = false;
+      });
+      document.querySelectorAll(".finding-card details.finding-details").forEach(function (d) {
+        d.open = false;
+      });
+    });
+  }
+  if (resetBtn) {
+    resetBtn.addEventListener("click", function () {
+      toggles.forEach(function (cb) {
+        cb.checked = true;
+      });
+      if (search) {
+        search.value = "";
+      }
+      applyFilters();
+    });
+  }
+
+  var printSnapshot = null;
+  window.addEventListener("beforeprint", function () {
+    if (printSnapshot) {
+      return;
+    }
+    var allDetails = Array.prototype.slice.call(document.querySelectorAll(".finding-card details"));
+    printSnapshot = allDetails.map(function (d) {
+      var prev = d.open;
+      d.open = true;
+      return { el: d, open: prev };
+    });
+  });
+  window.addEventListener("afterprint", function () {
+    if (!printSnapshot) {
+      return;
+    }
+    printSnapshot.forEach(function (item) {
+      item.el.open = item.open;
+    });
+    printSnapshot = null;
+  });
+
+  applyFilters();
+})();</script>
 </body>
 </html>

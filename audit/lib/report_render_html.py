@@ -4,13 +4,562 @@ Imported by the ``report_render`` compatibility facade.
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import html
 import re
-from typing import Callable
+from typing import Any, Callable
 
 from . import common as C
 from .report_render_common import _CODE_SPAN
 from .report_render_md import render_markdown
+
+_SEV_BADGE_RE = re.compile(
+    r"^\*\*Severity:\*\*\s*(Critical|High|Medium|Low|Informational|Info)\b",
+    re.IGNORECASE,
+)
+_CONF_BADGE_RE = re.compile(
+    r"^\*\*Confidence:\*\*\s*(confirmed|likely|potential|refuted)\b",
+    re.IGNORECASE,
+)
+_ID_FIELD_RE = re.compile(r"^\*\*ID:\*\*\s*(.+)$")
+_MASVS_FIELD_RE = re.compile(r"^\*\*MASVS:\*\*\s*(.+)$")
+_CWE_FIELD_RE = re.compile(r"^\*\*CWE:\*\*\s*(.+)$")
+_LOCATION_FIELD_RE = re.compile(r"^\*\*Location:\*\*\s*(.+)$")
+_MORE_PARA_RE = re.compile(r"^\*\*More:\*\*\s*(.+)$")
+_FIELD_LABEL_RE = re.compile(r"^\*\*([A-Za-z][A-Za-z0-9 /-]*):\*\*\s*(.*)$")
+
+_LONG_SNIPPET_CHARS = 180
+_LONG_SNIPPET_LINES = 4
+_COLLAPSE_MORE_COUNT = 2
+
+_SEVERITY_FILTERS: tuple[tuple[str, str], ...] = (
+    ("critical", "Critical"),
+    ("high", "High"),
+    ("medium", "Medium"),
+    ("low", "Low"),
+    ("informational", "Info"),
+)
+
+# Static client-side enhancement script. It contains no app-derived data and
+# uses only textContent, dataset, hidden, and classList — never innerHTML or
+# dynamic code evaluation — so its exact SHA-256 hash can pin script-src.
+_FILTER_SCRIPT = """(function () {
+  "use strict";
+  document.documentElement.classList.add("js-enabled");
+  var cards = Array.prototype.slice.call(document.querySelectorAll(".finding-card"));
+  var toggles = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
+  var search = document.getElementById("finding-search");
+  var status = document.getElementById("filter-status");
+  var emptyMsg = document.getElementById("no-matches-msg");
+  var expandBtn = document.getElementById("expand-all-btn");
+  var collapseBtn = document.getElementById("collapse-all-btn");
+  var resetBtn = document.getElementById("reset-filters-btn");
+  var countNodes = Array.prototype.slice.call(document.querySelectorAll("[data-count-for]"));
+
+  var sevCounts = {};
+  cards.forEach(function (card) {
+    var sev = card.dataset.severity || "unknown";
+    sevCounts[sev] = (sevCounts[sev] || 0) + 1;
+  });
+  countNodes.forEach(function (node) {
+    var sev = node.dataset.countFor || "";
+    node.textContent = " (" + (sevCounts[sev] || 0) + ")";
+  });
+
+  function applyFilters() {
+    var toggleVals = {};
+    var allowed = {};
+    toggles.forEach(function (cb) {
+      toggleVals[cb.value] = true;
+      if (cb.checked) {
+        allowed[cb.value] = true;
+      }
+    });
+    var query = search ? search.value.trim().toLowerCase() : "";
+    var visible = 0;
+    cards.forEach(function (card) {
+      var sev = card.dataset.severity || "unknown";
+      var sevOk = !toggleVals[sev] || Boolean(allowed[sev]);
+      var hay = (card.dataset.search || "").toLowerCase();
+      var textOk = !query || hay.indexOf(query) !== -1;
+      var show = sevOk && textOk;
+      card.hidden = !show;
+      if (show) {
+        visible += 1;
+      }
+    });
+    if (status) {
+      status.textContent = "Showing " + visible + " of " + cards.length + " finding(s)";
+    }
+    if (emptyMsg) {
+      emptyMsg.hidden = !(cards.length > 0 && visible === 0);
+    }
+  }
+
+  toggles.forEach(function (cb) {
+    cb.addEventListener("change", applyFilters);
+  });
+  if (search) {
+    search.addEventListener("input", applyFilters);
+  }
+  if (expandBtn) {
+    expandBtn.addEventListener("click", function () {
+      document.querySelectorAll(".finding-card details").forEach(function (d) {
+        d.open = true;
+      });
+    });
+  }
+  if (collapseBtn) {
+    collapseBtn.addEventListener("click", function () {
+      document.querySelectorAll(".finding-card details.finding-disclosure").forEach(function (d) {
+        d.open = false;
+      });
+      document.querySelectorAll(".finding-card details.finding-details").forEach(function (d) {
+        d.open = false;
+      });
+    });
+  }
+  if (resetBtn) {
+    resetBtn.addEventListener("click", function () {
+      toggles.forEach(function (cb) {
+        cb.checked = true;
+      });
+      if (search) {
+        search.value = "";
+      }
+      applyFilters();
+    });
+  }
+
+  var printSnapshot = null;
+  window.addEventListener("beforeprint", function () {
+    if (printSnapshot) {
+      return;
+    }
+    var allDetails = Array.prototype.slice.call(document.querySelectorAll(".finding-card details"));
+    printSnapshot = allDetails.map(function (d) {
+      var prev = d.open;
+      d.open = true;
+      return { el: d, open: prev };
+    });
+  });
+  window.addEventListener("afterprint", function () {
+    if (!printSnapshot) {
+      return;
+    }
+    printSnapshot.forEach(function (item) {
+      item.el.open = item.open;
+    });
+    printSnapshot = null;
+  });
+
+  applyFilters();
+})();"""
+
+_SCRIPT_SHA256 = base64.b64encode(
+    hashlib.sha256(_FILTER_SCRIPT.encode("utf-8")).digest()
+).decode("ascii")
+
+_CSP_POLICY = (
+    "default-src 'none'; "
+    f"script-src 'sha256-{_SCRIPT_SHA256}'; "
+    "style-src 'unsafe-inline'; "
+    "img-src data:; "
+    "base-uri 'none'; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'"
+)
+
+_STYLESHEET = """\
+:root {
+  color-scheme: light dark;
+  --bg: #ffffff;
+  --fg: #24292e;
+  --muted: #57606a;
+  --surface: #f6f8fa;
+  --surface-alt: #f8f9fb;
+  --card-bg: #ffffff;
+  --border: #dfe2e5;
+  --border-subtle: #eaecef;
+  --link: #0366d6;
+  --code-bg: rgba(27, 31, 35, 0.06);
+  --focus: #0969da;
+  --btn-bg: #ffffff;
+  --btn-hover: #f3f4f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --surface: #161b22;
+    --surface-alt: #13181f;
+    --card-bg: #11161d;
+    --border: #30363d;
+    --border-subtle: #21262d;
+    --link: #58a6ff;
+    --code-bg: rgba(110, 118, 129, 0.28);
+    --focus: #58a6ff;
+    --btn-bg: #21262d;
+    --btn-hover: #30363d;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  line-height: 1.6;
+  color: var(--fg);
+  background-color: var(--bg);
+  max-width: 1080px;
+  margin: 32px auto;
+  padding: 0 20px 48px;
+}
+a { color: var(--link); }
+h1, h2, h3, h4, h5 {
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 0.3em;
+  margin-top: 24px;
+  margin-bottom: 14px;
+  overflow-wrap: anywhere;
+}
+nav.toc {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px 18px;
+  margin: 16px 0;
+}
+nav.toc ul { margin: 6px 0 0 0; padding-left: 1.4em; }
+nav.toc a { color: var(--link); text-decoration: none; }
+nav.toc a:hover { text-decoration: underline; }
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.js-only { display: none; }
+html.js-enabled .js-only { display: inline-flex; }
+html.js-enabled input.js-only,
+html.js-enabled div.js-only { display: flex; }
+.report-controls {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 18px 0;
+}
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 85%;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  border: 2px solid transparent;
+  opacity: 0.48;
+  transition: opacity 0.12s ease, border-color 0.12s ease;
+}
+.sev-toggle:checked + .filter-chip { opacity: 1; }
+.sev-toggle:focus-visible + .filter-chip {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.chip-critical { background-color: #b60205; color: #fff; }
+.chip-high { background-color: #d93f0b; color: #fff; }
+.chip-medium { background-color: #dbab09; color: #24292e; }
+.chip-low { background-color: #0e8a16; color: #fff; }
+.chip-informational { background-color: #6a737d; color: #fff; }
+.search-wrap {
+  flex: 1 1 260px;
+  min-width: 220px;
+}
+.finding-search {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+}
+.finding-search:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.filter-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 88%;
+  color: var(--muted);
+}
+.filter-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ctrl-btn {
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--btn-bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+  cursor: pointer;
+}
+.ctrl-btn:hover { background: var(--btn-hover); }
+.ctrl-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.no-script-note {
+  margin: 8px 0 0;
+  font-size: 85%;
+  color: var(--muted);
+}
+.no-matches {
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  color: var(--muted);
+  text-align: center;
+}
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 12px;
+  font-size: 85%;
+  font-weight: 600;
+  color: #fff;
+  vertical-align: middle;
+}
+.sev-critical { background-color: #b60205; }
+.sev-high { background-color: #d93f0b; }
+.sev-medium { background-color: #dbab09; color: #24292e; }
+.sev-low { background-color: #0e8a16; }
+.sev-informational { background-color: #6a737d; }
+.conf-confirmed { background-color: #0e8a16; }
+.conf-likely { background-color: #0969da; }
+.conf-potential { background-color: #6a737d; }
+.conf-refuted { background-color: #57606a; }
+.finding-card {
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--border);
+  border-radius: 8px;
+  margin: 14px 0;
+  overflow: hidden;
+}
+.finding-card[data-severity="critical"] { border-left-color: #b60205; }
+.finding-card[data-severity="high"] { border-left-color: #d93f0b; }
+.finding-card[data-severity="medium"] { border-left-color: #dbab09; }
+.finding-card[data-severity="low"] { border-left-color: #0e8a16; }
+.finding-card[data-severity="informational"] { border-left-color: #6a737d; }
+body:has(#sev-filter-critical:not(:checked)) .finding-card[data-severity="critical"],
+body:has(#sev-filter-high:not(:checked)) .finding-card[data-severity="high"],
+body:has(#sev-filter-medium:not(:checked)) .finding-card[data-severity="medium"],
+body:has(#sev-filter-low:not(:checked)) .finding-card[data-severity="low"],
+body:has(#sev-filter-informational:not(:checked)) .finding-card[data-severity="informational"] {
+  display: none;
+}
+.finding-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  background: var(--surface);
+  cursor: pointer;
+  list-style: none;
+}
+.finding-summary::-webkit-details-marker { display: none; }
+.finding-summary::before {
+  content: "\\25B8";
+  font-size: 90%;
+  color: var(--muted);
+  margin-right: 4px;
+  transition: transform 0.12s ease;
+}
+.finding-disclosure[open] > .finding-summary::before { transform: rotate(90deg); }
+.finding-summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.finding-summary h3,
+.finding-summary h4,
+.finding-summary h5 {
+  flex: 1 1 260px;
+  border-bottom: none;
+  padding: 0;
+  margin: 0;
+  font-size: 1.05em;
+}
+.finding-meta-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.pill-id {
+  font-size: 80%;
+  background: var(--code-bg);
+  color: var(--fg);
+}
+.finding-content {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.finding-content > ul { margin: 6px 0 10px; }
+.finding-details {
+  margin-top: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--surface-alt);
+}
+.finding-details > summary {
+  padding: 7px 12px;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: 90%;
+  color: var(--fg);
+}
+.finding-details > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.finding-details > pre {
+  margin: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 6px 6px;
+}
+.finding-details > ul,
+.finding-details > p {
+  margin: 8px 14px;
+}
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 16px 0;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0;
+}
+th, td {
+  border: 1px solid var(--border);
+  padding: 6px 13px;
+  text-align: left;
+  vertical-align: top;
+}
+th { background-color: var(--surface); font-weight: 600; }
+tr:nth-child(2n) { background-color: var(--surface-alt); }
+code {
+  background-color: var(--code-bg);
+  border-radius: 3px;
+  padding: 0.15em 0.38em;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+  overflow-wrap: anywhere;
+}
+pre {
+  background-color: var(--surface);
+  border-radius: 4px;
+  padding: 14px 16px;
+  overflow: auto;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+pre code { background-color: transparent; padding: 0; overflow-wrap: normal; }
+blockquote {
+  margin: 10px 0;
+  padding: 0 1em;
+  color: var(--muted);
+  border-left: 0.25em solid var(--border);
+}
+ul { padding-left: 2em; }
+li { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  body { margin: 16px auto; padding: 0 12px 32px; }
+  .search-wrap { flex-basis: 100%; min-width: 0; }
+  .finding-summary { padding: 9px 12px; }
+  .finding-content { padding: 8px 12px 12px; }
+  th, td { padding: 5px 8px; font-size: 92%; }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --bg: #ffffff;
+    --fg: #000000;
+    --muted: #444444;
+    --surface: #f4f4f4;
+    --surface-alt: #fafafa;
+    --card-bg: #ffffff;
+    --border: #cccccc;
+    --border-subtle: #dddddd;
+    --link: #000000;
+    --code-bg: #f0f0f0;
+  }
+  body {
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    color: #000;
+    background: #fff;
+    font-size: 10pt;
+  }
+  .report-controls,
+  .no-script-note,
+  .no-matches {
+    display: none !important;
+  }
+  h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; }
+  .finding-card,
+  pre,
+  blockquote,
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .finding-summary::before { content: none; }
+  pre {
+    white-space: pre-wrap;
+    word-break: break-word;
+    overflow: visible;
+  }
+  a { text-decoration: none; color: #000; }
+  nav.toc { break-inside: avoid; }
+}"""
+
 
 def _inline_html(text: str) -> str:
     """Escape HTML and apply safe inline bold/code formatting without nesting inside code spans."""
@@ -33,37 +582,297 @@ def _heading_slug(text: str, seen: dict[str, int]) -> str:
     return base if cnt == 1 else f"{base}-{cnt}"
 
 
-def _markdown_to_html(text: str) -> str:
+def _strip_code_ticks(text: str) -> str:
+    s = text.strip()
+    if len(s) >= 2 and s.startswith("`") and s.endswith("`"):
+        return s[1:-1].strip()
+    return s
+
+
+def _normalize_severity(raw: str) -> str:
+    val = raw.strip().lower()
+    if val in ("info", "informational"):
+        return "informational"
+    if val in ("critical", "high", "medium", "low"):
+        return val
+    return "unknown"
+
+
+def _render_list_item(body: str) -> str:
+    m_sev = _SEV_BADGE_RE.match(body)
+    if m_sev:
+        sev_lbl = m_sev.group(1)
+        sev_cls = _normalize_severity(sev_lbl)
+        tail = body[m_sev.end():]
+        tail_html = _inline_html(tail) if tail else ""
+        return (
+            f'<li><strong>Severity:</strong> '
+            f'<span class="badge sev-{sev_cls}">{html.escape(sev_lbl)}</span>{tail_html}</li>'
+        )
+    m_conf = _CONF_BADGE_RE.match(body)
+    if m_conf:
+        conf_lbl = m_conf.group(1)
+        conf_cls = conf_lbl.lower()
+        tail = body[m_conf.end():]
+        tail_html = _inline_html(tail) if tail else ""
+        return (
+            f'<li><strong>Confidence:</strong> '
+            f'<span class="badge conf-{conf_cls}">{html.escape(conf_lbl)}</span>{tail_html}</li>'
+        )
+    return f"<li>{_inline_html(body)}</li>"
+
+
+def _render_table(rows: list[tuple[bool, list[str]]]) -> str:
+    lines = ['<div class="table-wrap">', "<table>"]
+    for is_header, cells in rows:
+        tag = "th" if is_header else "td"
+        row_html = "".join(f"<{tag}>{_inline_html(c)}</{tag}>" for c in cells)
+        lines.append(f"<tr>{row_html}</tr>")
+    lines.append("</table>")
+    lines.append("</div>")
+    return "\n".join(lines)
+
+
+def _render_code_block(code_lines: list[str]) -> str:
+    return "<pre><code>" + html.escape("\n".join(code_lines)) + "</code></pre>"
+
+
+def _render_paragraph(groups: list[list[str]]) -> str:
+    lines_html = [_inline_html(" ".join(grp)) for grp in groups if grp]
+    return "<p>" + "<br>\n".join(lines_html) + "</p>"
+
+
+def _is_finding_start(blocks: list[tuple[str, Any]], idx: int) -> bool:
+    if idx + 1 >= len(blocks):
+        return False
+    kind, level, _slug, _raw = blocks[idx]
+    if kind != "heading" or level < 3:
+        return False
+    next_block = blocks[idx + 1]
+    if next_block[0] != "ul":
+        return False
+    items: list[str] = next_block[1]
+    has_id = any(_ID_FIELD_RE.match(item) for item in items)
+    has_sev = any(_SEV_BADGE_RE.match(item) for item in items)
+    return has_id and has_sev
+
+
+def _render_finding_card(
+    heading_block: tuple[str, int, str, str],
+    section_blocks: list[tuple[str, Any]],
+) -> str:
+    _kind, level, slug, raw_heading = heading_block
+
+    core_items: list[str] = []
+    pre_more_html: list[str] = []
+    more_paras: list[list[list[str]]] = []
+    more_items: list[str] = []
+    post_snippet_items: list[str] = []
+    remediation_items: list[str] = []
+    extra_blocks_html: list[str] = []
+
+    rule_id = ""
+    sev_norm = "unknown"
+    sev_label = ""
+    conf_norm = "unknown"
+    conf_label = ""
+    masvs = ""
+    cwe = ""
+    location = ""
+    more_locations: list[str] = []
+
+    after_remediation = False
+    seen_code = False
+    expect_more_list = False
+
+    def ingest_field_item(item: str) -> None:
+        nonlocal rule_id, sev_norm, sev_label, conf_norm, conf_label
+        nonlocal masvs, cwe, location, after_remediation
+        m_id = _ID_FIELD_RE.match(item)
+        if m_id and not rule_id:
+            rule_id = _strip_code_ticks(m_id.group(1))
+        m_sev = _SEV_BADGE_RE.match(item)
+        if m_sev and not sev_label:
+            sev_label = m_sev.group(1)
+            sev_norm = _normalize_severity(sev_label)
+        m_conf = _CONF_BADGE_RE.match(item)
+        if m_conf and not conf_label:
+            conf_label = m_conf.group(1)
+            conf_norm = conf_label.lower()
+        m_masvs = _MASVS_FIELD_RE.match(item)
+        if m_masvs and not masvs:
+            masvs = _strip_code_ticks(m_masvs.group(1))
+        m_cwe = _CWE_FIELD_RE.match(item)
+        if m_cwe and not cwe:
+            cwe = _strip_code_ticks(m_cwe.group(1))
+        m_loc = _LOCATION_FIELD_RE.match(item)
+        if m_loc and not location:
+            location = _strip_code_ticks(m_loc.group(1))
+
+        m_lbl = _FIELD_LABEL_RE.match(item)
+        lbl = m_lbl.group(1).lower() if m_lbl else ""
+        if lbl == "remediation":
+            after_remediation = True
+            remediation_items.append(item)
+        elif lbl == "verification" and after_remediation:
+            remediation_items.append(item)
+        elif seen_code:
+            post_snippet_items.append(item)
+        else:
+            core_items.append(item)
+
+    for blk in section_blocks:
+        bkind = blk[0]
+        if bkind == "ul":
+            items = blk[1]
+            if expect_more_list:
+                expect_more_list = False
+                in_more_snippets = True
+                for item in items:
+                    if in_more_snippets and not _FIELD_LABEL_RE.match(item):
+                        more_items.append(item)
+                    else:
+                        in_more_snippets = False
+                        ingest_field_item(item)
+            else:
+                for item in items:
+                    ingest_field_item(item)
+        elif bkind == "p":
+            groups: list[list[str]] = blk[1]
+            non_more: list[list[str]] = []
+            saw_more = False
+            for grp in groups:
+                grp_text = " ".join(grp).strip()
+                m_more = _MORE_PARA_RE.match(grp_text)
+                if m_more:
+                    if non_more:
+                        target = extra_blocks_html if seen_code else pre_more_html
+                        target.append(_render_paragraph(non_more))
+                        non_more = []
+                    more_paras.append([grp])
+                    more_locations.append(m_more.group(1))
+                    saw_more = True
+                else:
+                    saw_more = False
+                    non_more.append(grp)
+            if non_more:
+                target = extra_blocks_html if seen_code else pre_more_html
+                target.append(_render_paragraph(non_more))
+            expect_more_list = saw_more
+        elif bkind == "code":
+            expect_more_list = False
+            seen_code = True
+            code_lines: list[str] = blk[1]
+            raw_code = "\n".join(code_lines)
+            line_count = len(code_lines)
+            char_count = len(raw_code)
+            is_long = char_count > _LONG_SNIPPET_CHARS or line_count > _LONG_SNIPPET_LINES
+            open_attr = "" if is_long else " open"
+            line_word = "line" if line_count == 1 else "lines"
+            summary_label = f"Evidence snippet ({line_count} {line_word}, {char_count} chars)"
+            extra_blocks_html.append(
+                f'<details class="finding-details evidence-details"{open_attr}>'
+                f"<summary>{html.escape(summary_label)}</summary>"
+                f"{_render_code_block(code_lines)}"
+                "</details>"
+            )
+        elif bkind == "table":
+            expect_more_list = False
+            extra_blocks_html.append(_render_table(blk[1]))
+        elif bkind == "blockquote":
+            expect_more_list = False
+            extra_blocks_html.append(f"<blockquote>{_inline_html(blk[1])}</blockquote>")
+
+    search_parts = [rule_id, raw_heading, location, cwe, masvs, *more_locations]
+    search_text = " ".join(p for p in search_parts if p).replace("`", " ")
+
+    pills: list[str] = []
+    if sev_label:
+        pills.append(f'<span class="badge sev-{sev_norm}">{html.escape(sev_label)}</span>')
+    if conf_label:
+        pills.append(f'<span class="badge conf-{conf_norm}">{html.escape(conf_label)}</span>')
+    if rule_id:
+        pills.append(f'<code class="pill-id">{html.escape(rule_id)}</code>')
+    pills_html = "".join(pills)
+
+    content_parts: list[str] = []
+    if core_items:
+        content_parts.append(
+            "<ul>\n" + "\n".join(_render_list_item(item) for item in core_items) + "\n</ul>"
+        )
+    content_parts.extend(pre_more_html)
+    if more_paras and more_items:
+        more_open = "" if len(more_items) > _COLLAPSE_MORE_COUNT else " open"
+        more_para_html = "\n".join(_render_paragraph(g) for g in more_paras)
+        more_list_html = "<ul>\n" + "\n".join(_render_list_item(item) for item in more_items) + "\n</ul>"
+        content_parts.append(
+            f'<details class="finding-details evidence-details"{more_open}>'
+            f"<summary>Additional locations ({len(more_items)})</summary>"
+            f"{more_para_html}\n{more_list_html}"
+            "</details>"
+        )
+    elif more_paras:
+        content_parts.extend(_render_paragraph(g) for g in more_paras)
+
+    content_parts.extend(extra_blocks_html)
+
+    if post_snippet_items:
+        content_parts.append(
+            "<ul>\n" + "\n".join(_render_list_item(item) for item in post_snippet_items) + "\n</ul>"
+        )
+
+    if remediation_items:
+        rem_list = "<ul>\n" + "\n".join(_render_list_item(item) for item in remediation_items) + "\n</ul>"
+        content_parts.append(
+            '<details class="finding-details remediation-details">'
+            "<summary>Remediation &amp; verification guidance</summary>"
+            f"{rem_list}"
+            "</details>"
+        )
+
+    heading_html = (
+        f'<h{level} id="{html.escape(slug, quote=True)}">{_inline_html(raw_heading)}</h{level}>'
+    )
+    content_html = "\n".join(content_parts)
+    return (
+        f'<article class="finding-card" '
+        f'data-severity="{sev_norm}" '
+        f'data-confidence="{conf_norm}" '
+        f'data-search="{html.escape(search_text, quote=True)}">\n'
+        '<details class="finding-disclosure" open>\n'
+        f'<summary class="finding-summary">{heading_html}'
+        f'<span class="finding-meta-pills">{pills_html}</span></summary>\n'
+        f'<div class="finding-content">\n{content_html}\n</div>\n'
+        "</details>\n"
+        "</article>"
+    )
+
+
+def _parse_markdown_blocks(text: str) -> tuple[list[tuple[str, Any]], list[tuple[str, str]]]:
     lines = text.splitlines()
-    out: list[str] = []
+    blocks: list[tuple[str, Any]] = []
     toc: list[tuple[str, str]] = []
     seen_slugs: dict[str, int] = {}
     in_code = False
     open_fence_len = 0
     code_lines: list[str] = []
-    in_table = False
+    table_rows: list[tuple[bool, list[str]]] = []
     table_header = True
-    in_list = False
+    list_items: list[str] = []
     para_groups: list[list[str]] = []
-    first_h1_idx: int | None = None
 
-    def close_blocks() -> list[str]:
-        nonlocal in_table, in_list, table_header
-        res: list[str] = []
+    def close_blocks() -> None:
+        nonlocal table_header
         if para_groups:
-            lines_html = [_inline_html(" ".join(grp)) for grp in para_groups if grp]
+            blocks.append(("p", [list(grp) for grp in para_groups if grp]))
             para_groups.clear()
-            res.append("<p>" + "<br>\n".join(lines_html) + "</p>")
-        if in_table:
-            res.append("</table>")
-            in_table = False
+        if table_rows:
+            blocks.append(("table", list(table_rows)))
+            table_rows.clear()
             table_header = True
-        if in_list:
-            res.append("</ul>")
-            in_list = False
-        return res
-
-    _SEV_BADGE_RE = re.compile(r"^\*\*Severity:\*\*\s*(Critical|High|Medium|Low|Informational)\b", re.IGNORECASE)
+        if list_items:
+            blocks.append(("ul", list(list_items)))
+            list_items.clear()
 
     for line in lines:
         s = line.strip()
@@ -74,14 +883,14 @@ def _markdown_to_html(text: str) -> str:
                 # as the opening one: a shorter or content-bearing run inside
                 # the block is literal text, not a terminator.
                 if run_len >= open_fence_len and s == _CODE_SPAN * run_len:
-                    out.append("<pre><code>" + html.escape("\n".join(code_lines)) + "</code></pre>")
+                    blocks.append(("code", list(code_lines)))
                     code_lines = []
                     in_code = False
                     open_fence_len = 0
                 else:
                     code_lines.append(line)
             else:
-                out.extend(close_blocks())
+                close_blocks()
                 in_code = True
                 open_fence_len = run_len
             continue
@@ -90,67 +899,48 @@ def _markdown_to_html(text: str) -> str:
             continue
 
         if s.startswith("|") and s.endswith("|"):
-            if not in_table:
-                out.extend(close_blocks())
-                out.append("<table>")
-                in_table = True
+            if not table_rows:
+                close_blocks()
                 table_header = True
             cells = [c.strip() for c in s[1:-1].split("|")]
             if all(re.match(r"^:?-+:?$", c) for c in cells):
                 table_header = False
                 continue
-            tag = "th" if table_header else "td"
-            row = "".join(f"<{tag}>{_inline_html(c)}</{tag}>" for c in cells)
-            out.append(f"<tr>{row}</tr>")
+            table_rows.append((table_header, cells))
             continue
-        elif in_table:
-            out.extend(close_blocks())
+        elif table_rows:
+            close_blocks()
 
         if s.startswith("- "):
-            if not in_list:
-                out.extend(close_blocks())
-                out.append("<ul>")
-                in_list = True
-            body = s[2:]
-            m_sev = _SEV_BADGE_RE.match(body)
-            if m_sev:
-                sev_lbl = m_sev.group(1)
-                sev_cls = sev_lbl.lower()
-                item = f"<strong>Severity:</strong> <span class=\"badge sev-{sev_cls}\">{html.escape(sev_lbl)}</span>"
-            else:
-                item = _inline_html(body)
-            out.append(f"<li>{item}</li>")
+            if not list_items:
+                close_blocks()
+            list_items.append(s[2:])
             continue
-        elif in_list and line.startswith("  ") and s and out and out[-1].endswith("</li>"):
-            out[-1] = out[-1][:-5] + " " + _inline_html(s) + "</li>"
+        elif list_items and line.startswith("  ") and s:
+            list_items[-1] = list_items[-1] + " " + s
             continue
-        elif in_list:
-            out.extend(close_blocks())
+        elif list_items:
+            close_blocks()
 
         if s.startswith("#"):
-            out.extend(close_blocks())
+            close_blocks()
             m = re.match(r"^(#+)\s*(.*)$", s)
             if m:
                 level = min(6, len(m.group(1)))
                 raw_heading = m.group(2)
                 slug = _heading_slug(raw_heading, seen_slugs)
-                if level == 1 and first_h1_idx is None:
-                    # The h1 is about to become element len(out), so that is
-                    # the index the TOC must be inserted at to precede it
-                    # (the +1 here would land the nav *after* the title).
-                    first_h1_idx = len(out)
-                elif level == 2:
+                if level == 2:
                     toc.append((slug, raw_heading))
-                out.append(f'<h{level} id="{html.escape(slug)}">{_inline_html(raw_heading)}</h{level}>')
+                blocks.append(("heading", level, slug, raw_heading))
                 continue
 
         if s.startswith(">"):
-            out.extend(close_blocks())
-            out.append(f"<blockquote>{_inline_html(s[1:].strip())}</blockquote>")
+            close_blocks()
+            blocks.append(("blockquote", s[1:].strip()))
             continue
 
         if not s:
-            out.extend(close_blocks())
+            close_blocks()
             continue
 
         if para_groups and s.startswith("**"):
@@ -160,16 +950,108 @@ def _markdown_to_html(text: str) -> str:
         else:
             para_groups.append([s])
 
-    out.extend(close_blocks())
+    close_blocks()
+    if in_code and code_lines:
+        blocks.append(("code", list(code_lines)))
+    return blocks, toc
+
+
+def _markdown_to_html(text: str) -> str:
+    blocks, toc = _parse_markdown_blocks(text)
+    out: list[str] = []
+    first_h1_idx: int | None = None
+    idx = 0
+    total = len(blocks)
+
+    while idx < total:
+        blk = blocks[idx]
+        bkind = blk[0]
+        if bkind == "heading":
+            _k, level, slug, raw_heading = blk
+            if _is_finding_start(blocks, idx):
+                end = idx + 1
+                while end < total and blocks[end][0] != "heading":
+                    end += 1
+                out.append(_render_finding_card(blk, blocks[idx + 1 : end]))
+                idx = end
+                continue
+            if level == 1 and first_h1_idx is None:
+                # The h1 is about to become element len(out), so that is
+                # the index the TOC must be inserted at to precede it.
+                first_h1_idx = len(out)
+            out.append(
+                f'<h{level} id="{html.escape(slug, quote=True)}">{_inline_html(raw_heading)}</h{level}>'
+            )
+        elif bkind == "p":
+            out.append(_render_paragraph(blk[1]))
+        elif bkind == "table":
+            out.append(_render_table(blk[1]))
+        elif bkind == "ul":
+            out.append("<ul>\n" + "\n".join(_render_list_item(item) for item in blk[1]) + "\n</ul>")
+        elif bkind == "code":
+            out.append(_render_code_block(blk[1]))
+        elif bkind == "blockquote":
+            out.append(f"<blockquote>{_inline_html(blk[1])}</blockquote>")
+        idx += 1
+
     if toc:
         toc_items = "".join(
-            f'<li><a href="#{html.escape(slug)}">{html.escape(label)}</a></li>'
+            f'<li><a href="#{html.escape(slug, quote=True)}">{html.escape(label)}</a></li>'
             for slug, label in toc
         )
         toc_html = f'<nav class="toc"><strong>Contents</strong><ul>{toc_items}</ul></nav>'
         insert_at = first_h1_idx if first_h1_idx is not None else 0
         out.insert(insert_at, toc_html)
     return "\n".join(out)
+
+
+def _filter_controls_html() -> str:
+    chips = "\n".join(
+        f'<input type="checkbox" class="sev-toggle sr-only" '
+        f'id="sev-filter-{sev}" value="{sev}" checked>\n'
+        f'<label class="filter-chip chip-{sev}" for="sev-filter-{sev}">'
+        f'{html.escape(label)}<span class="chip-count" data-count-for="{sev}"></span>'
+        "</label>"
+        for sev, label in _SEVERITY_FILTERS
+    )
+    return (
+        '<section class="report-controls" aria-label="Filter findings">\n'
+        '<div class="filter-row">\n'
+        '<div class="filter-chips" role="group" aria-label="Filter by severity">\n'
+        f"{chips}\n"
+        "</div>\n"
+        '<div class="search-wrap js-only">\n'
+        '<label class="sr-only" for="finding-search">Search findings</label>\n'
+        '<input type="search" id="finding-search" class="finding-search" '
+        'placeholder="Search rule ID, title, location, CWE, or MASVS..." autocomplete="off">\n'
+        "</div>\n"
+        "</div>\n"
+        '<div class="filter-meta js-only">\n'
+        '<span id="filter-status" class="filter-status" aria-live="polite"></span>\n'
+        '<span class="filter-actions">\n'
+        '<button type="button" id="expand-all-btn" class="ctrl-btn">Expand all</button>\n'
+        '<button type="button" id="collapse-all-btn" class="ctrl-btn">Collapse all</button>\n'
+        '<button type="button" id="reset-filters-btn" class="ctrl-btn">Reset</button>\n'
+        "</span>\n"
+        "</div>\n"
+        '<noscript><p class="no-script-note">'
+        "Severity filter chips and collapsible finding cards work without JavaScript; "
+        "enable JavaScript for live text search and bulk expand/collapse."
+        "</p></noscript>\n"
+        "</section>\n"
+        '<p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>'
+    )
+
+
+def _inject_filter_controls(body_html: str) -> str:
+    controls = _filter_controls_html()
+    m_findings = re.search(r'<h2 id="4-findings">', body_html)
+    if m_findings:
+        return body_html[: m_findings.start()] + controls + "\n" + body_html[m_findings.start() :]
+    m_card = re.search(r'<article class="finding-card"', body_html)
+    if m_card:
+        return body_html[: m_card.start()] + controls + "\n" + body_html[m_card.start() :]
+    return controls + "\n" + body_html
 
 
 def render_html(
@@ -183,40 +1065,22 @@ def render_html(
     md_renderer = render_markdown if markdown_fn is None else markdown_fn
     md_text = md_renderer(findings, context=context, cfg=cfg)
     title = C.redact(str((context or {}).get("pkg", "SecAudit Report")))
-    body_html = _markdown_to_html(md_text)
+    body_html = _inject_filter_controls(_markdown_to_html(md_text))
     return (
         "<!DOCTYPE html>\n"
         "<html lang=\"en\">\n"
         "<head>\n"
         "<meta charset=\"utf-8\">\n"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\">\n"
+        f"<meta http-equiv=\"Content-Security-Policy\" content=\"{_CSP_POLICY}\">\n"
         f"<title>SecAudit Report - {html.escape(str(title))}</title>\n"
         "<style>\n"
-        "body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }\n"
-        "h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }\n"
-        "nav.toc { background: #f6f8fa; border: 1px solid #dfe2e5; border-radius: 6px; padding: 12px 18px; margin: 16px 0; }\n"
-        "nav.toc ul { margin: 6px 0 0 0; padding-left: 1.4em; }\n"
-        "nav.toc a { color: #0366d6; text-decoration: none; }\n"
-        ".badge { display: inline-block; padding: 1px 8px; border-radius: 12px; font-size: 85%; font-weight: 600; color: #fff; }\n"
-        ".sev-critical { background-color: #b60205; }\n"
-        ".sev-high { background-color: #d93f0b; }\n"
-        ".sev-medium { background-color: #dbab09; color: #24292e; }\n"
-        ".sev-low { background-color: #0e8a16; }\n"
-        ".sev-informational { background-color: #6a737d; }\n"
-        "table { border-collapse: collapse; width: 100%; margin: 16px 0; }\n"
-        "th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }\n"
-        "th { background-color: #f6f8fa; font-weight: 600; }\n"
-        "tr:nth-child(2n) { background-color: #f8f8f8; }\n"
-        "code { background-color: rgba(27,31,35,0.05); border-radius: 3px; padding: 0.2em 0.4em; font-family: monospace; font-size: 85%; }\n"
-        "pre { background-color: #f6f8fa; border-radius: 3px; padding: 16px; overflow: auto; line-height: 1.45; }\n"
-        "pre code { background-color: transparent; padding: 0; }\n"
-        "blockquote { margin: 0; padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; }\n"
-        "ul { padding-left: 2em; }\n"
+        f"{_STYLESHEET}\n"
         "</style>\n"
         "</head>\n"
         "<body>\n"
         f"{body_html}\n"
+        f"<script>{_FILTER_SCRIPT}</script>\n"
         "</body>\n"
         "</html>\n"
     )
