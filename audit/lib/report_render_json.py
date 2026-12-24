@@ -1,0 +1,159 @@
+"""JSON and compact-JSON report renderers.
+
+Imported by the ``report_render`` compatibility facade.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from . import schema as SC
+from .report_render_common import _ensure_canonical_v1, redact_finding
+
+_MARKDOWN_CONTEXT_KEYS = frozenset({
+    "sev_table",
+    "engagement",
+    "score_explanation",
+    "score_population",
+    "masvs_table",
+    "masvs_population_note",
+    "positives",
+    "coverage",
+    "coverage_notes",
+    "dynamic_coverage",
+    "control_coverage",
+    "rule_summary",
+    "zap_scope",
+    "framework",
+    "framework_limit",
+    "findings",
+    "third_party",
+    "reachability_summary",
+    "third_party_limit",
+    "static_limit",
+    "suppressed",
+    "arbitration_section",
+    "sbom_section",
+    "analyst_review_section",
+    "appendix_b",
+})
+
+_NON_METADATA_CONTEXT_KEYS = frozenset({
+    "suppressed_findings",
+    "potential_leads",
+    # Emitted as the documented top-level leads_folded_count; a copy in
+    # metadata would duplicate it.
+    "folded_lead_count",
+    "rule_summary",
+    "control_coverage",
+    "dynamic_coverage",
+    "reachability_summary",
+    "framework_info",
+    "positive_findings",
+    "sdk_findings_list",
+    "refuted_findings_list",
+    "coverage_data",
+    "reachability_data",
+    "dynamic_coverage_data",
+    # Emitted as the documented top-level endpoint_evidence block; the
+    # pre-rendered markdown section and a metadata copy of it would both
+    # duplicate it.
+    "endpoint_evidence",
+    "endpoint_section",
+    # Emitted as the documented top-level report envelope; a metadata copy
+    # would duplicate the document-level provenance.
+    "report_envelope",
+    # Pre-rendered markdown only: the structured review data rides
+    # metadata.analyst_reviews, so a metadata copy of the markdown blob
+    # would duplicate it.
+    "analyst_review_section",
+})
+
+
+def render_json(
+    findings: list[dict],
+    context: dict | None = None,
+    *,
+    compact: bool = False,
+) -> str:
+    """Render findings and metadata into machine-readable JSON format."""
+    raw_ctx = context or {}
+    excluded = _NON_METADATA_CONTEXT_KEYS | (_MARKDOWN_CONTEXT_KEYS if compact else frozenset())
+    ctx = {
+        k: v for k, v in raw_ctx.items()
+        if k not in excluded
+        and isinstance(v, (str, int, float, bool, list, dict))
+    }
+    if compact:
+        if isinstance(raw_ctx.get("framework_info"), dict):
+            ctx["framework"] = raw_ctx["framework_info"]
+        if isinstance(raw_ctx.get("reachability_data"), dict):
+            ctx["reachability"] = raw_ctx["reachability_data"]
+    elif isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
+        ctx["dynamic_coverage"] = raw_ctx["dynamic_coverage_data"]
+    redacted_ctx = redact_finding(ctx)
+    redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
+    doc: dict[str, Any] = {
+        "schema_version": SC.SCHEMA_VERSION,
+        **({"compact": True} if compact else {}),
+        "metadata": redacted_ctx,
+        "findings": redacted_findings,
+    }
+    if compact:
+        doc["suppressed"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("suppressed_findings") or [])
+            if isinstance(f, dict)
+        ]
+        doc["leads"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("potential_leads") or [])
+            if isinstance(f, dict)
+        ]
+        doc["leads_folded_count"] = int(raw_ctx.get("folded_lead_count") or 0)
+        cov_data = dict(raw_ctx.get("coverage_data")) if isinstance(raw_ctx.get("coverage_data"), dict) else {}
+        if "dynamic" not in cov_data and isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
+            cov_data["dynamic"] = raw_ctx["dynamic_coverage_data"]
+        doc["coverage"] = redact_finding(cov_data)
+    else:
+        if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
+            doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
+        if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
+            doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
+        # Unconditional in both modes (mirrors the compact branch) so the
+        # lead-count contract does not depend on the caller's context shape.
+        doc["leads_folded_count"] = int(raw_ctx.get("folded_lead_count") or 0)
+    # Third-party, arbitration-refuted, and positive-control findings are part
+    # of every JSON report (not only --compact-json) so a cross-run comparison
+    # of default-format snapshots sees the full gating population instead of
+    # silently missing third-party regressions.
+    doc["positives"] = [
+        redact_finding(_ensure_canonical_v1(f))
+        for f in (raw_ctx.get("positive_findings") or [])
+        if isinstance(f, dict)
+    ]
+    doc["sdk_findings"] = [
+        redact_finding(_ensure_canonical_v1(f))
+        for f in (raw_ctx.get("sdk_findings_list") or [])
+        if isinstance(f, dict)
+    ]
+    doc["refuted_findings"] = [
+        redact_finding(_ensure_canonical_v1(f))
+        for f in (raw_ctx.get("refuted_findings_list") or [])
+        if isinstance(f, dict)
+    ]
+    # Sanitized endpoint evidence (records, gaps, controlled pinning verdict)
+    # in both JSON modes, like the positive/sdk/refuted buckets: consumers of
+    # either format see the same evidence population.  Absent entirely when
+    # the run produced none.
+    if isinstance(raw_ctx.get("endpoint_evidence"), dict):
+        doc["endpoint_evidence"] = redact_finding(raw_ctx["endpoint_evidence"])
+    # Document-level provenance as the top-level ``report`` envelope (see
+    # report_view.report_envelope): producer/run/config/target identity that is
+    # independent of the finding schema version the findings declare.  Redacted
+    # defensively here even though the builder already sanitises every field.
+    if isinstance(raw_ctx.get("report_envelope"), dict):
+        doc["report"] = redact_finding(raw_ctx["report_envelope"])
+    if compact:
+        return json.dumps(doc, separators=(",", ":"), default=str)
+    return json.dumps(doc, indent=2, default=str)
