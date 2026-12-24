@@ -57,6 +57,12 @@ from lib import common as C  # noqa: E402
 # keeps working with a broken module tree.
 from lib import pipeline as PL  # noqa: E402
 
+# Tracker payload targets for the report stage's opt-in ``--export-tracker``
+# (offline payload generation only; see lib/exporters).  Declared here so
+# build_parser needs no import of the exporters package; tests pin this tuple
+# to lib.exporters.TRACKERS so the two cannot drift.
+_EXPORT_TRACKERS = ("defectdojo", "jira", "github")
+
 
 def build_parser() -> argparse.ArgumentParser:
     # Global options are declared in two places on purpose.  The root parser
@@ -225,6 +231,11 @@ def build_parser() -> argparse.ArgumentParser:
                      help="print exact arithmetic breakdown of the risk score")
     rep.add_argument("--bundle", default=None, metavar="OUT_ZIP",
                      help="export JSON artefacts and SHA-256 manifest into a zip evidence bundle")
+    rep.add_argument("--export-tracker", action="append", dest="export_trackers",
+                     choices=_EXPORT_TRACKERS, default=None,
+                     metavar="{defectdojo,jira,github}",
+                     help="write an offline issue-tracker import payload to reports/<slug>-<tracker>.json "
+                          "(repeatable; payload generation only — no network calls are made)")
     allp = add("all", "full pipeline", apk=True, pkg=True, platform=True)
     allp.add_argument("--format", choices=["markdown", "json", "sarif", "html", "pdf"],
                       default="markdown",
@@ -291,6 +302,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="print exact arithmetic breakdown of the risk score")
     allp.add_argument("--bundle", default=None, metavar="OUT_ZIP",
                       help="export JSON artefacts and SHA-256 manifest into a zip evidence bundle (single APK)")
+    allp.add_argument("--export-tracker", action="append", dest="export_trackers",
+                      choices=_EXPORT_TRACKERS, default=None,
+                      metavar="{defectdojo,jira,github}",
+                      help="with the report stage: write an offline issue-tracker import payload to "
+                           "reports/<slug>-<tracker>.json (repeatable; payload generation only — "
+                           "no network calls are made)")
     pg = add("patch-gadget", "repackage and re-sign an APK with Frida-Gadget for non-rooted devices")
     pg.add_argument("--apk", required=True, help="path to input APK")
     pg.add_argument("--gadget-so", required=True, help="path to frida-gadget .so library")
@@ -426,8 +443,10 @@ def _validate_cli_args(args) -> None:
     compare_path = getattr(args, "compare", None)
     bundle_path = getattr(args, "bundle", None)
     if skip_report:
-        if compare_path or getattr(args, "explain_score", False) or bundle_path:
-            C.warn("--compare/--explain-score/--bundle have no effect when 'report' is in --skip")
+        if (compare_path or getattr(args, "explain_score", False) or bundle_path
+                or getattr(args, "export_trackers", None)):
+            C.warn("--compare/--explain-score/--bundle/--export-tracker have no effect "
+                   "when 'report' is in --skip")
         if getattr(args, "fail_on_regression", False):
             C.warn("--fail-on-regression has no effect when 'report' is in --skip")
         return
@@ -1216,6 +1235,7 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
     explain_arg = getattr(args, "explain_score", False)
     fail_on_regression = getattr(args, "fail_on_regression", False)
     include_potential = getattr(args, "include_potential", False)
+    export_trackers = getattr(args, "export_trackers", None)
 
     # Fail fast on argument shapes that only make sense for one target, before
 # any report work runs.
@@ -1242,6 +1262,7 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             fmt=fmt,
             cfg=cfg,
             compact_json=compact_json,
+            export_trackers=export_trackers,
         )
         failed_targets = _record_report_outcomes(rc, apks, started=started, cfg=cfg)
         # Opt-in continuous assessment: durable finding_id -> run history.

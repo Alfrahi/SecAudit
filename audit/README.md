@@ -493,9 +493,9 @@ session through the same `lib.common.paths` implementation.
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`). `--hook` (repeatable) appends confined custom hook scripts after the built-ins — see *Custom Frida hooks* |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html, opt-in pdf) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
+| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--export-tracker {defectdojo,jira,github}]` | Render reports (markdown, json, sarif, html, opt-in pdf) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes\|-y]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs. `--format pdf` is opt-in and needs an installed PDF backend |
+| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--export-tracker {defectdojo,jira,github}] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs. `--format pdf` is opt-in and needs an installed PDF backend |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`. The opt-in
 `pdf` format re-renders the sanitized HTML report through an installed PDF
@@ -3054,7 +3054,8 @@ device and no external network.
 
 `report` renders, per app: `reports/<slug>-report.{md,json,sarif,html}` (format selected via `--format`;
 `pdf` is also accepted, opt-in, and writes `reports/<slug>-report.pdf`),
-`reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
+opt-in tracker import payloads (`reports/<slug>-{defectdojo,jira,github}.json` via
+`--export-tracker`, see below), `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
 cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts — the same
 population §1 counts — total with `+N leads` / `+N sdk` / `+N arbitrated` annotations,
 coverage, and "Stage coverage notes", merging earlier application
@@ -3102,6 +3103,38 @@ headless browser is launched through the toolkit's argv-only subprocess
 contract (never a shell) with networking and background fetches disabled and
 its sandbox intact (no `--no-sandbox`); a non-zero browser exit, a timeout, or
 output without a PDF header is an honest failure, never a partial file.
+
+**Tracker export payloads (`--export-tracker …`).** `report` and `all` can
+additionally generate ready-to-import JSON payloads for external tracking
+surfaces: `--export-tracker defectdojo` (DefectDojo Generic Findings Import,
+`reports/<slug>-defectdojo.json`, `{"findings": [...]}`), `--export-tracker
+jira` (Jira bulk-issue shape, `reports/<slug>-jira.json`, `{"issues": [...]}`
+with `summary`/`description`/`priority`/`labels`/`dedupe_key`), and
+`--export-tracker github` (GitHub Issues shape, `reports/<slug>-github.json`,
+`{"issues": [...]}` with `title`/`body`/`labels`). The flag is repeatable and
+deliberately **offline-first**: payload *generation* only — no HTTP client, no
+credentials, no outbound traffic — the operator uploads the files with their
+own tooling. Each payload mirrors the report's §4 primary defect population:
+positive controls, baseline-suppressed (accepted-risk) findings, and
+arbitration-refuted findings are excluded at the exporter boundary, and
+third-party SDK findings stay out with the rest of the labelled extras. The
+whole document passes through the write-time redaction layer immediately
+before the atomic (temp-file + rename, sorted-keys) write, so secret-shaped
+literals never reach an external tracker. Identity is content-derived —
+DefectDojo's `unique_id_from_tool` carries the finding's `finding_id`, and
+Jira/GitHub records carry a `secaudit:<rule>:<finding_id>:<entity/location
+hash>` dedupe key — so re-exporting an unchanged population yields identical
+dedupe keys (and byte-identical payload files under `report.deterministic`),
+and re-imports deduplicate instead of duplicating.
+Tracker field limits (Jira summary/description, GitHub title/body, DefectDojo
+title/prose) are enforced with explicit `[truncated at N of M characters]`
+markers, never silent slices. A CVSS v4 vector is kept out of DefectDojo's
+`cvssv3`-typed fields (the score stays in the description metadata instead),
+Jira priority escalates on the CVSS base score but never de-escalates the
+severity-derived priority, and an unrecognized severity is reported as Medium
+with a note rather than a quiet demotion. A payload that cannot be written
+fails the run (exit 1, "tracker export incomplete") unless a strictly worse
+gate exit (3/4) already applies.
 
 **Remediation examples.** Findings whose rule has an entry in the vendored
 before/after catalog (`audit/lib/catalog/remediation_examples.json`, keyed by
@@ -4373,7 +4406,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3259 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3316 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

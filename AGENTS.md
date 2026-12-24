@@ -78,7 +78,11 @@ discrepancy and fix the right doc — don't silently pick one.
   clean exit `0`; `--fail-on-coverage` exit `4` also fails on those integrity
   failures in every gate mode, and `--fail-on` exit `3` still wins when it
   fires, with the partial-render/integrity facts logged as warnings).
-  `--compare`/`--bundle` require exactly one `--apk` (guards fire before any
+  `report` also exits `1` when an opt-in `--export-tracker` payload could not
+  be generated for some app (the failure is logged per target; an earlier
+  return — refused/incomplete render, integrity failure, or a `3`/`4` gate —
+  keeps its exit code). `--compare`/`--bundle` require exactly
+  one `--apk` (guards fire before any
   report work).  The mapping itself is uniform (`lib/pipeline.py:run_stage`);
   before F4 each stage carried its own copy of it and `sbom`'s `not_run` path
   quietly returned `0` even under `--strict`, contrary to this documented
@@ -114,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3259 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3316 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted

@@ -30,6 +30,7 @@ from . import common as C
 from . import correlate as CORR
 from . import coverage as COV
 from . import coverage_engine as CE
+from . import exporters as EXP
 from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
@@ -945,7 +946,8 @@ def run(apks: list[Path], fail_on: str | None = None,
         cfg: C.Config | dict | None = None,
         *,
         compact_json: bool = False,
-        coverage_profile: str | None = None) -> int:
+        coverage_profile: str | None = None,
+        export_trackers: list[str] | None = None) -> int:
     """Render every app's report and return the documented exit code.
 
     The return value is the plain exit-code contract (0/1/3/4, see the CLI
@@ -963,6 +965,14 @@ def run(apks: list[Path], fail_on: str | None = None,
     six-stage list; stages the profile leaves out are intentional skips and
     never fail ``--fail-on-coverage``.  Without a profile the fixed behaviour
     is unchanged.
+
+    ``export_trackers`` names the offline issue-tracker payloads to generate
+    per app (see ``lib/exporters``): the §4 primary defect population is
+    written to ``reports/<slug>-<tracker>.json`` with no network I/O.  An
+    unknown tracker name is a caller error; a payload that cannot be written
+    keeps the exit code honest (1) unless an earlier return — refused or
+    incomplete render, artefact-integrity failure, or a 3/4 gate — already
+    determined a strictly worse exit code.
     """
     outcomes: list[ReportTargetOutcome] = []
     if not apks:
@@ -973,8 +983,20 @@ def run(apks: list[Path], fail_on: str | None = None,
     # and must fail the run (the CLI turns this into exit 2) rather than
     # silently downgrading to the fixed gate.
     profile = COV.resolve_profile(coverage_profile, cfg=c) if coverage_profile else None
+    # Same fail-fast rule for tracker payload targets: an unknown name must
+    # abort before any report work instead of silently skipping the export.
+    # Duplicates collapse in first-seen order so one flag repetition cannot
+    # write the same payload twice.
+    trackers = list(dict.fromkeys(
+        str(t).strip().lower() for t in (export_trackers or [])))
+    unknown = sorted({t for t in trackers if t not in EXP.TRACKERS})
+    if unknown:
+        raise ValueError(
+            f"unknown tracker export target(s): {', '.join(unknown)} "
+            f"(supported: {', '.join(EXP.TRACKERS)})")
     rendered: list[tuple[Path, Path, list[dict], dict | None]] = []
     failed: list[str] = []
+    export_failures: list[str] = []
     required_by_slug: dict[str, list[str]] = {}
     for apk in apks:
         if profile:
@@ -1015,9 +1037,46 @@ def run(apks: list[Path], fail_on: str | None = None,
             failed.append(f"{apk.name}: {exc}")
             C.err(f"report refused for {apk.name}: {exc}")
             continue
+        # Opt-in tracker payloads: generated from the same view-model
+        # population the report was rendered from (the §4 primary defects —
+        # positive controls, suppressed, refuted, and third-party findings
+        # stay out), redacted and written under reports/ with no network I/O.
+        # The block has its own try/except: a failed export is recorded and
+        # reported, never disguised as a render refusal or a clean success.
+        res_vm = getattr(res, "view_model", None)
+        if trackers:
+            if res_vm is not None:
+                export_fs = list(res_vm.primary)
+                export_meta = {
+                    "package": res_vm.package,
+                    "version": res_vm.version,
+                    "platform": res_vm.platform,
+                    "sha256": res_vm.sha256,
+                    "generated_at": res_vm.generated_at,
+                }
+            else:
+                # Test-double fallback (no view model): derive the same §4
+                # population the SUMMARY fallback below derives.
+                fs_active = _active(res.findings)
+                defect_fs = [f for f in fs_active if not _is_positive(f)]
+                app_fs = [f for f in defect_fs if f.get("origin") != "sdk"]
+                export_fs, _lead_fs, _ref_fs = partition_app_findings(
+                    app_fs, include_potential=include_potential)
+                export_meta = {"generated_at": RV.report_timestamp(c)}
+            export_slug = res_vm.slug if res_vm is not None else C.workdir_for(apk, cfg=c).name
+            for tracker in trackers:
+                try:
+                    payload = EXP.export_tracker(
+                        tracker, export_fs, slug=export_slug, meta=export_meta, cfg=c)
+                except (ValueError, OSError) as exc:
+                    reason = C.redact(str(exc))[:_RENDER_REFUSAL_REASON_CAP]
+                    export_failures.append(f"{export_slug} ({tracker}): {reason}")
+                    C.err(f"tracker export failed for {export_slug} ({tracker}): {reason}")
+                    continue
+                C.ok(f"tracker payload ({tracker}) -> {payload}")
         rendered.append((apk, res.path, res.findings,
                          res.health if isinstance(res.health, dict) else None,
-                         getattr(res, "view_model", None)))
+                         res_vm))
         outcomes.append(ReportTargetOutcome(
             target=apk, path=res.path, status="ok", findings=len(res.findings)))
         C.ok(f"report -> {res.path}")
@@ -1416,6 +1475,14 @@ def run(apks: list[Path], fail_on: str | None = None,
         C.err(f"report incomplete: {len(failed)} of {len(apks)} app(s) failed to render - "
               + "; ".join(failed))
         return ReportRunResult(1, outcomes)
+    if export_failures:
+        # A requested tracker payload that could not be generated is never a
+        # clean run: the same partial-result exit contract as a refused
+        # render, so a pipeline cannot mistake missing payloads for success.
+        # Strictly worse exits (the 3/4 gates, integrity, refused renders)
+        # already returned above; the failure is reported either way.
+        C.err("tracker export incomplete: " + "; ".join(export_failures))
+        return ReportRunResult(1, outcomes)
     return ReportRunResult(0, outcomes)
 
 def build_history_doc(apk: Path, *, include_potential: bool = False,
@@ -1439,7 +1506,7 @@ def build_history_doc(apk: Path, *, include_potential: bool = False,
 
 
 __all__ = [
-    "C", "CORR", "COV", "CE", "RC", "RM", "SC", "AR", "RV",
+    "C", "CORR", "COV", "CE", "EXP", "RC", "RM", "SC", "AR", "RV",
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
