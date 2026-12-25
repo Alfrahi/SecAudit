@@ -106,6 +106,11 @@ class TestSemgrepPlugin(unittest.TestCase):
         self.assertIn("MASVS-PLATFORM-2", rule_text)
 
     def test_remote_escaping_and_non_yaml_rules_configs_are_rejected(self):
+        # The outside-boundary case is derived from the checkout itself (a
+        # sibling of the repository root), never from the ambient tempdir: an
+        # operator may point TMPDIR inside the repository, which would place a
+        # tempfile-based root within the boundary and void the case.
+        outside_rules = str(C.ROOT.parent / "semgrep-rules-outside" / "custom.yaml")
         for bad_cfg in (
             "auto",
             "p/android",
@@ -113,7 +118,7 @@ class TestSemgrepPlugin(unittest.TestCase):
             "https://semgrep.dev/c/p/android",
             "http://example.com/rules.yaml",
             "../../outside.yaml",
-            str(self.root / "local_rules" / "custom.yaml"),  # outside real C.ROOT
+            outside_rules,
         ):
             with self.assertRaises(C.StageUnavailable):
                 SG.resolve_rules_dir({"analyzers": {"semgrep": {"rules_dir": bad_cfg}}})
