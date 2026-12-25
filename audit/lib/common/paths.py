@@ -513,7 +513,10 @@ def workdir_for(apk, cfg: Config | dict | None = None, *, update_index: bool = T
     Looks up ``work/index.json`` first for O(1) resolution when a verified
     ``apk.path`` mapping is present, and falls back cleanly to on-disk
     ``apk.path`` markers, ``inventory.json`` package metadata, and stem
-    resolution when the index is absent, corrupt, unverified, or stale.
+    resolution when the index is absent, corrupt, unverified, or stale.  A
+    fallback resolution with verified ownership is written back into the
+    index (when ``update_index`` is set) so the next lookup hits the O(1)
+    path instead of rescanning ``work/``.
     """
     from .. import common as C
     apk_path_obj = Path(apk).resolve()
@@ -536,54 +539,114 @@ def workdir_for(apk, cfg: Config | dict | None = None, *, update_index: bool = T
     if not wd.exists():
         return wd / C.slugify(Path(apk).stem)
 
+    def _marker_names_apk(d: Path) -> bool:
+        """True when ``d``'s ``apk.path`` marker names this APK."""
+        marker = d / "apk.path"
+        if not marker.is_file():
+            return False
+        try:
+            return marker.read_text(errors="replace").strip() == apk_p
+        except OSError:
+            return False
+
+    # The stem dir and its inventory are resolved lazily (step 2) so the
+    # common marker-hit path never pays for the JSON read; the helper below
+    # reads this holder instead of closing over a not-yet-assigned local.
+    stem = C.slugify(Path(apk).stem)
+    stem_state: dict[str, Path | dict[str, object] | None] = {"dir": None, "inv": None}
+
+    def _backfill_index(
+        d: Path,
+        claimed_pkg: str | None,
+        *,
+        marker_verified: bool = False,
+        inv: dict[str, object] | None = None,
+    ) -> None:
+        """Record a fallback resolution in the index once ownership is verified.
+
+        Only a safe-slug directory carrying this APK's ``apk.path`` marker, or
+        whose own ``inventory.json`` declares exactly the package the
+        resolution was derived from, is written into the index.  Unverifiable
+        claims are skipped: the O(1) lookup re-verifies every entry against
+        the marker, so a wrong entry could never mis-resolve, but minting one
+        would still poison the shared index for other readers.  ``inv`` may
+        carry an inventory already read for ``d`` so verification does not
+        re-read the same file.
+        """
+        if not update_index or not _is_safe_slug(d.name):
+            return
+        verified = marker_verified or _marker_names_apk(d)
+        if not verified and claimed_pkg:
+            if d == stem_state["dir"] and isinstance(stem_state["inv"], dict):
+                verified = str(stem_state["inv"].get("package") or "") == claimed_pkg
+            elif isinstance(inv, dict):
+                verified = str(inv.get("package") or "") == claimed_pkg
+            else:
+                read_inv = C.read_json(d / "inventory.json")
+                verified = isinstance(read_inv, dict) and str(read_inv.get("package") or "") == claimed_pkg
+        if not verified:
+            return
+        try:
+            C.update_work_index(apk, d, workdir=wd, cfg=cfg)
+        except OSError:
+            pass
+
     # 0. O(1) index lookup (verified against apk.path marker ownership)
     index_entries = C.load_work_index(wd, cfg=cfg)
     indexed_slug = index_entries.get(apk_p)
     if indexed_slug and _is_safe_slug(indexed_slug):
         cand = wd / indexed_slug
-        marker = cand / "apk.path"
-        if cand.is_dir() and marker.is_file():
-            try:
-                if marker.read_text(errors="replace").strip() == apk_p:
-                    return cand
-            except OSError:
-                pass
+        if cand.is_dir() and _marker_names_apk(cand):
+            return cand
+
+    # One bounded directory listing shared by every fallback scan below; the
+    # previous implementation re-walked ``wd.iterdir()`` once per step.
+    try:
+        scan_dirs = [
+            d for d in sorted(wd.iterdir())
+            if d.is_dir() and not d.name.startswith(".")
+        ]
+    except OSError:
+        scan_dirs = []
 
     # 1. explicit apk.path markers
-    for d in sorted(wd.iterdir()):
-        if not d.is_dir() or d.name.startswith("."):
-            continue
-        marker = d / "apk.path"
-        if marker.is_file():
-            try:
-                marker_txt = marker.read_text(errors="replace").strip()
-            except OSError:
-                continue
-            if marker_txt == apk_p:
-                if update_index:
-                    try:
-                        C.update_work_index(apk, d, workdir=wd, cfg=cfg)
-                    except OSError:
-                        pass
-                return d
+    for d in scan_dirs:
+        if _marker_names_apk(d):
+            # Ownership is already proven by the match above; skip re-reading.
+            _backfill_index(d, claimed_pkg=None, marker_verified=True)
+            return d
 
     # 2. inventory in a stem dir telling us the package
-    stem = C.slugify(Path(apk).stem)
-    for cand in (wd / stem,):
-        inv = C.read_json(cand / "inventory.json")
-        if inv and inv.get("package"):
-            pkg_dir = wd / C.slugify(inv["package"])
-            if (pkg_dir / "static.json").exists() or (pkg_dir / "findings.all.json").exists():
-                return pkg_dir
-            if pkg_dir.exists():
-                return pkg_dir
+    stem_dir = wd / stem
+    if stem_dir.is_dir():
+        stem_state["dir"] = stem_dir
+        stem_state["inv"] = C.read_json(stem_dir / "inventory.json")
+    stem_inv = stem_state["inv"]
+    if isinstance(stem_inv, dict) and stem_inv.get("package"):
+        stem_pkg = str(stem_inv["package"])
+        pkg_dir = wd / C.slugify(stem_pkg)
+        if pkg_dir.exists():
+            _backfill_index(pkg_dir, claimed_pkg=stem_pkg)
+            return pkg_dir
 
     # 3. a dir whose inventory package slug matches the stem
-    for d in sorted(wd.iterdir()):
-        if not d.is_dir() or d.name.startswith("."):
-            continue
-        inv = C.read_json(d / "inventory.json")
-        if inv and inv.get("package") and (C.slugify(inv["package"]) == stem or d.name == stem):
+    inv: dict[str, object] | None
+    for d in scan_dirs:
+        if d == stem_dir:
+            # Reuse the stem inventory already read in step 2 instead of
+            # re-reading the same file (the double-read the old scan paid).
+            if not (isinstance(stem_inv, dict) and stem_inv.get("package")):
+                continue
+            inv = stem_inv
+        else:
+            raw_inv = C.read_json(d / "inventory.json")
+            inv = raw_inv if isinstance(raw_inv, dict) else None
+        if inv and inv.get("package") and (
+            C.slugify(str(inv["package"])) == stem or d.name == stem
+        ):
+            # The inventory that justified this resolution belongs to the
+            # resolved directory itself, so the ownership claim is consistent.
+            _backfill_index(d, claimed_pkg=str(inv["package"]), inv=inv)
             return d
 
     # 4. stem dir if it holds anything

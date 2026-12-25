@@ -523,11 +523,20 @@ class TestPrecisionHarness(unittest.TestCase):
         payload_ios = json.loads(out_ios.getvalue())
         self.assertTrue(payload_ios["thresholds"]["passed"])
         ov_ios = payload_ios["overall"]
-        self.assertEqual(ov_ios["fixtures"], 3)
+        self.assertEqual(ov_ios["fixtures"], 5)
         self.assertEqual(ov_ios["precision"], 1.0)
         self.assertEqual(ov_ios["recall"], 1.0)
         self.assertEqual(ov_ios["active_rules_total"], len(PH.active_ios_rule_ids()))
         self.assertEqual(ov_ios["rules_with_positive_coverage"], 44)
+        self.assertEqual(ov_ios["negative_only_rules"], 0)
+        # Positive AND hard-negative parity with the Android corpus: every
+        # active IOS-* rule must hold at least one labelled fire and one
+        # labelled silent assertion across the iOS fixtures.
+        for rid, rm in payload_ios["by_rule"].items():
+            self.assertGreaterEqual(rm["tp"], 1, f"{rid} lacks positive coverage")
+            self.assertGreaterEqual(rm["tn"], 1, f"{rid} lacks hard-negative coverage")
+            self.assertEqual(rm["fp"], 0, f"{rid} recorded false positives")
+            self.assertEqual(rm["fn"], 0, f"{rid} recorded false negatives")
 
         out_merged = io.StringIO()
         with mock.patch("sys.stdout", out_merged):
@@ -542,7 +551,7 @@ class TestPrecisionHarness(unittest.TestCase):
         payload_merged = json.loads(out_merged.getvalue())
         self.assertTrue(payload_merged["thresholds"]["passed"])
         ov_merged = payload_merged["overall"]
-        self.assertEqual(ov_merged["fixtures"], 16)
+        self.assertEqual(ov_merged["fixtures"], 18)
         self.assertEqual(ov_merged["active_rules_total"], 231)
         self.assertEqual(ov_merged["rules_with_positive_coverage"], 231)
         self.assertEqual(ov_merged["negative_only_rules"], 0)

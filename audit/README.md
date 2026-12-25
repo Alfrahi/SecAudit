@@ -495,6 +495,7 @@ session through the same `lib.common.paths` implementation.
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--export-tracker {defectdojo,jira,github}]` | Render reports (markdown, json, sarif, html, opt-in pdf) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes\|-y]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
+| `completion {bash\|zsh\|fish}` | Print a static shell completion script derived from the live argparse parser tree (every subcommand, option, choice, and nested `mobsf`/`zap` action). Pure parser introspection: no config load, no stage import, no `apks/` discovery. Install with `sec-audit completion bash > /etc/bash_completion.d/sec-audit`, `sec-audit completion zsh > .../_sec_audit` (in `fpath`), or `sec-audit completion fish > ~/.config/fish/completions/sec-audit.fish` |
 | `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--export-tracker {defectdojo,jira,github}] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs. `--format pdf` is opt-in and needs an installed PDF backend |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`. The opt-in
@@ -4406,7 +4407,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3348 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3360 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

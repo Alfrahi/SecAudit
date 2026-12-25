@@ -20,6 +20,7 @@ Usage:
   ./sec-audit patch-gadget --apk X --gadget-so SO   # re-sign an APK with Frida-Gadget
   ./sec-audit report    [--apk X] [--fail-on SEV]   # render reports
   ./sec-audit clean     [--apk X] [--yes]   # drop intermediate work/ artefacts
+  ./sec-audit completion {bash,zsh,fish}    # emit a static shell completion script
   ./sec-audit all       [--apk X] [--skip X ...] [--no-decompile]
               [--with-dynamic] [--duration N] [--proxy]
               [--spoof] [--hide-root] [--unpin]
@@ -62,6 +63,10 @@ from lib import pipeline as PL  # noqa: E402
 # build_parser needs no import of the exporters package; tests pin this tuple
 # to lib.exporters.TRACKERS so the two cannot drift.
 _EXPORT_TRACKERS = ("defectdojo", "jira", "github")
+
+# Shells accepted by the ``completion`` command; declared before build_parser
+# so the sub-parser's positional choices reference it at parse time.
+_COMPLETION_SHELLS = ("bash", "zsh", "fish")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -324,7 +329,400 @@ def build_parser() -> argparse.ArgumentParser:
     cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
     cl.add_argument("--yes", "-y", action="store_true",
                     help="skip the confirmation prompt")
+    comp = add("completion", "emit a static shell completion script (bash, zsh, or fish)")
+    comp.add_argument("shell", choices=list(_COMPLETION_SHELLS),
+                      help="shell to generate completions for")
     return p
+
+
+def _completion_model(parser: argparse.ArgumentParser) -> dict:
+    """Walk an argparse parser tree into a shell-agnostic completion model.
+
+    Every subcommand, option flag, positional, and choice is derived from the
+    live parser, so the generated completion scripts can never drift from the
+    real CLI surface.  Value-taking options are detected from ``nargs``
+    (flag-style actions all use ``nargs=0``); their ``choices`` become the
+    candidate words completed for the option's argument.
+    """
+    flags: list[dict] = []
+    positionals: list[dict] = []
+    subcommands: dict[str, dict] = {}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            # _choices_actions pairs each sub-parser with its declared help
+            # text; a defensive getattr keeps older/newer argparse builds from
+            # breaking script generation.
+            help_map = {
+                str(ca.dest): str(getattr(ca, "help", "") or "")
+                for ca in getattr(action, "_choices_actions", [])
+            }
+            for name, child in sorted(action.choices.items()):
+                node = _completion_model(child)
+                node["help"] = " ".join(help_map.get(str(name), "").split())
+                subcommands[str(name)] = node
+            continue
+        choices = [str(c) for c in (action.choices or [])]
+        help_text = " ".join(str(getattr(action, "help", "") or "").split())
+        if action.option_strings:
+            flags.append({
+                "names": [str(o) for o in action.option_strings],
+                "takes_value": bool(action.nargs != 0),
+                "choices": choices,
+                "help": help_text,
+            })
+        else:
+            positionals.append({
+                "name": str(action.dest),
+                "choices": choices,
+                "help": help_text,
+            })
+    return {"flags": flags, "positionals": positionals, "subcommands": subcommands}
+
+
+def _sq(text: str) -> str:
+    """Single-quote ``text`` for POSIX shells (bash/zsh)."""
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+def _fish_sq(text: str) -> str:
+    """Single-quote ``text`` for fish (backslash is special inside its quotes)."""
+    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _fish_words(words: list[str]) -> str:
+    """Render separate fish arguments (one quoted token per word)."""
+    return " ".join(_fish_sq(w) for w in words)
+
+
+def _fish_candidates(words: list[str]) -> str:
+    """Render one fish ``-a`` argument: a single quoted, space-separated list."""
+    return _fish_sq(" ".join(w for w in words if w))
+
+
+def _fish_cond(path: list[str], *exclude: str) -> str:
+    """Build a fish -n condition scoping a rule to one command path."""
+    parts = [f"__fish_seen_subcommand_from {_fish_words(path)}"]
+    if exclude:
+        parts.append(f"not __fish_seen_subcommand_from {_fish_words(list(exclude))}")
+    return "; and ".join(parts)
+
+
+def _bash_words(words: list[str]) -> str:
+    """Render a compgen candidate list (space separated, quote-free)."""
+    return " ".join(w for w in words if w)
+
+
+def _bash_case(path: list[str], node: dict, out: list[str], *, indent: int) -> None:
+    """Emit a bash ``case`` dispatching the next command word for one node.
+
+    ``path`` is the command words leading to ``node`` (empty for the root);
+    the dispatched word sits at index ``len(path) + 1``.  Children with their
+    own subcommands recurse into a nested case; leaf children inline their
+    completion body.  The ``*`` arm carries the node's own body so a partially
+    typed subcommand still completes against the node's vocabulary.
+    """
+    pad = " " * indent
+    word_idx = len(path) + 1
+    subcmds = sorted(node["subcommands"])
+    if not subcmds:
+        _bash_node_body(path, node, out, indent=indent)
+        return
+    out.append(f"{pad}case \"${{COMP_WORDS[{word_idx}]}}\" in")
+    for name in subcmds:
+        child = node["subcommands"][name]
+        out.append(f"{pad}  {name})")
+        if child["subcommands"]:
+            _bash_case(path + [name], child, out, indent=indent + 4)
+        else:
+            _bash_node_body(path + [name], child, out, indent=indent + 4)
+        out.append(f"{pad}    ;;")
+    out.append(f"{pad}  *)")
+    _bash_node_body(path, node, out, indent=indent + 4)
+    out.append(f"{pad}    ;;")
+    out.append(f"{pad}esac")
+
+
+def _bash_node_body(path: list[str], node: dict, out: list[str], *, indent: int) -> None:
+    """Emit the completion body for one parser node at the given indentation.
+
+    Order matters: the node's own subcommand/positional word first, then the
+    choices of the option named by the previous word, then the option flags.
+    An empty COMPREPLY degrades to filename completion through
+    ``complete -o default`` for path-valued options.
+    """
+    depth = len(path)
+    pad = " " * indent
+    word_idx = depth + 1
+    subcmds = sorted(node["subcommands"])
+    pos = node["positionals"]
+    if subcmds:
+        out.append(f'{pad}if [[ "$COMP_CWORD" -eq {word_idx} && "$cur" != -* ]]; then')
+        out.append(f'{pad}  COMPREPLY=( $(compgen -W "{_bash_words(subcmds)}" -- "$cur") )')
+        out.append(f"{pad}  return 0")
+        out.append(f"{pad}fi")
+    elif pos and pos[0]["choices"]:
+        out.append(f'{pad}if [[ "$COMP_CWORD" -eq {word_idx} && "$cur" != -* ]]; then')
+        out.append(
+            f'{pad}  COMPREPLY=( $(compgen -W "{_bash_words(pos[0]["choices"])}" -- "$cur") )'
+        )
+        out.append(f"{pad}  return 0")
+        out.append(f"{pad}fi")
+    flag_names: list[str] = []
+    choice_arms: list[tuple[list[str], list[str]]] = []
+    for flag in node["flags"]:
+        flag_names.extend(flag["names"])
+        if flag["takes_value"] and flag["choices"]:
+            choice_arms.append((flag["names"], flag["choices"]))
+    if choice_arms:
+        out.append(f'{pad}case "$prev" in')
+        for names, choices in choice_arms:
+            out.append(f'{pad}  {"|".join(names)})')
+            out.append(
+                f'{pad}    COMPREPLY=( $(compgen -W "{_bash_words(choices)}" -- "$cur") )'
+            )
+            out.append(f"{pad}    return 0")
+            out.append(f"{pad}    ;;")
+        out.append(f"{pad}esac")
+    if flag_names:
+        out.append(f'{pad}if [[ "$cur" == -* ]]; then')
+        out.append(f'{pad}  COMPREPLY=( $(compgen -W "{_bash_words(flag_names)}" -- "$cur") )')
+        out.append(f"{pad}fi")
+    out.append(f"{pad}return 0")
+
+
+def _render_bash_completion(prog: str, model: dict) -> str:
+    """Render a static bash completion script for the parsed CLI tree."""
+    fn = "_" + "".join(ch if ch.isalnum() else "_" for ch in prog)
+    out: list[str] = [
+        f"# {prog} bash completion — generated by `{prog} completion bash`; do not edit.",
+        "# Source this file, or install it into bash_completion.d.",
+        f"{fn}() {{",
+        "    local cur prev",
+        '    cur="${COMP_WORDS[COMP_CWORD]}"',
+        '    prev="${COMP_WORDS[COMP_CWORD-1]}"',
+    ]
+    _bash_case([], model, out, indent=4)
+    out.extend([
+        "}",
+        f"complete -F {fn} -o default {prog}",
+        "",
+    ])
+    return "\n".join(out)
+
+
+def _zsh_flags_fn(cmd: str) -> str:
+    """Function name for one command's zsh flag-completion helper."""
+    suffix = "_" + "".join(ch if ch.isalnum() else "_" for ch in cmd) if cmd else ""
+    return f"_sec_audit_flags{suffix}"
+
+
+def _zsh_describe_items(words: list[str], helps: dict[str, str] | None = None) -> str:
+    """Render a zsh _describe array with optional 'name:description' entries."""
+    items = []
+    for w in words:
+        desc = (helps or {}).get(w, "")
+        items.append(_sq(f"{w}:{desc}" if desc else w))
+    return " ".join(items)
+
+
+def _render_zsh_completion(prog: str, model: dict) -> str:
+    """Render a static zsh completion script for the parsed CLI tree.
+
+    Uses ``#compdef`` plus a source-safe ``compdef`` fallback so the script
+    works both from ``fpath`` autoloading and from an explicit ``source``.
+    """
+    fn = "_" + "".join(ch if ch.isalnum() else "_" for ch in prog)
+    subcmds = sorted(model["subcommands"])
+    helps = {name: str(model["subcommands"][name].get("help") or "") for name in subcmds}
+    root_fn = _zsh_flags_fn("")
+    out: list[str] = [
+        f"#compdef {prog}",
+        f"# {prog} zsh completion — generated by `{prog} completion zsh`; do not edit.",
+        "",
+        f"{root_fn}() {{",
+        "  local -a opts",
+    ]
+    root_flags = [n for f in model["flags"] for n in f["names"]]
+    out.append("  opts=(" + " ".join(_sq(w) for w in root_flags) + ")")
+    out.append("  _describe -t global-options 'option' opts")
+    out.append("}")
+    for name in subcmds:
+        child = model["subcommands"][name]
+        out.extend(_render_zsh_flags_fn(name, child))
+        for child_name in sorted(child["subcommands"]):
+            out.extend(_render_zsh_flags_fn(f"{name}_{child_name}", child["subcommands"][child_name]))
+    out.extend([
+        "",
+        f"{fn}() {{",
+        "  local -a cmds",
+        "  cmds=(" + _zsh_describe_items(subcmds, helps) + ")",
+        "  if (( CURRENT == 2 )); then",
+        "    _describe -t commands 'command' cmds",
+        f"    {root_fn}",
+        "    return",
+        "  fi",
+        '  local cmd="${words[2]}"',
+        "  case \"$cmd\" in",
+    ])
+    for name in subcmds:
+        out.extend(_render_zsh_dispatch_arm(name, model["subcommands"][name]))
+    out.extend([
+        "    *)",
+        f"      {root_fn}",
+        "      ;;",
+        "  esac",
+        "}",
+        f'if [ "$funcstack[1]" = "{fn}" ]; then',
+        f"  {fn} \"$@\"",
+        "else",
+        f"  compdef {fn} {prog}",
+        "fi",
+        "",
+    ])
+    return "\n".join(out)
+
+
+def _render_zsh_flags_fn(name: str, node: dict) -> list[str]:
+    """Emit one command's zsh flag-completion helper (flags + argument choices)."""
+    fn = _zsh_flags_fn(name)
+    tag = name.replace("_", "-")
+    flag_names = [n for f in node["flags"] for n in f["names"]]
+    choice_arms = [
+        (list(f["names"]), f["choices"])
+        for f in node["flags"]
+        if f["takes_value"] and f["choices"]
+    ]
+    out = [f"{fn}() {{"]
+    if choice_arms:
+        out.append('  case "${words[CURRENT-1]}" in')
+        for names, choices in choice_arms:
+            out.append(f"    {'|'.join(_sq(n) for n in names)})")
+            out.append(
+                "      _values " + _sq(f"{tag} value") + " " + " ".join(_sq(c) for c in choices)
+            )
+            out.append("      return")
+            out.append("      ;;")
+        out.append("  esac")
+    out.append("  local -a opts")
+    out.append("  opts=(" + " ".join(_sq(w) for w in flag_names) + ")")
+    out.append(f"  _describe -t {tag}-options 'option' opts")
+    out.append("}")
+    return out
+
+
+def _render_zsh_dispatch_arm(name: str, node: dict) -> list[str]:
+    """Emit the dispatcher case arm for one top-level command."""
+    fn = _zsh_flags_fn(name)
+    tag = name.replace("_", "-")
+    subcmds = sorted(node["subcommands"])
+    out = [f"    {name})"]
+    if subcmds:
+        out.append("      if (( CURRENT == 3 )); then")
+        out.append("        local -a acts")
+        out.append("        acts=(" + _zsh_describe_items(subcmds) + ")")
+        out.append(f"        _describe -t {tag}-actions 'action' acts")
+        out.append("      fi")
+        for child_name in subcmds:
+            child_fn = _zsh_flags_fn(f"{name}_{child_name}")
+            out.append(
+                f'      if (( CURRENT >= 4 )) && [[ "${{words[3]}}" == {child_name} ]]; then'
+            )
+            out.append(f"        {child_fn}")
+            out.append("        return")
+            out.append("      fi")
+    pos = node["positionals"]
+    if not subcmds and pos and pos[0]["choices"]:
+        out.append("      if (( CURRENT == 3 )); then")
+        out.append("        local -a vals")
+        out.append("        vals=(" + _zsh_describe_items(pos[0]["choices"]) + ")")
+        out.append(f"        _describe -t {tag}-values 'value' vals")
+        out.append("      fi")
+    out.append(f"      {fn}")
+    out.append("      ;;")
+    return out
+
+
+def _render_fish_completion(prog: str, model: dict) -> str:
+    """Render a static fish completion script for the parsed CLI tree."""
+    out: list[str] = [
+        f"# {prog} fish completion — generated by `{prog} completion fish`; do not edit.",
+        "# Install into ~/.config/fish/completions/<prog>.fish.",
+        f"complete -c {prog} -f",
+    ]
+
+    def _emit_flags(node: dict, cond: str) -> None:
+        for flag in node["flags"]:
+            takes = flag["takes_value"]
+            for opt in flag["names"]:
+                if opt.startswith("--"):
+                    line = f"complete -c {prog} -l {opt[2:]}"
+                elif opt.startswith("-") and len(opt) == 2:
+                    line = f"complete -c {prog} -s {opt[1:]}"
+                else:
+                    continue
+                if cond:
+                    line += f" -n {cond}"
+                if takes:
+                    line += " -r"
+                if takes and flag["choices"]:
+                    line += f" -a {_fish_candidates(flag['choices'])}"
+                if flag["help"]:
+                    line += f" -d {_fish_sq(flag['help'])}"
+                out.append(line)
+
+    def _emit_subcmds(node: dict, path: list[str]) -> None:
+        subcmds = sorted(node["subcommands"])
+        if not subcmds:
+            pos = node["positionals"]
+            if pos and pos[0]["choices"] and len(path) >= 1:
+                cond = _fish_cond(path, *pos[0]["choices"])
+                out.append(
+                    f"complete -c {prog} -n {_fish_sq(cond)} -a {_fish_candidates(pos[0]['choices'])}"
+                )
+            return
+        parent_cond = _fish_cond(path, *subcmds) if path else "__fish_use_subcommand"
+        for name in subcmds:
+            child = node["subcommands"][name]
+            help_text = str(child.get("help") or "")
+            line = f"complete -c {prog} -n {_fish_sq(parent_cond)} -a {name}"
+            if help_text:
+                line += f" -d {_fish_sq(help_text)}"
+            out.append(line)
+        for name in subcmds:
+            child = node["subcommands"][name]
+            child_path = path + [name]
+            sub_names = sorted(child["subcommands"])
+            child_cond = _fish_cond(child_path, *sub_names) if sub_names else _fish_cond(child_path)
+            _emit_flags(child, _fish_sq(child_cond))
+            _emit_subcmds(child, child_path)
+
+    _emit_flags(model, "")
+    _emit_subcmds(model, [])
+    out.append("")
+    return "\n".join(out)
+
+
+def _completion_script(shell: str, prog: str = "sec-audit") -> str:
+    """Generate the static completion script for ``shell`` from the live parser."""
+    model = _completion_model(build_parser())
+    if shell == "bash":
+        return _render_bash_completion(prog, model)
+    if shell == "zsh":
+        return _render_zsh_completion(prog, model)
+    if shell == "fish":
+        return _render_fish_completion(prog, model)
+    raise ValueError(f"unsupported completion shell: {shell}")
+
+
+def _emit_completion_script(shell: str) -> int:
+    """Print a completion script to stdout; never touches config or stages."""
+    try:
+        script = _completion_script(shell)
+    except ValueError as exc:
+        C.die(str(exc))
+        return 2  # pragma: no cover - C.die raises
+    sys.stdout.write(script)
+    return 0
 
 
 def _validate_cli_args(args) -> None:
@@ -1400,6 +1798,11 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
 def main(argv=None) -> int:
     C.configure_tmp_dir()
     args = build_parser().parse_args(argv)
+    if getattr(args, "cmd", None) == "completion":
+        # Pure parser-tree introspection: no configuration load, no stage
+        # import, and no apks/ discovery, so a completion script can be
+        # generated in any shell-init context regardless of machine state.
+        return _emit_completion_script(args.shell)
     log_fmt_arg = getattr(args, "log_format", None)
     prev_log_fmt = C.set_log_format(log_fmt_arg) if log_fmt_arg is not None else None
     prev_verbosity = C.get_verbosity()

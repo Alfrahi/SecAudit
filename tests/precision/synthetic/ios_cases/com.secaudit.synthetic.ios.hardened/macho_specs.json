@@ -1,0 +1,41 @@
+{
+  "Payload/HardenedApp.app/HardenedApp": {
+    "pie": true,
+    "cryptid": 0,
+    "entitlements": {
+      "get-task-allow": false,
+      "aps-environment": "production"
+    },
+    "symbols": [
+      "_objc_msgSend",
+      "_objc_release",
+      "___stack_chk_fail"
+    ],
+    "objc_selectors": [
+      "application:didFinishLaunchingWithOptions:",
+      "userContentController:didReceiveScriptMessage:",
+      "webView:didFinishNavigation:"
+    ],
+    "cstrings": [
+      "https://api.hardened.test/v2/session",
+      "http://www.apple.com/itunes",
+      "http://127.0.0.1:8443/localrpc",
+      "http://localhost:9090/debug",
+      "SELECT * FROM sessions WHERE device_id = ?",
+      "AES/GCM/NoPadding",
+      "apiKey=PLACEHOLDER_EXAMPLE_VALUE"
+    ]
+  },
+  "Payload/HardenedApp.app/Frameworks/Helper.framework/Helper": {
+    "pie": true,
+    "cryptid": 0,
+    "symbols": [
+      "_objc_msgSend",
+      "_objc_release",
+      "___stack_chk_fail"
+    ],
+    "cstrings": [
+      "https://helper.hardened.test/v1"
+    ]
+  }
+}

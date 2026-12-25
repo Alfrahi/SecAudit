@@ -1,0 +1,296 @@
+{
+  "package": "com.secaudit.synthetic.ios.exception",
+  "notes": "Mixed iOS IPA covering ATS exception-domain positives and hard negatives, wildcard Keychain groups, code-signature/provisioning divergence, sysctl-only anti-debug, custom trust-challenge handling, cleartext WebSocket endpoints, and benign-host/loopback/parameterized-SQL/__cstring hard negatives.",
+  "rules": {
+    "IOS-ENT-APP-GROUPS": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-ENT-ASSOCIATED-DOMAINS": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-ENT-DEBUGGABLE": {
+      "expected": "fire",
+      "severity": [
+        "high"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Code-signature entitlements set get-task-allow=true while the provisioning profile grants false."
+    },
+    "IOS-ENT-DEV-APS": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-ENT-ICLOUD": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-ENT-KEYCHAIN-GROUPS": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Provisioning profile declares a wildcard keychain-access-groups entry (SYNTHTEAM.*)."
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+      "expected": "fire",
+      "severity": [
+        "high"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Provisioning profile disables the App Sandbox with com.apple.security.app-sandbox=false."
+    },
+    "IOS-ENT-PROFILE-MISMATCH": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "get-task-allow diverges between code-signature entitlements and the provisioning profile, and keychain/app-sandbox grants exist only in the profile."
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "potential"
+      ],
+      "reason": "Binary imports sysctl without any strong anti-debug indicator (sysctl-only classification)."
+    },
+    "IOS-MACHO-BANNED-STRING-IMPORT": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-CLEARTEXT": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "likely"
+      ],
+      "reason": "__cstring contains a non-loopback cleartext ws:// socket endpoint; the apple.com and loopback http:// literals stay excluded."
+    },
+    "IOS-MACHO-COMMAND-EXEC-IMPORT": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-DYNAMIC-LOADER-IMPORT": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-ENCRYPTED": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-NO-ARC": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-NO-CANARY": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-NO-PIE": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-NSUSERDEFAULTS": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-PASTEBOARD": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-SECRET": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-SQL-INJECTION": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "potential"
+      ],
+      "reason": "Binary implements the connection:willSendRequestForAuthenticationChallenge: custom trust-handler selector."
+    },
+    "IOS-MACHO-UIWEBVIEW": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "potential"
+      ],
+      "reason": "Only a __cstring UIWebView reference exists (no class/symbol), so confidence stays potential."
+    },
+    "IOS-MACHO-UNENCRYPTED": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Main Mach-O carries LC_ENCRYPTION_INFO with cryptid=0."
+    },
+    "IOS-MACHO-WEAK-CRYPTO-IMPORT": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-PLIST-APP-EXTENSION": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Embedded keyboard .appex declares com.apple.keyboard-service (with RequestsOpenAccess=false, so the open-access rule stays silent)."
+    },
+    "IOS-PLIST-ATS-ARBITRARY-LOADS": {
+      "expected": "fire",
+      "severity": [
+        "high"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "NSExceptionDomains allow insecure HTTP loads for legacy.exception.test and partner.exception.test while the hardened secure.exception.test domain stays excluded."
+    },
+    "IOS-PLIST-ATS-WEAK-TLS": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "legacy.exception.test pins TLSv1.0 and disables forward secrecy."
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-PLIST-FILE-SHARING": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "LSSupportsOpeningDocumentsInPlace and UISupportsDocumentBrowser are enabled (UIFileSharingEnabled explicitly false)."
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+      "expected": "fire",
+      "severity": [
+        "low"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Always-location usage description elevates the severity to low."
+    },
+    "IOS-PLIST-QUERY-SCHEMES": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "55 queried schemes exceed the >50 escalation to medium severity."
+    },
+    "IOS-PLIST-URL-SCHEMES": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "A benign custom scheme with no auth/payment keyword stays at informational severity."
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "PrivacyInfo.xcprivacy declares the UserDefaults Required Reasons API with a reason code."
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+      "expected": "silent",
+      "reason": "No triggering configuration for this rule is present in com.secaudit.synthetic.ios.exception."
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+      "expected": "fire",
+      "severity": [
+        "medium"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Cleartext http:// tracking domain plus a linked collected data type escalate tracking to medium without NSPrivacyTracking=true."
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "www/cordova_plugins.js lists native bridge plugin identifiers."
+    }
+  }
+}

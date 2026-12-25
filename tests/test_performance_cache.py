@@ -174,6 +174,96 @@ class TestWorkIndexResolution(unittest.TestCase):
         with mock.patch.object(Path, "iterdir", side_effect=AssertionError("must resolve via index")):
             self.assertEqual(C.workdir_for(apk, cfg=self.cfg), self.work / "com.example.discovered")
 
+    def test_workdir_for_backfills_index_from_inventory_fallback_resolution(self):
+        # Step-2 fallback: the stem dir's inventory names the package, the
+        # package dir agrees with that package, and no apk.path marker exists
+        # yet (the index is absent).  The resolution must be written back into
+        # work/index.json so the next lookup - once a stage has created the
+        # marker - is O(1) instead of rescanning work/.
+        apk = _make_fake_apk(self.root / "relocate.apk")
+        stem_dir = self.work / "relocate"
+        stem_dir.mkdir()
+        C.write_json(stem_dir / "inventory.json", {"package": "com.example.relocated"})
+        pkg_dir = self.work / "com.example.relocated"
+        pkg_dir.mkdir()
+        C.write_json(pkg_dir / "inventory.json", {"package": "com.example.relocated"})
+
+        self.assertEqual(C.workdir_for(apk, cfg=self.cfg), pkg_dir)
+        self.assertEqual(
+            C.load_work_index(self.work).get(str(apk.resolve())),
+            "com.example.relocated",
+        )
+
+        # A stage then creates the verified marker; the follow-up lookup must
+        # hit the index without scanning the work tree.
+        (pkg_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        with mock.patch.object(Path, "iterdir", side_effect=AssertionError("must resolve via index")):
+            self.assertEqual(C.workdir_for(apk, cfg=self.cfg), pkg_dir)
+
+    def test_workdir_for_backfill_requires_verified_ownership(self):
+        # A package dir that does not corroborate the stem inventory's claim
+        # (different package, no marker) is still resolved, but never written
+        # into the shared index as this APK's mapping.
+        apk = _make_fake_apk(self.root / "unclaimed.apk")
+        stem_dir = self.work / "unclaimed"
+        stem_dir.mkdir()
+        C.write_json(stem_dir / "inventory.json", {"package": "com.example.claimed"})
+        pkg_dir = self.work / "com.example.claimed"
+        pkg_dir.mkdir()
+        C.write_json(pkg_dir / "inventory.json", {"package": "com.example.other"})
+
+        self.assertEqual(C.workdir_for(apk, cfg=self.cfg), pkg_dir)
+        self.assertNotIn(str(apk.resolve()), C.load_work_index(self.work))
+
+    def test_workdir_for_backfills_index_from_full_scan_fallback(self):
+        # Step-3 fallback: a directory whose own inventory names a package
+        # that slugifies to this APK's stem.  The resolution is indexed so
+        # subsequent calls skip the full-work/ scan.
+        apk = _make_fake_apk(self.root / "scanmeet.apk")
+        app_dir = self.work / "scanmeet"
+        app_dir.mkdir()
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.scanmeet"})
+
+        self.assertEqual(C.workdir_for(apk, cfg=self.cfg), app_dir)
+        self.assertEqual(
+            C.load_work_index(self.work).get(str(apk.resolve())),
+            "scanmeet",
+        )
+
+        (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        with mock.patch.object(Path, "iterdir", side_effect=AssertionError("must resolve via index")):
+            self.assertEqual(C.workdir_for(apk, cfg=self.cfg), app_dir)
+
+    def test_workdir_for_update_index_false_skips_fallback_backfill(self):
+        apk = _make_fake_apk(self.root / "noindex.apk")
+        app_dir = self.work / "noindex"
+        app_dir.mkdir()
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.noindex"})
+
+        self.assertEqual(C.workdir_for(apk, cfg=self.cfg, update_index=False), app_dir)
+        self.assertEqual(C.load_work_index(self.work), {})
+
+    def test_workdir_for_walks_the_work_tree_once_per_fallback(self):
+        # Every fallback step shares a single cached directory listing: one
+        # iterdir call per workdir_for call, regardless of how far the
+        # fallback has to walk.
+        apk = _make_fake_apk(self.root / "singlewalk.apk")
+        app_dir = self.work / "singlewalk"
+        app_dir.mkdir()
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.singlewalk"})
+
+        orig_iterdir = Path.iterdir
+        calls = {"n": 0}
+
+        def counting_iterdir(path_self):
+            if path_self == self.work:
+                calls["n"] += 1
+            return orig_iterdir(path_self)
+
+        with mock.patch.object(Path, "iterdir", counting_iterdir):
+            self.assertEqual(C.workdir_for(apk, cfg=self.cfg), app_dir)
+        self.assertEqual(calls["n"], 1)
+
 
 class TestStaticArtefactCache(unittest.TestCase):
     """Verify content-addressed cache hits, invalidation, LRU eviction, and clean integration."""

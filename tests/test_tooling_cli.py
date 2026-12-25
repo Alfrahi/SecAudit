@@ -6,6 +6,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -1244,3 +1245,155 @@ class TestCoverageProfileFlag(unittest.TestCase):
             self.assertIsNotNone(profile)
             self.assertEqual(profile["name"], "android_static")
             self.assertEqual(profile["required"], ["inventory", "static", "sbom"])
+
+
+class TestShellCompletions(unittest.TestCase):
+    """Static shell completion scripts generated from the live parser tree.
+
+    The scripts must stay derived from ``build_parser()`` — every subcommand,
+    option, and choice asserted here is walked from the parser independently,
+    so the generated completions can never drift from the real CLI surface.
+    """
+
+    def _parser_words(self, parser: argparse.ArgumentParser) -> set[str]:
+        """Every subcommand name, option string, and choice in the parser tree."""
+        words: set[str] = set()
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for name, child in action.choices.items():
+                    words.add(str(name))
+                    words |= self._parser_words(child)
+            else:
+                words.update(action.option_strings)
+                if action.choices:
+                    words.update(str(c) for c in action.choices)
+        return words
+
+    def test_completion_cli_prints_script_without_config_or_targets(self):
+        # The command must be pure parser introspection: no config load, no
+        # apks/ discovery, and no stage import may sit on its path.
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out), \
+             mock.patch.object(C, "load_config", side_effect=AssertionError("config load")), \
+             mock.patch.object(A, "targets", side_effect=AssertionError("apks discovery")):
+            rc = A.main(["--quiet", "completion", "bash"])
+        self.assertEqual(rc, 0)
+        script = out.getvalue()
+        self.assertIn("# sec-audit bash completion", script)
+        self.assertIn("complete -F _sec_audit -o default sec-audit", script)
+
+    def test_completion_rejects_unknown_shell(self):
+        with self.assertRaises(SystemExit) as ctx:
+            A.build_parser().parse_args(["completion", "powershell"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_every_parser_word_appears_in_each_script(self):
+        words = self._parser_words(A.build_parser())
+        self.assertIn("completion", words)
+        self.assertIn("zap", words)
+        scripts = {shell: A._completion_script(shell) for shell in ("bash", "zsh", "fish")}
+        for shell, script in scripts.items():
+            with self.subTest(shell=shell):
+                for word in sorted(words):
+                    if shell == "fish":
+                        if word.startswith("--"):
+                            self.assertIn(f"-l {word[2:]}", script, word)
+                        elif word.startswith("-") and len(word) == 2:
+                            self.assertIn(f"-s {word[1:]}", script, word)
+                        else:
+                            self.assertIn(word, script, word)
+                    else:
+                        self.assertIn(word, script, word)
+
+    def test_bash_script_is_valid_and_functional(self):
+        script = A._completion_script("bash")
+        self.assertTrue(script.endswith("complete -F _sec_audit -o default sec-audit\n"))
+        with tempfile.TemporaryDirectory() as td:
+            comp = Path(td) / "comp.bash"
+            comp.write_text(script, encoding="utf-8")
+            driver = Path(td) / "driver.sh"
+            driver.write_text(
+                f"source '{comp}'\n"
+                "check() {\n"
+                "  local expected=\"$1\"; shift\n"
+                "  local -a words=(\"$@\")\n"
+                "  COMPREPLY=()\n"
+                "  COMP_WORDS=(\"${words[@]}\")\n"
+                "  COMP_CWORD=$(( ${#words[@]} - 1 ))\n"
+                "  _sec_audit\n"
+                "  case \"${COMPREPLY[*]}\" in\n"
+                "    *\"$expected\"*) echo OK ;;\n"
+                "    *) echo \"MISS:$expected:${COMPREPLY[*]}\" ;;\n"
+                "  esac\n"
+                "}\n"
+                'check static "sec-audit" ""\n'
+                'check "auto" "sec-audit" "static" "--platform" ""\n'
+                'check status "sec-audit" "mobsf" ""\n'
+                'check fish "sec-audit" "completion" ""\n'
+                'check "--unpin" "sec-audit" "dynamic" "--"\n'
+                'check "--out" "sec-audit" "zap" "export" "--"\n',
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["bash", str(driver)], capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertNotIn("MISS:", proc.stdout, proc.stdout)
+            self.assertEqual(proc.stdout.count("OK"), 6, proc.stdout)
+
+    def test_zsh_script_structure_and_fallback_registration(self):
+        script = A._completion_script("zsh")
+        self.assertTrue(script.startswith("#compdef sec-audit\n"))
+        # Nested leaf commands carry their own flag helpers, and the script
+        # registers itself both via fpath autoloading and direct sourcing.
+        self.assertIn("_sec_audit_flags_zap_export", script)
+        self.assertIn("_sec_audit_flags_mobsf_start", script)
+        self.assertIn('if [ "$funcstack[1]" = "_sec_audit" ]; then', script)
+        self.assertIn("compdef _sec_audit sec-audit", script)
+        self.assertIn("_describe -t commands 'command' cmds", script)
+        self.assertIn("_values", script)
+        zsh = shutil.which("zsh")
+        if zsh:
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "comp.zsh"
+                p.write_text(script, encoding="utf-8")
+                proc = subprocess.run([zsh, "-n", str(p)], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_fish_script_structure_and_single_argument_candidates(self):
+        script = A._completion_script("fish")
+        self.assertIn("complete -c sec-audit -f", script)
+        # Candidate lists are one quoted argument (fish -a takes a single
+        # space-separated list), not one quoted token per candidate.
+        self.assertIn("-a 'auto android ios'", script)
+        self.assertIn("-a 'bash zsh fish'", script)
+        self.assertIn("-a 'mobsf zap'", script)
+        # Nested subcommands are emitted per name with their own description.
+        self.assertIn(" -a start -d 'create/start the local MobSF container'", script)
+        self.assertIn(" -a export -d 'export passive alerts to JSON'", script)
+        self.assertIn("-n '__fish_use_subcommand'", script)
+        # Depth-2 leaf flags are scoped by a condition naming both the parent
+        # and the child command; assert the scoping exists without pinning the
+        # inner-quote escaping style.
+        self.assertTrue(
+            any(
+                "-n" in line and "zap" in line and "export" in line
+                for line in script.splitlines()
+            ),
+            "expected zap-export nested scoping conditions",
+        )
+        fish = shutil.which("fish")
+        if fish:
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "comp.fish"
+                p.write_text(script, encoding="utf-8")
+                proc = subprocess.run([fish, "-n", str(p)], capture_output=True, text=True)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_completion_script_header_carries_generation_note(self):
+        for shell in ("bash", "zsh", "fish"):
+            with self.subTest(shell=shell):
+                script = A._completion_script(shell)
+                header = "\n".join(script.splitlines()[:2])
+                self.assertIn("sec-audit completion", header)
+                self.assertIn("do not edit", header)

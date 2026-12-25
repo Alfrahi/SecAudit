@@ -1,0 +1,188 @@
+{
+  "package": "com.secaudit.synthetic.ios.hardened",
+  "notes": "Hard-negative iOS IPA control: secure ATS exception domains, explicitly disabled document sharing, WKWebView-only delegates, benign-host/loopback/parameterized-SQL/placeholder-credential __cstring literals, identical provisioning and code-signature entitlements, and an unencrypted framework slice that must not produce a FairPlay finding.",
+  "rules": {
+    "IOS-ENT-APP-GROUPS": {
+      "expected": "silent",
+      "reason": "No App Groups entitlement is declared."
+    },
+    "IOS-ENT-ASSOCIATED-DOMAINS": {
+      "expected": "silent",
+      "reason": "No associated-domains entitlement is declared."
+    },
+    "IOS-ENT-DEBUGGABLE": {
+      "expected": "silent",
+      "reason": "get-task-allow is false in both the provisioning profile and the code-signature entitlements."
+    },
+    "IOS-ENT-DEV-APS": {
+      "expected": "silent",
+      "reason": "aps-environment is production in both entitlement sources."
+    },
+    "IOS-ENT-ICLOUD": {
+      "expected": "silent",
+      "reason": "No iCloud container or key-value store entitlement is declared."
+    },
+    "IOS-ENT-KEYCHAIN-GROUPS": {
+      "expected": "silent",
+      "reason": "No keychain-access-groups entitlement is declared."
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+      "expected": "silent",
+      "reason": "No sandbox-weakening or library-validation bypass entitlement is declared."
+    },
+    "IOS-ENT-PROFILE-MISMATCH": {
+      "expected": "silent",
+      "reason": "The provisioning profile and code-signature entitlement dictionaries are identical, so no divergence exists."
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+      "expected": "silent",
+      "reason": "No allowsAnyHTTPSCertificate selector or literal exists."
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+      "expected": "silent",
+      "reason": "No ptrace/sysctl import or PT_DENY_ATTACH/P_TRACED literal exists."
+    },
+    "IOS-MACHO-BANNED-STRING-IMPORT": {
+      "expected": "silent",
+      "reason": "No unbounded C string API import exists."
+    },
+    "IOS-MACHO-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "__cstring only carries an https endpoint plus http URLs to the benign apple.com host and to loopback origins, all of which the scanner excludes."
+    },
+    "IOS-MACHO-COMMAND-EXEC-IMPORT": {
+      "expected": "silent",
+      "reason": "No system/popen import exists."
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+      "expected": "silent",
+      "reason": "No CommonCrypto CCCrypt* API is imported."
+    },
+    "IOS-MACHO-CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "No ECB cipher-mode literal or symbol is referenced (AES/GCM is not an ECB indicator)."
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+      "expected": "silent",
+      "reason": "No UIInputViewController or extension-point policy selector exists."
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+      "expected": "silent",
+      "reason": "No UIDocumentPickerViewController reference exists."
+    },
+    "IOS-MACHO-DYNAMIC-LOADER-IMPORT": {
+      "expected": "silent",
+      "reason": "No dlopen/dlsym import exists."
+    },
+    "IOS-MACHO-ENCRYPTED": {
+      "expected": "silent",
+      "reason": "The embedded framework slice (bundle_role != app) reports cryptid=0, so neither FairPlay rule fires for it."
+    },
+    "IOS-MACHO-NO-ARC": {
+      "expected": "silent",
+      "reason": "The import table references _objc_release."
+    },
+    "IOS-MACHO-NO-CANARY": {
+      "expected": "silent",
+      "reason": "The import table references ___stack_chk_fail."
+    },
+    "IOS-MACHO-NO-PIE": {
+      "expected": "silent",
+      "reason": "The main binary header carries MH_PIE."
+    },
+    "IOS-MACHO-NSUSERDEFAULTS": {
+      "expected": "silent",
+      "reason": "No NSUserDefaults API reference exists."
+    },
+    "IOS-MACHO-PASTEBOARD": {
+      "expected": "silent",
+      "reason": "No UIPasteboard API reference exists."
+    },
+    "IOS-MACHO-SECRET": {
+      "expected": "silent",
+      "reason": "The only credential-shaped assignment carries placeholder/example markers and is skipped before classification."
+    },
+    "IOS-MACHO-SQL-INJECTION": {
+      "expected": "silent",
+      "reason": "The SELECT statement uses a bound '?' parameter with no printf-style specifier."
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+      "expected": "silent",
+      "reason": "No SecTrust* import and no custom authentication-challenge selector exists."
+    },
+    "IOS-MACHO-UIWEBVIEW": {
+      "expected": "silent",
+      "reason": "Only modern WKWebView delegate selectors are referenced; no UIWebView class, symbol, or string exists."
+    },
+    "IOS-MACHO-UNENCRYPTED": {
+      "expected": "fire",
+      "severity": [
+        "info"
+      ],
+      "confidence": [
+        "confirmed"
+      ],
+      "reason": "Main Mach-O carries LC_ENCRYPTION_INFO with cryptid=0; the unencrypted main binary of an app bundle is always reported."
+    },
+    "IOS-MACHO-WEAK-CRYPTO-IMPORT": {
+      "expected": "silent",
+      "reason": "No CC_MD5/CC_SHA1 import exists."
+    },
+    "IOS-PLIST-APP-EXTENSION": {
+      "expected": "silent",
+      "reason": "No PlugIns/*.appex extension is embedded."
+    },
+    "IOS-PLIST-ATS-ARBITRARY-LOADS": {
+      "expected": "silent",
+      "reason": "The single NSExceptionDomains entry only permits TLSv1.2+ with forward secrecy and keeps insecure loads disabled, so no ATS weakening is declared."
+    },
+    "IOS-PLIST-ATS-WEAK-TLS": {
+      "expected": "silent",
+      "reason": "No exception domain pins a deprecated TLS version or disables forward secrecy."
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+      "expected": "silent",
+      "reason": "UIApplicationExitsOnSuspend=true disables background UI snapshotting."
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+      "expected": "silent",
+      "reason": "No CFBundleDocumentTypes or UTExportedTypeDeclarations are declared."
+    },
+    "IOS-PLIST-FILE-SHARING": {
+      "expected": "silent",
+      "reason": "UIFileSharingEnabled, LSSupportsOpeningDocumentsInPlace, and UISupportsDocumentBrowser are all explicitly false."
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+      "expected": "silent",
+      "reason": "No keyboard extension is embedded."
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+      "expected": "silent",
+      "reason": "No NS*UsageDescription key is declared."
+    },
+    "IOS-PLIST-QUERY-SCHEMES": {
+      "expected": "silent",
+      "reason": "No LSApplicationQueriesSchemes list is declared."
+    },
+    "IOS-PLIST-URL-SCHEMES": {
+      "expected": "silent",
+      "reason": "No CFBundleURLTypes entry is declared."
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+      "expected": "silent",
+      "reason": "NSPrivacyAccessedAPITypes is empty."
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+      "expected": "silent",
+      "reason": "A PrivacyInfo.xcprivacy manifest is present at the root of the main .app bundle."
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+      "expected": "silent",
+      "reason": "NSPrivacyTracking is false, no tracking domains are declared, and the collected data type carries neither tracking nor linked flags."
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+      "expected": "silent",
+      "reason": "No Capacitor/Cordova bridge configuration or plugin manifest is bundled."
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "Payload/ExceptionApp.app/ExceptionApp": {
+    "pie": true,
+    "cryptid": 0,
+    "entitlements": {
+      "get-task-allow": true,
+      "aps-environment": "production"
+    },
+    "symbols": [
+      "_objc_msgSend",
+      "_objc_release",
+      "___stack_chk_fail",
+      "_sysctl"
+    ],
+    "objc_selectors": [
+      "connection:willSendRequestForAuthenticationChallenge:",
+      "application:openURL:options:completionHandler:"
+    ],
+    "cstrings": [
+      "https://api.exception.test/v1/session",
+      "ws://socket.exception.test/live",
+      "http://www.apple.com/library/pricelist",
+      "http://127.0.0.1:9091/health",
+      "UIWebView compatibility shim (removed in iOS 12)",
+      "SELECT name FROM users WHERE id = ?",
+      "AES/GCM/NoPadding"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+0‚<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Entitlements</key>
+	<dict>
+		<key>aps-environment</key>
+		<string>production</string>
+		<key>com.apple.security.app-sandbox</key>
+		<false/>
+		<key>get-task-allow</key>
+		<false/>
+		<key>keychain-access-groups</key>
+		<array>
+			<string>SYNTHTEAM.com.secaudit.ios.exception</string>
+			<string>SYNTHTEAM.*</string>
+		</array>
+	</dict>
+</dict>
+</plist>
