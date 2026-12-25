@@ -2689,6 +2689,62 @@ class TestFridaServerPushLogRedaction(unittest.TestCase):
         self.assertNotIn(token, push_warns[0])
 
 
+class TestDeviceFailureMessageRedaction(unittest.TestCase):
+    """adb failure messages are built from masked tool output.
+
+    The wrapper masks captured output by default; these belt-and-braces pins
+    keep the device layer's exception/warning constructions masked even when
+    a caller opts out of the boundary masking.
+    """
+
+    TOKEN = "ghp_" + "F" * 30
+
+    def test_adb_check_failure_exception_is_masked(self):
+        proc = CompletedProcess(["adb"], 1, "",
+                                f"adb: error: credential {self.TOKEN}")
+        with mock.patch.object(DEV.C, "run", return_value=proc):
+            with self.assertRaises(C.StageUnavailable) as ctx:
+                DEV.adb("devices", check=True)
+        self.assertIn("[REDACTED]", str(ctx.exception))
+        self.assertNotIn(self.TOKEN, str(ctx.exception))
+
+    def test_emulator_probe_failure_exception_is_masked(self):
+        proc = CompletedProcess(["adb"], 1, "",
+                                f"adb devices failed: credential {self.TOKEN}")
+        with mock.patch.object(DEV, "adb", return_value=proc):
+            with self.assertRaises(C.StageUnavailable) as ctx:
+                DEV._raw_emulator_serial(set())
+        self.assertIn("[REDACTED]", str(ctx.exception))
+        self.assertNotIn(self.TOKEN, str(ctx.exception))
+
+    def test_uninstall_failure_warning_is_masked(self):
+        proc = CompletedProcess(["adb"], 1, "",
+                                f"Failure not installed for: {self.TOKEN}")
+        warns: list[str] = []
+        with mock.patch.object(DEV, "adb", return_value=proc), \
+             mock.patch.object(C, "warn", side_effect=warns.append):
+            ok = DEV.uninstall("emulator-5554", "com.example.app")
+        self.assertFalse(ok)
+        self.assertTrue(warns)
+        self.assertIn("[REDACTED]", warns[0])
+        self.assertNotIn(self.TOKEN, warns[0])
+
+    def test_install_failure_warning_is_masked(self):
+        proc = CompletedProcess(
+            ["adb"], 1, "Performing Streamed Install\n",
+            f"adb: failed to install: token {self.TOKEN}\n")
+        warns: list[str] = []
+        with mock.patch.object(DEV, "adb", return_value=proc), \
+             mock.patch.object(C, "warn", side_effect=warns.append):
+            ok = DEV.install("emulator-5554", Path("/tmp/app.apk"))
+        self.assertFalse(ok)
+        self.assertTrue(warns)
+        self.assertIn("[REDACTED]", warns[0])
+        self.assertNotIn(self.TOKEN, warns[0])
+        # The actionable, non-secret part of the tool output survives.
+        self.assertIn("Performing Streamed Install", warns[0])
+
+
 class TestCustomHookConfinement(unittest.TestCase):
     """Operator-supplied hooks are confined, hashed, and device-side only.
 

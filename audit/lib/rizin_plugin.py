@@ -630,6 +630,10 @@ def _run_rizin_on_so(
             abort_on_stdout_overflow=True,
             annotate_truncation=False,
             on_kill=_cleanup_container if container_name else None,
+            # rizin's symbol/import JSON on stdout is parsed below, so the
+            # capture must stay byte-exact (masking opt-out; consumed values
+            # are redacted where they are rendered).
+            redact_output=False,
         )
     except OSError as exc:
         raise RizinStageError(

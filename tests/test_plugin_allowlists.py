@@ -282,6 +282,9 @@ class TestPluginAllowlists(unittest.TestCase):
             proc.stdout = io.BytesIO(outputs.get(subcmd, "").encode("utf-8"))
             proc.stderr = io.BytesIO(b"")
             proc.wait.return_value = 0
+            # A real Popen exposes its exit status once wait() returns; the
+            # wrapper reads it from the attribute, so the fake must too.
+            proc.returncode = 0
             return proc
 
         with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \

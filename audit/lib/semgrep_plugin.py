@@ -215,7 +215,11 @@ def _run_semgrep(cmd: list[str], *, timeout: int,
     as an oversize run instead of silently parsing half a payload.  Only a
     genuine deadline overrun maps to exit 124.
     """
-    res = C.run_bounded(cmd, timeout=timeout, max_output_bytes=max_output_bytes)
+    # Semgrep's --json findings on stdout are parsed by the adapter, so the
+    # capture must stay byte-exact (masking opt-out; parsed findings are
+    # redacted through the canonical schema at load/render).
+    res = C.run_bounded(cmd, timeout=timeout, max_output_bytes=max_output_bytes,
+                        redact_output=False)
     if res.timed_out:
         msg = f"timeout after {timeout}s"
         err_tail = (res.stderr or "").strip()

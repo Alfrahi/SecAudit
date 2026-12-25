@@ -508,6 +508,9 @@ def _engine_version(cmd: list[str], *, cfg: C.Config) -> str:
             timeout=_ENGINE_VERSION_TIMEOUT_SEC,
             env=_sanitized_env(cfg),
             max_output_bytes=8192,
+            # Version banners are recorded verbatim in tool_versions, so the
+            # capture must stay byte-exact (masking opt-out).
+            redact_output=False,
         )
     except Exception:
         return ""
@@ -567,6 +570,10 @@ def _run_tool(cmd: list[str], *, cfg: C.Config, timeout: int, max_bytes: int) ->
             timeout=timeout,
             env=_sanitized_env(cfg),
             max_output_bytes=max_bytes,
+            # The analyzer's capability/import JSON on stdout is parsed by
+            # the caller of this helper, so the capture must stay byte-exact
+            # (masking opt-out; mapped findings are redacted at load/render).
+            redact_output=False,
         )
     except FileNotFoundError as exc:
         raise DeepNativeStageError(

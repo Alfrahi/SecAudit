@@ -439,7 +439,9 @@ def engine_version(binary: str, *, timeout: int = 10) -> str:
     if not binary or binary.startswith("docker:"):
         return ""
     try:
-        proc = C.run([binary, "--version"], timeout=timeout)
+        # Version banner is parsed for the recorded tool_versions, so the
+        # capture must stay byte-exact (masking opt-out).
+        proc = C.run([binary, "--version"], timeout=timeout, redact_output=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     out = (getattr(proc, "stdout", "") or "").strip().splitlines()
@@ -564,6 +566,10 @@ def scan_apk(
             cmd,
             timeout=timeout,
             progress_label="osv-scanner",
+            # --format json output is parsed below, so the capture must stay
+            # byte-exact (masking opt-out; parsed CVE data is redacted again
+            # at report load/render).
+            redact_output=False,
         )
     except subprocess.TimeoutExpired as exc:
         if container_name:

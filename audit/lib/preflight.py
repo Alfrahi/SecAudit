@@ -19,15 +19,20 @@ def detect_tool_version(tool_name: str, path: Path | str, cfg: C.Config | dict |
     try:
         if tool_name == "apktool":
             java = C.java_bin()
-            res = C.run([java, "-jar", str(p), "--version"], timeout=15)
+            # Version banners are parsed for the recorded tool_versions, so
+            # the capture must stay byte-exact (masking opt-out).
+            res = C.run([java, "-jar", str(p), "--version"], timeout=15,
+                        redact_output=False)
             if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip().splitlines()[-1].strip()
         elif tool_name == "jadx":
-            res = C.run([str(p.resolve()), "--version"], timeout=15)
+            res = C.run([str(p.resolve()), "--version"], timeout=15,
+                        redact_output=False)
             if res.returncode == 0 and res.stdout.strip():
                 return res.stdout.strip().splitlines()[-1].strip()
         elif tool_name == "dependency-check":
-            res = C.run([str(p.resolve()), "--version"], timeout=15)
+            res = C.run([str(p.resolve()), "--version"], timeout=15,
+                        redact_output=False)
             m = re.search(r"version\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)", (res.stdout or "") + (res.stderr or ""))
             if m:
                 return m.group(1)

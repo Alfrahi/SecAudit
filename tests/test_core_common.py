@@ -134,6 +134,66 @@ class TestCommon(unittest.TestCase):
             self.assertNotIn("s-secret", out)
             self.assertNotIn("def123", out)
 
+    def test_redact_is_idempotent(self):
+        """Applying the shared redaction to already-redacted text is a no-op.
+
+        Captured subprocess output is masked once at the wrapper boundary and
+        may be masked again by a consumer-side call; the two passes must
+        never compound (no ``[REDACTED][REDACTED]`` or mangled structure).
+        """
+        samples = [
+            'password = "SuperSecretPassword123!"',
+            '{"api_key": "abcdef1234567890abcdef"}',
+            "{'password': 'hunter2hunter2'}",
+            'config: {"access_token": "eyJhbGciOiJIUzI1NiJ9.abc.def"}',
+            '{"client_secret": "abcdef1234567890"}',
+            '  refresh_token: "abcdef1234567890abcdef"',
+            'MOBSF_API_KEY=my_super_secret_mobsf_key',
+            'ZAP_API_KEY = "zap-secret-token"',
+            'NVD_API_KEY: \'nvd-token-123\'',
+            'db_password = "it\'s-secret"',
+            'secret_key = "abc\\"def123"',
+            '{"db_password": "secret_db_pass"}',
+            "password = 'abc\\'def-pass'",
+            r'password = C:\secrets\path123',
+            'token=abc,def123',
+            'api_key: abc;def123',
+            "https://user:secretpw@example.com/path",
+            "https://host.example/path?api_key=abcdef1234567890&x=1",
+            "bearer AbCdEfGh123456+/=",
+            "basic dXNlcjpwYXNzMTIzNDU2Nzg=",
+            "sk_live_abcd1234efgh5678ijkl",
+            "pk_live_abcd1234efgh5678ijkl",
+            "AKIA" + "B" * 16,
+            "AIza" + "D" * 30,
+            "ghp_" + "A" * 36,
+            "github_pat_" + "B" * 22,
+            "xoxb-" + "c" * 18,
+            ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0."
+             "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"),
+            "https://hooks.slack.com/services/T00000000/B00000000/"
+            "XXXXXXXXXXXXXXXXXXXXXXXX",
+            "--nvdApiKey super-secret-nvd-key-value",
+            "--api-key=another-secret-value-123",
+            "-----BEGIN RSA PRIVATE KEY-----\n"
+            "MIIEowIBAAKCAQEAxyz1234567890\n"
+            "-----END RSA PRIVATE KEY-----",
+            'SecretKeySpec("supersecretkeyvalue", "AES")',
+            'editor.putString("password", "secret value here")',
+            'ClipData.newPlainText("label", "secret value here")',
+            '<string name="api_key">abcdef1234567890</string>',
+            # Already-masked forms pass through unchanged.
+            "[REDACTED]",
+            "token=[REDACTED]",
+            'password = "[REDACTED]"',
+            # Benign text is untouched.
+            "no secrets here at all",
+        ]
+        for sample in samples:
+            once = C.redact(sample)
+            self.assertEqual(C.redact(once), once,
+                             f"double redaction changed the text: {sample!r}")
+
     @staticmethod
     def _child_env_report(env) -> dict:
         probe = (
@@ -749,6 +809,103 @@ class TestRunBounded(unittest.TestCase):
     def test_missing_binary_raises_oserror(self):
         with self.assertRaises(FileNotFoundError):
             C.run_bounded(["/nonexistent/secaudit-bounded-tool"], timeout=10)
+
+
+class TestRunOutputRedaction(unittest.TestCase):
+    """Captured output is masked once at the wrapper boundary by default.
+
+    A tool that echoes a credential-shaped string must not leak it through
+    ``CompletedProcess``, ``BoundedResult``, the ``check=True`` timeout
+    exception, or any message built from the capture.  Callers that parse
+    the capture as structured data opt out per call site
+    (``redact_output=False``) and get the bytes exactly as the tool wrote
+    them; masking is idempotent, so consumer-side masking still composes.
+    """
+
+    STDOUT_LINE = "uploading with api_key=supersecretvalue123"
+    STDERR_LINE = "auth failed: password=hunter2hunter2secret"
+    SECRETS = ("supersecretvalue123", "hunter2hunter2secret")
+
+    def _echo_child(self) -> list[str]:
+        script = (
+            "import sys;"
+            f"sys.stdout.write({self.STDOUT_LINE!r} + '\\n');"
+            f"sys.stderr.write({self.STDERR_LINE!r} + '\\n')"
+        )
+        return [sys.executable, "-c", script]
+
+    def _hanging_child(self) -> list[str]:
+        script = (
+            "import sys, time;"
+            f"sys.stdout.write({self.STDOUT_LINE!r} + '\\n');"
+            f"sys.stderr.write({self.STDERR_LINE!r} + '\\n');"
+            "sys.stdout.flush(); sys.stderr.flush();"
+            "time.sleep(30)"
+        )
+        return [sys.executable, "-c", script]
+
+    def test_run_redacts_captured_output_by_default(self):
+        p = C.run(self._echo_child())
+        self.assertEqual(p.returncode, 0)
+        for secret in self.SECRETS:
+            self.assertNotIn(secret, p.stdout)
+            self.assertNotIn(secret, p.stderr)
+        self.assertIn("[REDACTED]", p.stdout)
+        self.assertIn("[REDACTED]", p.stderr)
+
+    def test_run_opt_out_returns_byte_exact_output(self):
+        p = C.run(self._echo_child(), redact_output=False)
+        self.assertIn(self.STDOUT_LINE, p.stdout)
+        self.assertIn(self.STDERR_LINE, p.stderr)
+
+    def test_run_timeout_redacts_captured_output_by_default(self):
+        p = C.run(self._hanging_child(), timeout=0.3, check=False)
+        self.assertEqual(p.returncode, 124)
+        for secret in self.SECRETS:
+            self.assertNotIn(secret, p.stdout)
+            self.assertNotIn(secret, p.stderr)
+        self.assertIn("timeout after 0.3s", p.stderr)
+
+        # An explicit opt-out keeps the raw diagnostic tail.
+        p_raw = C.run(self._hanging_child(), timeout=0.3, check=False,
+                      redact_output=False)
+        self.assertIn(self.STDOUT_LINE, p_raw.stdout)
+        self.assertIn(self.STDERR_LINE, p_raw.stderr)
+
+    def test_run_check_true_timeout_raise_carries_masked_output(self):
+        with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+            C.run(self._hanging_child(), timeout=0.3, check=True)
+        for secret in self.SECRETS:
+            self.assertNotIn(secret, ctx.exception.output or "")
+            self.assertNotIn(secret, ctx.exception.stderr or "")
+
+        # The opt-out applies to the raised exception too.
+        with self.assertRaises(subprocess.TimeoutExpired) as ctx_raw:
+            C.run(self._hanging_child(), timeout=0.3, check=True,
+                  redact_output=False)
+        self.assertIn(self.STDOUT_LINE, ctx_raw.exception.output or "")
+        self.assertIn(self.STDERR_LINE, ctx_raw.exception.stderr or "")
+
+    def test_run_bounded_redacts_captured_output_by_default(self):
+        res = C.run_bounded(self._echo_child())
+        self.assertEqual(res.returncode, 0)
+        for secret in self.SECRETS:
+            self.assertNotIn(secret, res.stdout)
+            self.assertNotIn(secret, res.stderr)
+        self.assertIn("[REDACTED]", res.stdout)
+        self.assertIn("[REDACTED]", res.stderr)
+
+    def test_run_bounded_opt_out_returns_byte_exact_output(self):
+        res = C.run_bounded(self._echo_child(), redact_output=False)
+        self.assertIn(self.STDOUT_LINE, res.stdout)
+        self.assertIn(self.STDERR_LINE, res.stderr)
+
+    def test_bounded_and_local_masking_compose_without_double_masking(self):
+        # The boundary masks by default and a consumer that masks again must
+        # not compound the mask (idempotent redaction at the seam).
+        res = C.run_bounded(self._echo_child())
+        self.assertEqual(C.redact(res.stdout), res.stdout)
+        self.assertEqual(C.redact(res.stderr), res.stderr)
 
 
 class TestWindowsJobObjectKillTree(unittest.TestCase):

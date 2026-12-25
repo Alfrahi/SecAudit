@@ -445,6 +445,9 @@ def _source_revision() -> str:
         proc = C.run_bounded(
             ["git", "-C", str(C.ROOT), "rev-parse", "HEAD"],
             timeout=5,
+            # The commit hash is parsed from stdout, so the capture must
+            # stay byte-exact (masking opt-out).
+            redact_output=False,
         )
     except (OSError, C.subprocess.SubprocessError):
         return ""
@@ -468,6 +471,9 @@ def _source_dirty() -> bool:
         proc = C.run_bounded(
             ["git", "-C", str(C.ROOT), "status", "--porcelain"],
             timeout=5,
+            # Porcelain lines (paths are arbitrary bytes) are only tested for
+            # emptiness, but the parse must not be perturbed: masking opt-out.
+            redact_output=False,
         )
     except (OSError, C.subprocess.SubprocessError):
         return False

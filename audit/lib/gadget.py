@@ -252,7 +252,10 @@ def patch_apk_with_gadget_info(
 
     res = C.run(_apktool_cmd("d", "-f", str(apk_path), "-o", str(unpacked)), timeout=180)
     if res.returncode != 0:
-        raise RuntimeError(f"apktool decode failed: {res.stderr}")
+        # Operator-facing failure text: keep the tail bounded and masked
+        # (idempotent with the wrapper boundary).
+        raise RuntimeError(
+            f"apktool decode failed: {C.redact((res.stderr or '').strip()[-2000:])}")
 
     lib_dir = unpacked / "lib" / arch_s
     lib_dir.mkdir(parents=True, exist_ok=True)
@@ -287,7 +290,8 @@ def patch_apk_with_gadget_info(
     unsigned_apk = gadget_dir / f"{apk_path.stem}-gadget-unsigned.apk"
     res_b = C.run(_apktool_cmd("b", str(unpacked), "-o", str(unsigned_apk)), timeout=180)
     if res_b.returncode != 0 or not unsigned_apk.is_file():
-        raise RuntimeError(f"apktool build failed: {res_b.stderr}")
+        raise RuntimeError(
+            f"apktool build failed: {C.redact((res_b.stderr or '').strip()[-2000:])}")
 
     aligned_apk = gadget_dir / f"{apk_path.stem}-gadget-aligned.apk"
     zipalign = C.find_sdk_tool("zipalign", cfg=c)
@@ -330,14 +334,17 @@ def patch_apk_with_gadget_info(
                 "-validity", "10000", "-dname", "CN=Android Debug,O=Android,C=US",
             ], timeout=60)
             if res_k.returncode != 0 or not ks.is_file():
-                raise RuntimeError(f"keytool keystore generation failed: {res_k.stderr}")
+                raise RuntimeError(
+                    "keytool keystore generation failed: "
+                    f"{C.redact((res_k.stderr or '').strip()[-2000:])}")
             res_s = C.run([
                 apksigner, "sign", "--ks", str(ks),
                 "--ks-pass", f"file:{pw_file}", "--key-pass", f"file:{key_pw_file}",
                 "--out", str(signed_apk), str(sign_input),
             ], timeout=60)
             if res_s.returncode != 0:
-                raise RuntimeError(f"apksigner failed: {res_s.stderr}")
+                raise RuntimeError(
+                    f"apksigner failed: {C.redact((res_s.stderr or '').strip()[-2000:])}")
             signed = True
     else:
         shutil.copy2(sign_input, signed_apk)

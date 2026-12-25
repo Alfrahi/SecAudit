@@ -353,11 +353,14 @@ def _engine_version(binary: str, cfg: C.Config | dict[str, Any] | None = None) -
     records "" instead of an arbitrary prefix of unrelated output.
     """
     try:
+        # Version banner is parsed for the recorded tool_versions, so the
+        # capture must stay byte-exact (masking opt-out).
         res = C.run_bounded(
             [binary, "-v"],
             timeout=10,
             env=_subprocess_env(cfg),
             max_output_bytes=8192,
+            redact_output=False,
         )
     except Exception:
         return ""
@@ -411,6 +414,10 @@ def _run_r2frida(
             max_stderr_bytes=_MAX_STDERR_BYTES,
             abort_on_stdout_overflow=True,
             annotate_truncation=False,
+            # The script JSON on stdout is parsed below, so the capture must
+            # stay byte-exact (masking opt-out; consumed values are redacted
+            # where they are rendered).
+            redact_output=False,
         )
     except FileNotFoundError as exc:
         raise R2FridaStageError(

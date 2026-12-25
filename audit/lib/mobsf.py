@@ -170,7 +170,10 @@ def _port() -> int:
 
 def _container_state(name: str) -> str:
     """`running` / `stopped` / `missing` for the configured container."""
-    p = C.run(["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=30)
+    # The state value is parsed from stdout, so the capture must stay
+    # byte-exact (masking opt-out).
+    p = C.run(["docker", "inspect", "-f", "{{.State.Running}}", name], timeout=30,
+              redact_output=False)
     value = (p.stdout or "").strip()
     if p.returncode != 0 or not value:
         return "missing"
@@ -602,9 +605,11 @@ def _container_env_file(key: str) -> str:
 
 def _container_label(name: str) -> str:
     """The reference the container was created from, or "" when unstamped."""
+    # The label value is parsed from stdout, so the capture must stay
+    # byte-exact (masking opt-out).
     p = C.run(["docker", "inspect", "-f",
                f"{{{{index .Config.Labels \"{IMAGE_REF_LABEL}\"}}}}", name],
-              timeout=30)
+              timeout=30, redact_output=False)
     value = (p.stdout or "").strip()
     # docker renders a missing label key as the literal "<no value>"
     if p.returncode != 0 or value in ("", "<no value>"):
@@ -619,7 +624,9 @@ def _published_ok(name: str, host_port: int) -> bool:
     container created by an older version (or before an `api_url` port change)
     keeps a mapping the MobSF image cannot answer on; `start()` recreates it.
     """
-    p = C.run(["docker", "port", name], timeout=60)
+    # Port mappings are parsed line-by-line, so the capture must stay
+    # byte-exact (masking opt-out).
+    p = C.run(["docker", "port", name], timeout=60, redact_output=False)
     if p.returncode != 0:
         return False
     want = f"127.0.0.1:{host_port}"
@@ -825,8 +832,10 @@ def engine_facts(cfg: C.Config | dict | None = None) -> dict[str, str]:
     name = str(c.get("container") or DEFAULT_CONTAINER)
     facts: dict[str, str] = {}
     try:
+        # Engine facts are parsed from the pipe-delimited stdout, so the
+        # capture must stay byte-exact (masking opt-out).
         p = C.run(["docker", "inspect", "-f", "{{.Image}}|{{.Config.Image}}", name],
-                  timeout=30)
+                  timeout=30, redact_output=False)
     except (OSError, subprocess.SubprocessError) as exc:
         C.warn(f"could not inspect MobSF container {C.redact(name)}: "
                f"{type(exc).__name__}: {C.redact(str(exc))}")

@@ -441,11 +441,15 @@ def _probe_cli_capabilities(
         except Exception:
             pass
         try:
+            # The version banner is regex-parsed below (and masked there
+            # before rendering), so the capture must stay byte-exact
+            # (masking opt-out).
             res_ver = C.run_bounded(
                 [binary, "version"],
                 timeout=_sub_timeout(),
                 env=env,
                 max_output_bytes=64 * 1024,
+                redact_output=False,
             )
             if not res_ver.timed_out and res_ver.returncode == 0:
                 text = C.redact((res_ver.stdout or "") + "\n" + (res_ver.stderr or ""))
@@ -1189,6 +1193,10 @@ def _run_single_command(
                 env=env,
                 max_output_bytes=max_output,
                 annotate_truncation=False,
+                # The command transcript on stdout is parsed line-by-line
+                # below, so the capture must stay byte-exact (masking
+                # opt-out; parsed values are redacted where rendered).
+                redact_output=False,
             )
         except FileNotFoundError as exc:
             raise ObjectionStageError(

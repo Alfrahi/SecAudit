@@ -436,9 +436,12 @@ def _resolve_analyzer_container(
         return None, None
 
     try:
+        # The image ID is parsed from stdout, so the capture must stay
+        # byte-exact (masking opt-out).
         res = C.run_bounded(
             [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
             timeout=5,
+            redact_output=False,
         )
         if res.timed_out or res.returncode != 0 or not (res.stdout or "").strip():
             if is_custom:

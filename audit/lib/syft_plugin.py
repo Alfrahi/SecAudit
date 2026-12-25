@@ -250,6 +250,10 @@ def _run_syft(
             abort_on_stdout_overflow=True,
             annotate_truncation=False,
             on_kill=_cleanup_container if container_name else None,
+            # The SBOM JSON on stdout is parsed below, so the capture must
+            # stay byte-exact (masking opt-out; parsed components are
+            # redacted again at report load/render).
+            redact_output=False,
         )
     except FileNotFoundError as exc:
         raise SyftStageError(

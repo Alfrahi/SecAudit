@@ -359,7 +359,9 @@ def scan_apk(
     timeout_sec = max(5, int(round(budget_sec or 60)))
     cmd = [binary, "-j", os.path.abspath(str(apk_path))]
     try:
-        proc = C.run(cmd, timeout=timeout_sec)
+        # -j emits the findings JSON parsed below, so the capture must stay
+        # byte-exact (masking opt-out; parsed values are redacted downstream).
+        proc = C.run(cmd, timeout=timeout_sec, redact_output=False)
     except subprocess.TimeoutExpired as exc:
         reason = f"apkid timed out after {timeout_sec}s"
         C.record_stage_status(

@@ -393,11 +393,14 @@ def mitmdump_version(
 ) -> str:
     """Return external ``mitmdump --version`` string cleanly, or empty on failure."""
     try:
+        # The banner is regex-parsed below (and masked there before use), so
+        # the capture must stay byte-exact (masking opt-out).
         res = C.run_bounded(
             [binary, "--version"],
             timeout=timeout,
             env=_subprocess_env(cfg),
             max_output_bytes=64 * 1024,
+            redact_output=False,
         )
     except Exception:
         return ""

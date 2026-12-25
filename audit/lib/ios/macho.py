@@ -1289,10 +1289,14 @@ def run_rizin_macho(binary_path: Path, cfg: C.Config | dict | None = None) -> di
     else:
         cmd = [resolved, "-q", "-2", "-c", "iIj;iij", str(binary_path)]
     try:
+        # The raw tool listing is stored as evidence and masked at the point
+        # of consumption, so the capture must stay byte-exact (masking
+        # opt-out).
         res = C.run(
             cmd,
             env=C.child_env(c),
             timeout=min(120, int(c.get("analyzers.rizin.timeout_sec", 120) or 120)),
+            redact_output=False,
         )
     except subprocess.TimeoutExpired as exc:
         if container_name:
@@ -1324,10 +1328,13 @@ def run_ipsw_info(ipa_path: Path, cfg: C.Config | dict | None = None) -> dict[st
     if not ipa_path.is_file():
         return {"available": True, "status": "error", "reason": f"IPA not found: {ipa_path}"}
     try:
+        # Stored as evidence and masked at the point of consumption: keep the
+        # capture byte-exact (masking opt-out).
         res = C.run(
             [resolved, "macho", "info", str(ipa_path)],
             env=C.child_env(c),
             timeout=120,
+            redact_output=False,
         )
     except (OSError, ValueError) as exc:
         return {"available": True, "status": "error", "reason": C.redact(str(exc)[:200])}

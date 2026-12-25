@@ -12,6 +12,18 @@ analyzer launchers): bounded head/tail captures with truncation flags, an
 optional stdin payload, and the process-group/timeout/environment contract
 shared with ``run()``.
 
+Output contract: captured stdout/stderr is secret-masked once, centrally,
+where the wrapper hands it back (``redact_output=True``, the default) — the
+same masking the log/fatal paths apply to command lines and diagnostic tails
+— so tool-printed credentials cannot reach exception messages, logs, or
+artefacts through the default path.  Masking is idempotent, so a caller that
+masks again locally cannot double-mask.  A caller that *parses* captured
+output as data (JSON/XML/plain-table) opts out per call site with
+``redact_output=False`` and must keep the parsed values away from
+operator-facing rendering unless it masks them itself; reports redact again
+at load/render time.  A byte stream routed to ``stdout_file`` bypasses the
+boundary by design: it is never decoded, so never masked.
+
 ``spawn_detached()`` starts a long-running background child (such as the local
 ZAP daemon or Android emulator) under the same argv-list, credential-free
 environment, session/process-group isolation, and explicit stdio contract.
@@ -531,8 +543,20 @@ def run(
     progress_label: str | None = None,
     deadline: float | None = None,
     stdout_file: Any = None,
+    redact_output: bool = True,
 ) -> subprocess.CompletedProcess:
     """Run a command. Returns CompletedProcess; raises on timeout when check=True.
+
+    ``redact_output=True`` (the default) masks secret-shaped text in the
+    captured stdout/stderr handed back on every path — the normal return, the
+    timeout return, and the ``TimeoutExpired`` raised for ``check=True`` — so
+    tool-printed credentials cannot escape through the result.  Pass
+    ``redact_output=False`` only when the caller parses the captured output
+    as data (JSON/XML/plain-table): the bytes then come back exactly as the
+    tool wrote them, and the caller owns keeping parsed values out of
+    operator-facing text (see the module docstring's output contract).  The
+    fatal ``die`` message on a non-zero exit with ``check=True`` is masked
+    unconditionally: it is operator-facing, never machine-parsed data.
 
     Only the argv-list form is accepted.  A command string would be handed to
     a shell, so any untrusted value that reaches it (APK names, package ids,
@@ -716,13 +740,24 @@ def run(
 
     if timed_out:
         if check:
-            raise subprocess.TimeoutExpired(cmd, timeout, output=out_text, stderr=err_text)
+            raise subprocess.TimeoutExpired(
+                cmd, timeout,
+                output=C.redact(out_text) if redact_output else out_text,
+                stderr=C.redact(err_text) if redact_output else err_text,
+            )
         C.warn(f"timeout ({timeout}s): {shown_log}")
-        err_tail = C.redact(err_text.strip())
+        err_tail = C.redact(err_text.strip()) if redact_output else err_text.strip()
         timeout_msg = f"timeout after {timeout}s"
         err_str = f"{err_tail}\n{timeout_msg}" if err_tail else timeout_msg
-        return subprocess.CompletedProcess(cmd, 124, C.redact(out_text), err_str)
+        return subprocess.CompletedProcess(
+            cmd, 124, C.redact(out_text) if redact_output else out_text, err_str)
 
+    # The boundary redaction: captured output is masked once here, on the only
+    # path that hands it to the caller as data, so downstream exception
+    # messages, warnings and artefacts built from it start masked.
+    if redact_output:
+        out_text = C.redact(out_text)
+        err_text = C.redact(err_text)
     p = subprocess.CompletedProcess(cmd, proc.returncode, out_text, err_text)
     if check and p.returncode != 0:
         C.die(f"command failed ({p.returncode}): {shown_log}\n{C.redact((p.stderr or '')[-2000:])}")
@@ -783,6 +818,7 @@ def run_bounded(
     abort_on_stdout_overflow: bool = False,
     annotate_truncation: bool = True,
     on_kill: Callable[[], None] | None = None,
+    redact_output: bool = True,
 ) -> BoundedResult:
     """Run ``cmd`` with hard memory bounds on everything the host retains.
 
@@ -803,6 +839,14 @@ def run_bounded(
     without appending/prepending truncation marker lines.  ``on_kill``, if
     provided, runs once immediately after ``_kill_tree`` on timeout, overflow,
     or interrupt (for example, to force-remove an ephemeral container).
+
+    ``redact_output=True`` (the default) masks secret-shaped text in the
+    returned ``stdout``/``stderr`` captures, matching :func:`run`'s boundary;
+    the capture-failure markers (``stdout_error``/``stderr_error``) are
+    masked at capture time regardless.  Pass ``redact_output=False`` only
+    when the caller parses the capture as structured data — the bytes then
+    come back exactly as retained, and the caller owns masking anything it
+    renders (see the module docstring's output contract).
 
     ``deadline`` is an absolute ``time.monotonic()`` stamp; an
     already-expired deadline degrades to ``_DEADLINE_FLOOR`` like
@@ -953,8 +997,10 @@ def run_bounded(
     rc = proc.returncode if proc is not None and proc.returncode is not None else -1
     return BoundedResult(
         returncode=rc,
-        stdout=out_text,
-        stderr=err_text,
+        # Boundary redaction: the captures are masked once here, on the only
+        # path that hands them to the caller as data.
+        stdout=C.redact(out_text) if redact_output else out_text,
+        stderr=C.redact(err_text) if redact_output else err_text,
         timed_out=timed_out,
         duration_sec=round(time.monotonic() - started, 6),
         stdout_truncated=bool(out_trunc),

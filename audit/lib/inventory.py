@@ -163,7 +163,11 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
     kt = keytool_bin(cfg=cfg)
     if tool:
         cmd = [tool, "verify", "--verbose", "--print-certs", str(apk)]
-        p = C.run(cmd, deadline=deadline)
+        # Certificate fields (DN, digest, scheme lines) are regex-parsed from
+        # the output into the inventory record, so the capture must stay
+        # byte-exact (masking opt-out); anything the report renders from an
+        # artefact passes the render-time redaction pass.
+        p = C.run(cmd, deadline=deadline, redact_output=False)
         if p.returncode == 0:
             txt = p.stdout + p.stderr
             certs = re.findall(r"Signer #\d+ certificate DN:\s*(.+)", txt)
@@ -210,7 +214,9 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
             "verification_detail": out[-600:],
         }
         if kt:
-            kp = C.run([kt, "-printcert", "-jarfile", str(apk)], deadline=deadline)
+            # Parsed for identity fields (masking opt-out; see above).
+            kp = C.run([kt, "-printcert", "-jarfile", str(apk)], deadline=deadline,
+                       redact_output=False)
             if kp.returncode == 0:
                 kt_txt = (kp.stdout or "") + (kp.stderr or "")
                 identity = _parse_keytool_identity(kt_txt)
@@ -230,7 +236,10 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
     # identity only, with a structural — not magic-byte — signing-block check).
     if kt:
         cmd = [kt, "-printcert", "-jarfile", str(apk)]
-        p = C.run(cmd, deadline=deadline)
+        # Parsed for identity fields, so the capture must stay byte-exact
+        # (masking opt-out); anything the report renders from an artefact
+        # passes the render-time redaction pass.
+        p = C.run(cmd, deadline=deadline, redact_output=False)
         if p.returncode == 0:
             txt = p.stdout + p.stderr
             identity = _parse_keytool_identity(txt)
@@ -355,7 +364,11 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
             data["aab_limitation"] = aab_meta["limitation"]
     aapt = aapt_bin(c)
     if aapt:
-        p = C.run([aapt, "dump", "badging", str(scan_apk)], deadline=deadline)
+        # aapt badging lines are parsed into the inventory record, so the
+        # capture must stay byte-exact (masking opt-out); anything the report
+        # renders from an artefact passes the render-time redaction pass.
+        p = C.run([aapt, "dump", "badging", str(scan_apk)], deadline=deadline,
+                  redact_output=False)
         if p.returncode == 0:
             data["badging"] = _parse_badging(p.stdout)
         else:
@@ -464,7 +477,10 @@ def package_of(apk: Path, cfg: C.Config | dict | None = None) -> str | None:
     if not aapt:
         return None
     budget_sec = max(1, int(round(C.stage_budget("inventory", cfg=cfg, default=120) or 120)))
-    p = C.run([aapt, "dump", "badging", str(apk)], timeout=budget_sec)
+    # The package name is regex-extracted from badging output, so the capture
+    # must stay byte-exact (masking opt-out).
+    p = C.run([aapt, "dump", "badging", str(apk)], timeout=budget_sec,
+              redact_output=False)
     if p.returncode != 0:
         return None
     m = re.search(r"^package: name='([^']+)'", p.stdout or "", re.M)

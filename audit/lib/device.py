@@ -34,7 +34,8 @@ _SPLIT_ABI_RE = re.compile(
     re.IGNORECASE,
 )
 
-def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = False):
+def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = False,
+        redact_output: bool = True):
     # adb joins everything after "shell" with spaces and the *device* shell
     # (mksh, or a toybox applet) re-interprets the joined line, so a value
     # interpolated into a shell command is shell syntax on the device, not a
@@ -49,14 +50,20 @@ def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = Fals
     if serial:
         cmd += ["-s", serial]
     cmd += list(args)
-    p = C.run(cmd, timeout=timeout)
+    p = C.run(cmd, timeout=timeout, redact_output=redact_output)
     if check and p.returncode != 0:
-        raise C.StageUnavailable(f"adb {' '.join(args)} failed: {p.stderr[-300:]}")
+        # Belt-and-braces: the wrapper already masks captured output by
+        # default, and the failure text built here is operator-facing, so it
+        # is masked again (idempotent) in case the caller opted out.
+        raise C.StageUnavailable(
+            f"adb {' '.join(args)} failed: {C.redact((p.stderr or '')[-300:])}")
     return p
 
 
 def list_devices() -> list[dict]:
-    p = adb("devices", "-l")
+    # The listing is parsed positionally into serial/state values, so the
+    # output must arrive byte-exact: opt out of boundary masking.
+    p = adb("devices", "-l", redact_output=False)
     out = []
     for line in (p.stdout or "").splitlines()[1:]:
         parts = line.split()
@@ -73,7 +80,9 @@ def emulator_avds() -> list[str]:
     emu = _emulator_bin()
     if not emu or not Path(emu).exists():
         return []
-    p = C.run([str(emu), "-list-avds"], timeout=60)
+    # AVD names are parsed line-by-line and drive boot selection, so the
+    # output must arrive byte-exact: opt out of boundary masking.
+    p = C.run([str(emu), "-list-avds"], timeout=60, redact_output=False)
     return [ln.strip() for ln in (p.stdout or "").splitlines() if ln.strip()]
 
 
@@ -125,7 +134,10 @@ def _raw_emulator_serial(before: set[str]) -> str | None:
     """
     p = adb("devices", timeout=10)
     if p.returncode != 0:
-        raise C.StageUnavailable(f"adb devices failed: {(p.stderr or '')[-200:]}")
+        # Operator-facing failure text: mask the tool tail (idempotent with
+        # the wrapper boundary, so a caller opt-out cannot leak through).
+        raise C.StageUnavailable(
+            f"adb devices failed: {C.redact((p.stderr or '')[-200:])}")
     for line in (p.stdout or "").splitlines()[1:]:
         parts = line.split()
         if len(parts) >= 2 and parts[0].startswith("emulator-") and parts[0] not in before:
@@ -630,7 +642,7 @@ def install(serial: str, apk: Path, downgrade: bool | None = None,
         detail = "\n".join(
             part for part in ((p.stdout or "").strip(), (p.stderr or "").strip()) if part
         )
-        C.warn(f"adb {verb} failed: {detail[-300:]}")
+        C.warn(f"adb {verb} failed: {C.redact(detail[-300:])}")
         return False
     return True
 
@@ -648,7 +660,8 @@ def uninstall(serial: str, pkg: str) -> bool:
     if p.returncode == 0:
         C.log(f"uninstalled {pkg}")
         return True
-    C.warn(f"uninstall failed for {pkg}: {(p.stderr or p.stdout or '').strip()[:200]}")
+    C.warn(f"uninstall failed for {pkg}: "
+           f"{C.redact((p.stderr or p.stdout or '').strip()[:200])}")
     return False
 
 
