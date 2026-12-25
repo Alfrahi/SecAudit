@@ -102,6 +102,10 @@ jobs:
         run: |
           python scripts/check_config_defaults.py
 
+      - name: Check dependency pin parity
+        run: |
+          python scripts/check_dep_pins.py
+
       - name: Verify golden reports
         run: |
           python scripts/regen_golden_reports.py --check

@@ -170,7 +170,7 @@ class TestR2FridaPlugin(unittest.TestCase):
             with self.assertRaises(R2F.R2FridaStageError) as ctx:
                 R2F._run_r2frida("frida://spawn/usb//com.example.app", "/usr/bin/r2", 5.0, 1024, cfg=self._cfg())
             self.assertEqual(ctx.exception.outcome, "timeout")
-            mkill.assert_called_once_with(fake_proc)
+            mkill.assert_called_once_with(fake_proc, None)
             cmd_arg = mpopen.call_args.args[0]
             self.assertIn("cfg.sandbox=true", cmd_arg)
             if os.name == "posix":

@@ -178,20 +178,33 @@ def _coerce_output(val) -> str:
     return str(val)
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
+def _kill_tree(proc: subprocess.Popen, job: int | None = None) -> None:
     """Kill the child and every process in its group (best-effort).
 
     POSIX: the child is its own session leader (``start_new_session``), so the
-    whole group is signalled and grandchildren die with it.  Windows has no
-    equivalent ``killpg``: ``CREATE_NEW_PROCESS_GROUP`` only affects console
-    Ctrl-C delivery, so ``proc.kill()`` reaches the direct child alone and a
-    grandchild it spawned (a JVM launcher, for instance) can outlive the
-    timeout.  Killing a Windows tree correctly needs a Job Object; until one is
-    wired in this is a documented limitation on non-POSIX hosts.
+    whole group is signalled and grandchildren die with it.
+
+    Windows: ``proc.kill()`` reaches the direct child alone, so the caller
+    instead assigns the child to a ``KILL_ON_JOB_CLOSE`` Job Object right
+    after spawn (``_win_assign_job``) and passes that handle as ``job``;
+    every process the child goes on to create inherits the membership, and
+    one ``TerminateJobObject`` ends the entire descendant tree.  Without a
+    job handle (assignment refused by a restricted host, or a caller that
+    never had one) the only safe move is the direct-child kill, announced
+    with a concise warning: a grandchild spawned before the kill can
+    outlive the timeout.
     """
     try:
         if os.name == "posix":
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        elif os.name == "nt":  # pragma: no cover - non-POSIX
+            if job is not None:
+                _win_terminate_job(job)
+                return
+            from .. import common as C
+            C.warn(f"no Job Object available for pid {proc.pid}; killing "
+                   "the direct child only (descendants may survive)")
+            proc.kill()
         else:  # pragma: no cover - non-POSIX
             proc.kill()
     except (ProcessLookupError, OSError):
@@ -199,6 +212,195 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             proc.kill()
         except Exception:
             pass
+
+
+# --- Windows process-tree reap (Job Object) ---------------------------------
+#
+# Everything below is Windows-only and guarded as such at every call site
+# (``os.name == "nt"``), so a POSIX host never executes it and never imports
+# ``ctypes`` for it.  The single ctypes seam is :func:`_win_kernel32`: tests
+# replace it to drive the whole Job Object lifecycle on any platform.
+
+# Win32 constants fixed by the API; plain integers, no import needed to name
+# them.  JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE makes the close of the last job
+# handle terminate every process still in the job — the safety net that
+# guarantees a leaked handle can never leak a process tree with it.
+_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+# SetInformationJobObject information class JobObjectBasicLimitInformation,
+# whose JOBOBJECT_BASIC_LIMIT_INFORMATION carries the LimitFlags field.
+_JOB_OBJECT_BASIC_LIMIT_INFORMATION = 2
+# kernel32's INVALID_HANDLE_VALUE.  CreateJobObjectW is documented to return
+# NULL on failure, so this is defence in depth: with an unprototyped
+# (default c_int) restype a truncated handle value can also surface
+# sign-extended as -1, and the comparison keeps such a sentinel from ever
+# being carried forward as a live handle.
+_WIN_INVALID_HANDLE = -1
+
+# Cached ctypes Structure type for JOBOBJECT_BASIC_LIMIT_INFORMATION; built
+# on first use (inside the Windows-guarded helpers) so a POSIX import of
+# this module never touches ctypes at all.
+_WIN_BASIC_LIMIT_INFO_TYPE: Any = None
+
+
+def _win_kernel32() -> Any:
+    """Return the ``kernel32`` accessor — the single Windows-only ctypes seam.
+
+    Reached only from the ``_win_*`` helpers below, which production call
+    sites guard with ``os.name == "nt"``; tests replace this function to
+    exercise the Job Object lifecycle without Windows.
+    """
+    import ctypes
+
+    # ``windll`` exists only on Windows (typeshed scopes it to win32), so it
+    # is resolved dynamically to keep this module importable and mypy-clean
+    # on every platform.  A POSIX host can only get here by calling a
+    # ``_win_*`` helper directly, which is a caller bug: fail loudly.
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:  # pragma: no cover - call sites are nt-gated
+        raise OSError("ctypes.windll is unavailable on this platform")
+    k32 = windll.kernel32
+    # Prototype the Job Object entry points.  Without explicit argtypes and
+    # restype, ctypes passes and returns HANDLEs as 32-bit c_int values,
+    # which truncates 64-bit kernel handles on x64 and would silently target
+    # the wrong object (or fail to close it).  On a mocked kernel32 (tests)
+    # these assignments are inert attribute sets.
+    k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k32.CreateJobObjectW.restype = ctypes.c_void_p
+    k32.SetInformationJobObject.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32,
+    ]
+    k32.SetInformationJobObject.restype = ctypes.c_int
+    k32.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k32.AssignProcessToJobObject.restype = ctypes.c_int
+    k32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    k32.TerminateJobObject.restype = ctypes.c_int
+    k32.CloseHandle.argtypes = [ctypes.c_void_p]
+    k32.CloseHandle.restype = ctypes.c_int
+    return k32
+
+
+def _win_basic_limit_info() -> Any:
+    """Build the limit-info struct carrying ``KILL_ON_JOB_CLOSE``.
+
+    The structure mirrors the Win32 JOBOBJECT_BASIC_LIMIT_INFORMATION layout
+    (ctypes computes the same field offsets and padding as the C compiler);
+    only ``LimitFlags`` is ever set — every other field stays zero, which is
+    the documented way to express "no additional limits".
+    """
+    import ctypes
+
+    global _WIN_BASIC_LIMIT_INFO_TYPE
+    if _WIN_BASIC_LIMIT_INFO_TYPE is None:
+        class _JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_longlong),  # LARGE_INTEGER
+                ("PerJobUserTimeLimit", ctypes.c_longlong),      # LARGE_INTEGER
+                ("LimitFlags", ctypes.c_uint32),                 # DWORD
+                ("MinimumWorkingSetSize", ctypes.c_size_t),      # SIZE_T
+                ("MaximumWorkingSetSize", ctypes.c_size_t),      # SIZE_T
+                ("ActiveProcessLimit", ctypes.c_uint32),         # DWORD
+                ("Affinity", ctypes.c_size_t),                   # ULONG_PTR
+                ("PriorityClass", ctypes.c_uint32),              # DWORD
+                ("SchedulingClass", ctypes.c_uint32),            # DWORD
+            ]
+
+        _WIN_BASIC_LIMIT_INFO_TYPE = _JOBOBJECT_BASIC_LIMIT_INFORMATION
+    info = _WIN_BASIC_LIMIT_INFO_TYPE()
+    info.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    return info
+
+
+def _win_assign_job(proc: subprocess.Popen, *, kernel32: Any = None) -> int | None:
+    """Create a ``KILL_ON_JOB_CLOSE`` Job Object and assign ``proc`` to it.
+
+    Windows-only (call sites guard with ``os.name == "nt"``).  Assignment at
+    spawn time is what makes the tree reap work: descendants the child
+    creates *after* the assignment inherit the job membership, so one
+    ``TerminateJobObject`` reaches the whole tree.  (A process assigned at
+    kill time would drag only itself into the job — existing children are
+    never retroactively added — which is why the assignment happens right
+    after ``Popen`` returns, not in the timeout path.  A grandchild spawned
+    in the window between the two calls is the residual race; the child
+    itself is always covered.)
+
+    Returns the job handle for the caller to hold until the child is reaped,
+    or ``None`` when the host refused the assignment (a nested-job policy in
+    older or restricted containers, a closed child handle, any ctypes
+    failure): the caller then degrades to killing the direct child only,
+    exactly as before this helper existed.  On every failure path the job
+    handle is closed here; on success the caller closes it in its ``finally``
+    (``_win_close_job``), so the handle is never leaked.  Either way, a
+    process still in the job when the last handle closes dies with it
+    (``KILL_ON_JOB_CLOSE``).
+    """
+    import ctypes
+
+    k32 = kernel32 if kernel32 is not None else _win_kernel32()
+    job = None
+    assigned = False
+    try:
+        job = k32.CreateJobObjectW(None, None)
+        if not job or job == _WIN_INVALID_HANDLE:
+            return None
+        info = _win_basic_limit_info()
+        if not k32.SetInformationJobObject(
+            job,
+            _JOB_OBJECT_BASIC_LIMIT_INFORMATION,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        ):
+            return None
+        # Popen keeps the process HANDLE in the private ``_handle``; it is the
+        # only way to assign an already-created child to the job.
+        handle = getattr(proc, "_handle", None)
+        if not handle or not k32.AssignProcessToJobObject(job, handle):
+            return None
+        assigned = True
+        return job
+    except Exception:
+        return None
+    finally:
+        if not assigned and job and job != _WIN_INVALID_HANDLE:
+            # Unassigned job: nothing references it, so close it here instead
+            # of leaking the handle (KILL_ON_JOB_CLOSE has no members to end).
+            # Best-effort like the cleanup path: a failing close must not
+            # mask the None this function returns for the refusal.
+            try:
+                k32.CloseHandle(job)
+            except Exception:
+                pass
+
+
+def _win_terminate_job(job: int, *, kernel32: Any = None) -> None:
+    """Terminate every process currently in ``job`` (Windows-only).
+
+    Best-effort: any failure — an API refusal or an unexpected ctypes error —
+    is warned about, never raised, so the caller's ``proc.wait``/``proc.kill``
+    fallback still reaps the direct child.
+    """
+    from .. import common as C
+    k32 = kernel32 if kernel32 is not None else _win_kernel32()
+    try:
+        if not k32.TerminateJobObject(job, 1):
+            C.warn(f"TerminateJobObject failed for job handle {job}")
+    except Exception as exc:
+        C.warn(f"TerminateJobObject failed for job handle {job}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
+
+
+def _win_close_job(job: int, *, kernel32: Any = None) -> None:
+    """Close the Job Object handle (Windows-only; best-effort, never raises).
+
+    Called in the ``finally`` of every child that was assigned a job.  With
+    ``KILL_ON_JOB_CLOSE`` set, this is also the last line of defence: any
+    process still in the job — one that outlived a normally-exiting child —
+    is terminated by the close itself, so a tool cannot orphan workers.
+    """
+    k32 = kernel32 if kernel32 is not None else _win_kernel32()
+    try:
+        k32.CloseHandle(job)
+    except Exception:
+        pass
 
 
 def kill_process_tree(proc: subprocess.Popen[Any], *, wait_timeout: float = 5.0) -> None:
@@ -446,11 +648,17 @@ def run(
     readers: list = []
     proc = None
     timed_out = False
+    # Windows-only: the Job Object the child is assigned to right after spawn,
+    # so a timeout/Ctrl-C reaps the whole descendant tree.  Always None on
+    # POSIX (the process-group kill needs no job).
+    job: int | None = None
     # One try/finally spans launch *and* wait: if Popen itself raises (missing
     # binary, EMFILE...) the heartbeat must still be stopped, or it logs for
     # the rest of the process lifetime.
     try:
         proc = subprocess.Popen(cmd, **popen_kwargs)
+        if os.name == "nt":  # pragma: no cover - non-POSIX
+            job = _win_assign_job(proc)
         if capture:
             streams = (("stderr", True),) if stdout_file is not None else (("stdout", False), ("stderr", True))
             for name, tail in streams:
@@ -468,7 +676,7 @@ def run(
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            _kill_tree(proc)
+            _kill_tree(proc, job)
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:  # pragma: no cover - unkillable child
@@ -477,13 +685,18 @@ def run(
         # The child is in its own session, so the terminal's SIGINT reaches
         # only us; reap the group before propagating the interrupt.
         if proc is not None:
-            _kill_tree(proc)
+            _kill_tree(proc, job)
             try:
                 proc.wait(timeout=5)
             except (subprocess.TimeoutExpired, OSError):
                 pass
         raise
     finally:
+        if job is not None:  # pragma: no cover - non-POSIX
+            # Close before joining the reader threads: terminating any
+            # process still in the job (KILL_ON_JOB_CLOSE) releases the pipes
+            # those threads are draining, so EOF arrives instead of a timeout.
+            _win_close_job(job)
         if stop_event is not None:
             stop_event.set()
         if hb_thread is not None:
@@ -634,6 +847,11 @@ def run_bounded(
     timed_out = False
     kill_lock = threading.Lock()
     kill_done = False
+    # Windows-only: the Job Object the child is assigned to right after spawn
+    # (always None on POSIX).  Read by ``_reap_child`` only after it has been
+    # set: the reader threads that can trigger the overflow reap start below
+    # the assignment.
+    job: int | None = None
 
     def _reap_child() -> None:
         nonlocal kill_done
@@ -643,7 +861,7 @@ def run_bounded(
             if kill_done:
                 return
             kill_done = True
-            _kill_tree(proc)
+            _kill_tree(proc, job)
             if on_kill is not None:
                 try:
                     on_kill()
@@ -656,6 +874,8 @@ def run_bounded(
     stream_workers: list[tuple[str, threading.Thread]] = []
     try:
         proc = subprocess.Popen(cmd, **popen_kwargs)
+        if os.name == "nt":  # pragma: no cover - non-POSIX
+            job = _win_assign_job(proc)
         for name, tail, stream_limit, overflow_cb in (
             ("stdout", False, limit, _reap_child if abort_on_stdout_overflow else None),
             ("stderr", True, stderr_limit, None),
@@ -703,6 +923,11 @@ def run_bounded(
                 pass
         raise
     finally:
+        if job is not None:  # pragma: no cover - non-POSIX
+            # Close before joining the capture threads: terminating any
+            # process still in the job (KILL_ON_JOB_CLOSE) releases the pipes
+            # those threads are draining, so EOF arrives instead of a timeout.
+            _win_close_job(job)
         for th in workers:
             # A leaked grandchild holding a pipe can keep EOF away past the
             # join deadline; give up on the remainder instead of blocking, and

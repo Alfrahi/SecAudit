@@ -182,7 +182,7 @@ class TestSyftPlugin(unittest.TestCase):
             with self.assertRaises(SY.SyftStageError) as ctx:
                 SY._run_syft(self.apk, "/usr/bin/syft", 5.0, 1024, cfg=self._cfg())
             self.assertEqual(ctx.exception.outcome, "timeout")
-            mkill.assert_called_once_with(fake_proc)
+            mkill.assert_called_once_with(fake_proc, None)
             # Command must force local file:<apk> specifier
             cmd_arg = mpopen.call_args.args[0]
             self.assertTrue(any(str(a).startswith("file:") for a in cmd_arg))

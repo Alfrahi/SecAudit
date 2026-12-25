@@ -93,7 +93,9 @@ fix delivery. Process one batch like this:
 
 1. Review the pending `pip` + `github-actions` PRs. A `python-pins` PR must
    carry the matching `pyproject.toml` bump in the same change (the pin sets
-   mirror the venv by hand; `TestSupplyChainMeta` keeps that true). The
+   mirror the venv by hand; `TestSupplyChainMeta` keeps that true, and
+   `python scripts/check_dep_pins.py` verifies the whole mirror mechanically
+   — CI runs it on every push). The
    grouped PR may also carry `constraints.txt` — or `requirements-hashes.txt`
    — bumps if Dependabot picks one of the lock surfaces up as a manifest;
    never merge those blind: fold them into the regeneration checks in the
@@ -160,6 +162,18 @@ fix delivery. Process one batch like this:
       `--dry-run` resolves fully and checks installability without
       installing, so it exercises exactly the resolution CI's constrained
       installs will perform on that leg.
+   c. the top-level pin surfaces agree exactly — `pyproject.toml`
+      (dependencies + `test`/`dev` extras), `requirements.txt`,
+      `requirements-dev.txt` and `requirements-hashes.txt`:
+
+      ```bash
+      python scripts/check_dep_pins.py
+      ```
+
+      The check is stdlib-only and runs before any venv exists; CI executes
+      the same command on every push. `requirements-pip-audit.txt` is
+      deliberately out of scope (it pins the CI scanner environment, not
+      the project venv).
 5. Record the review (date, merged/rejected + reason) in this section's
    history or the commit message.
 

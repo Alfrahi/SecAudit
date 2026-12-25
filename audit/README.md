@@ -4406,7 +4406,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3316 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3348 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4415,6 +4415,7 @@ ruff check .                                # lint the whole tree (rule set: pyp
 .venv/bin/python -m mypy                     # type-check the correctness core (pyproject [tool.mypy])
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
 ./scripts/check_config_defaults.py          # verify audit/config.json and the in-code defaults have not drifted
+./scripts/check_dep_pins.py                 # verify the four top-level dependency-pin surfaces are synchronized
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
 ./scripts/regen_golden_reports.py --canary  # run live static analysis on the primary fixture and diff derived findings against golden
 ./scripts/regen_golden_reports.py --canary-all  # same, for every fixture (clean/v1only/obfuscated included; one apktool/jadx pass per fixture)
@@ -4566,7 +4567,12 @@ snapshot, not a live resolution: it goes stale as the top-level pins move
 ahead of it, which is why the parity test
 (`test_requirements_pins_mirror_pyproject`) fails on any version mismatch
 between the requirement files and the lock, and why regeneration is a
-documented monthly step rather than an automatic one. Because a
+documented monthly step rather than an automatic one. The same parity is
+checked mechanically across the four top-level pin surfaces —
+`pyproject.toml` (dependencies + `test`/`dev` extras), `requirements.txt`,
+`requirements-dev.txt` and `requirements-hashes.txt` — by
+`scripts/check_dep_pins.py` (stdlib-only, run in CI on every push; exit `0`
+clean, `1` pin drift, `2` unusable input). Because a
 name==version lock still accepts a same-version republish, the tracked
 `requirements-hashes.txt` records the artifact SHA-256 of every pin (the
 offline `--require-hashes` install path documented under *Tools* →

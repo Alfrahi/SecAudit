@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
         sys.path.insert(0, p)
 import audit as A  # noqa: E402
 from lib import common as C
+from lib.common import exec as E  # noqa: E402
 from lib import report as R
 from lib import report_view as RV
 from tests._suite_meta import _shadowed_test_methods, _suite_test_counts  # noqa: E402
@@ -747,6 +749,220 @@ class TestRunBounded(unittest.TestCase):
     def test_missing_binary_raises_oserror(self):
         with self.assertRaises(FileNotFoundError):
             C.run_bounded(["/nonexistent/secaudit-bounded-tool"], timeout=10)
+
+
+class TestWindowsJobObjectKillTree(unittest.TestCase):
+    """The Windows Job Object reap, driven through mocked Win32 calls.
+
+    On a POSIX host nothing in production touches the ``_win_*`` helpers
+    (every call site is guarded by ``os.name == "nt"``), so these tests call
+    them directly with a mocked ``kernel32`` — proving the assign / terminate
+    / close lifecycle, the handle-closing on every failure path, and the
+    degradation to a direct-child kill when no job is available — without
+    requiring Windows.
+    """
+
+    def _k32(self, **overrides) -> mock.MagicMock:
+        k32 = mock.MagicMock(name="kernel32")
+        k32.CreateJobObjectW.return_value = 4242
+        k32.SetInformationJobObject.return_value = 1
+        k32.AssignProcessToJobObject.return_value = 1
+        k32.TerminateJobObject.return_value = 1
+        k32.CloseHandle.return_value = 1
+        for name, value in overrides.items():
+            getattr(k32, name).return_value = value
+        return k32
+
+    @staticmethod
+    def _proc():
+        proc = mock.MagicMock()
+        proc._handle = 9999
+        return proc
+
+    def test_assign_sets_kill_on_job_close_and_assigns_the_child(self):
+        import ctypes
+
+        k32 = self._k32()
+        job = E._win_assign_job(self._proc(), kernel32=k32)
+        self.assertEqual(job, 4242)
+        k32.CreateJobObjectW.assert_called_once_with(None, None)
+        call = k32.SetInformationJobObject.call_args
+        self.assertEqual(call.args[0], 4242)
+        self.assertEqual(call.args[1], E._JOB_OBJECT_BASIC_LIMIT_INFORMATION)
+        info = call.args[2]._obj
+        self.assertEqual(info.LimitFlags, E._JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
+        self.assertEqual(call.args[3], ctypes.sizeof(info))
+        k32.AssignProcessToJobObject.assert_called_once_with(4242, 9999)
+        # Success leaves the handle open: the caller closes it in its finally.
+        k32.CloseHandle.assert_not_called()
+
+    def test_assign_refusals_close_the_handle_and_return_none(self):
+        # Every refusal after the job was created must close the handle
+        # before giving up (no leak), and return None so the caller degrades
+        # to killing the direct child only.
+        for name, value in (
+            ("SetInformationJobObject", 0), ("AssignProcessToJobObject", 0),
+        ):
+            with self.subTest(refusal=name):
+                k32 = self._k32(**{name: value})
+                self.assertIsNone(E._win_assign_job(self._proc(), kernel32=k32))
+                k32.CloseHandle.assert_called_once_with(4242)
+
+        # A child without a usable process handle cannot be assigned either
+        # (a bare object has no ``_handle`` for getattr to find).
+        k32 = self._k32()
+        self.assertIsNone(E._win_assign_job(object(), kernel32=k32))
+        k32.CloseHandle.assert_called_once_with(4242)
+
+        # Nothing was created on these, so there is no handle to close.
+        for create in (0, E._WIN_INVALID_HANDLE):
+            with self.subTest(create_return=create):
+                k32 = self._k32(CreateJobObjectW=create)
+                self.assertIsNone(E._win_assign_job(self._proc(), kernel32=k32))
+                k32.CloseHandle.assert_not_called()
+
+    def test_assign_ctypes_failure_is_contained_without_leaking(self):
+        k32 = self._k32()
+        k32.AssignProcessToJobObject.side_effect = OSError("denied by host policy")
+        self.assertIsNone(E._win_assign_job(self._proc(), kernel32=k32))
+        k32.CloseHandle.assert_called_once_with(4242)
+
+        # A raise out of the creation call itself (mocked seam) is contained
+        # too: None comes back and there is no handle to close.
+        k32 = self._k32()
+        k32.CreateJobObjectW.side_effect = RuntimeError("no kernel32")
+        self.assertIsNone(E._win_assign_job(self._proc(), kernel32=k32))
+        k32.CloseHandle.assert_not_called()
+
+    def test_terminate_kills_the_job_and_warns_on_failure(self):
+        k32 = self._k32()
+        E._win_terminate_job(4242, kernel32=k32)
+        k32.TerminateJobObject.assert_called_once_with(4242, 1)
+
+        k32 = self._k32(TerminateJobObject=0)
+        with mock.patch("lib.common.warn") as mwarn:
+            E._win_terminate_job(4242, kernel32=k32)
+        mwarn.assert_called_once()
+
+        # An unexpected ctypes error is warned about, never raised.
+        k32 = self._k32()
+        k32.TerminateJobObject.side_effect = TypeError("bad argtypes")
+        with mock.patch("lib.common.warn") as mwarn:
+            E._win_terminate_job(4242, kernel32=k32)
+        mwarn.assert_called_once()
+
+    def test_close_handle_is_best_effort_and_never_raises(self):
+        k32 = self._k32()
+        E._win_close_job(4242, kernel32=k32)
+        k32.CloseHandle.assert_called_once_with(4242)
+
+        k32 = self._k32()
+        k32.CloseHandle.side_effect = OSError("already closed")
+        E._win_close_job(4242, kernel32=k32)  # must not raise
+
+    def test_kill_tree_posix_dispatch_is_unchanged(self):
+        proc = mock.MagicMock()
+        with mock.patch("os.name", "posix"), \
+             mock.patch("os.getpgid", return_value=777) as mgetpgid, \
+             mock.patch("os.killpg") as mkillpg:
+            E._kill_tree(proc)
+        mgetpgid.assert_called_once_with(proc.pid)
+        mkillpg.assert_called_once_with(777, signal.SIGKILL)
+        proc.kill.assert_not_called()
+
+        # A vanished group still degrades to the direct-child kill.
+        proc = mock.MagicMock()
+        with mock.patch("os.name", "posix"), \
+             mock.patch("os.getpgid", return_value=777), \
+             mock.patch("os.killpg", side_effect=ProcessLookupError):
+            E._kill_tree(proc)
+        proc.kill.assert_called_once()
+
+    def test_kill_tree_windows_uses_the_assigned_job(self):
+        proc = mock.MagicMock()
+        with mock.patch("os.name", "nt"), \
+             mock.patch("lib.common.exec._win_terminate_job") as mterm:
+            E._kill_tree(proc, 4242)
+        mterm.assert_called_once_with(4242)
+        proc.kill.assert_not_called()
+
+    def test_kill_tree_windows_without_a_job_degrades_to_direct_kill(self):
+        proc = mock.MagicMock()
+        with mock.patch("os.name", "nt"), mock.patch("lib.common.warn") as mwarn:
+            E._kill_tree(proc)
+        proc.kill.assert_called_once()
+        (msg,) = mwarn.call_args.args
+        self.assertIn("Job Object", msg)
+
+    def test_run_assigns_the_job_at_spawn_and_closes_it_in_finally(self):
+        # Simulated Windows happy path: the job is assigned to the spawned
+        # child right after Popen and closed exactly once in the finally,
+        # even though the child exited normally and was never terminated.
+        holder: list = []
+        with mock.patch("os.name", "nt"), \
+             mock.patch("lib.common.exec._win_assign_job",
+                        side_effect=lambda p: (holder.append(p), 4242)[1]) as massign, \
+             mock.patch("lib.common.exec._win_terminate_job") as mterm, \
+             mock.patch("lib.common.exec._win_close_job") as mclose:
+            res = C.run([sys.executable, "-c", "print('ok')"], timeout=30)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(massign.call_count, 1)
+        self.assertEqual(holder[0].pid, massign.call_args.args[0].pid)
+        mterm.assert_not_called()
+        mclose.assert_called_once_with(4242)
+
+    def test_run_timeout_terminates_the_whole_job(self):
+        # TerminateJobObject (mocked) really ends the child: the side effect
+        # kills the recorded process, mirroring what the kernel does.
+        holder: list = []
+        with mock.patch("os.name", "nt"), \
+             mock.patch("lib.common.exec._win_assign_job",
+                        side_effect=lambda p: (holder.append(p), 4242)[1]), \
+             mock.patch("lib.common.exec._win_terminate_job",
+                        side_effect=lambda _job: holder[0].kill()) as mterm, \
+             mock.patch("lib.common.exec._win_close_job") as mclose:
+            res = C.run([sys.executable, "-c", "import time; time.sleep(30)"],
+                        timeout=1)
+        self.assertEqual(res.returncode, 124)
+        mterm.assert_called_once_with(4242)
+        mclose.assert_called_once_with(4242)
+        self.assertIsNotNone(holder[0].poll())
+
+    def test_run_bounded_timeout_terminates_the_whole_job(self):
+        holder: list = []
+        with mock.patch("os.name", "nt"), \
+             mock.patch("lib.common.exec._win_assign_job",
+                        side_effect=lambda p: (holder.append(p), 4242)[1]), \
+             mock.patch("lib.common.exec._win_terminate_job",
+                        side_effect=lambda _job: holder[0].kill()) as mterm, \
+             mock.patch("lib.common.exec._win_close_job") as mclose:
+            res = C.run_bounded(
+                [sys.executable, "-c",
+                 "import sys, time; sys.stdout.write('x'); sys.stdout.flush(); "
+                 "time.sleep(30)"],
+                timeout=1)
+        self.assertTrue(res.timed_out)
+        mterm.assert_called_once_with(4242)
+        mclose.assert_called_once_with(4242)
+        self.assertIsNotNone(holder[0].poll())
+
+    def test_run_bounded_overflow_reaps_through_the_job(self):
+        holder: list = []
+        with mock.patch("os.name", "nt"), \
+             mock.patch("lib.common.exec._win_assign_job",
+                        side_effect=lambda p: (holder.append(p), 4242)[1]), \
+             mock.patch("lib.common.exec._win_terminate_job",
+                        side_effect=lambda _job: holder[0].kill()) as mterm, \
+             mock.patch("lib.common.exec._win_close_job") as mclose:
+            res = C.run_bounded(
+                [sys.executable, "-c",
+                 "import sys, time; sys.stdout.buffer.write(b'x' * 4096); "
+                 "sys.stdout.flush(); time.sleep(30)"],
+                max_output_bytes=128, abort_on_stdout_overflow=True, timeout=30)
+        self.assertTrue(res.stdout_truncated)
+        mterm.assert_called_once_with(4242)
+        mclose.assert_called_once_with(4242)
+        self.assertIsNotNone(holder[0].poll())
 
 
 class TestConfigSchemaValidation(unittest.TestCase):
