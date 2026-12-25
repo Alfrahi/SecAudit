@@ -36,16 +36,34 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 import tarfile
 import tempfile
+from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "audit" / "toolchain.json"
 CHUNK = 1 << 20
+
+# Per-socket-operation budget passed to urlopen: it bounds each blocking
+# connect or read call individually, never the total transfer time - the
+# size cap below bounds that.
+DEFAULT_TIMEOUT_SEC = 30.0
+# Refusal ceiling for --timeout: one day per blocking call is already far
+# beyond anything a stalled-mirror budget means, and values the C time
+# conversion cannot represent (huge finite floats) must fail validation
+# instead of raising inside the socket layer.
+MAX_TIMEOUT_SEC = 86400.0
+# Hard ceiling on total downloaded bytes. The pinned archive is ~345 MiB
+# compressed (a 406 MB tree of 240 files), so this leaves several times the
+# real size of headroom while still stopping a misbehaving mirror long
+# before it can exhaust the disk holding the installation.
+DEFAULT_MAX_DOWNLOAD_BYTES = 2 << 30
 
 
 def _load_manifest(path: Path) -> dict:
@@ -90,6 +108,37 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _url_host(url: str) -> str:
+    """The ``host[:port]`` of a URL, never carrying any userinfo credentials."""
+    from urllib.parse import urlsplit
+    host_port = (urlsplit(url).netloc or "").rpartition("@")[2]
+    return host_port or "(unknown host)"
+
+
+def _fmt_bytes(n: int) -> str:
+    """Render a byte count in binary units for messages and --help text."""
+    if n < 1024:
+        return f"{n} B"
+    value = float(n)
+    for unit in ("KiB", "MiB", "GiB", "TiB"):
+        value /= 1024
+        if value < 1024 or unit == "TiB":
+            return f"{value:.1f} {unit}"
+    return f"{n} B"
+
+
+def _safe_exc_text(exc: BaseException) -> str:
+    """A bounded, one-line rendering of an exception for console messages.
+
+    Parts of a transport exception can echo server-controlled bytes (a
+    malformed status line, an error string from a hostile peer); control
+    characters are masked and the rendering truncated before it reaches the
+    console.
+    """
+    masked = "".join(ch if ch.isprintable() else "?" for ch in str(exc))
+    return " ".join(masked.split())[:200]
+
+
 def _redact_url_userinfo(url: str) -> str:
     """A URL safe to echo to output: any ``user:password@`` authority is masked.
 
@@ -107,29 +156,104 @@ def _redact_url_userinfo(url: str) -> str:
                        parts.path, parts.query, parts.fragment))
 
 
-def _download(url: str, dest: Path) -> None:
-    """Download the archive over HTTPS (token-authenticated when configured)."""
+def _download(url: str, dest: Path, timeout: float = DEFAULT_TIMEOUT_SEC,
+              max_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES) -> None:
+    """Download the archive over HTTPS (token-authenticated when configured).
+
+    ``timeout`` is the per-socket-operation budget urlopen enforces on every
+    blocking connect or read call: a mirror that stalls for longer than that
+    aborts the transfer instead of hanging the bootstrap.  It is not a total
+    transfer budget - ``max_bytes`` is the hard ceiling on total bytes that
+    bounds transfer duration and disk growth together.  On every abort path
+    (timeout, HTTP error, connection failure, size-cap exceedance) the partial
+    file is removed.
+    """
     if not url.startswith("https://"):
         sys.exit(f"error: refusing non-HTTPS toolchain URL: {_redact_url_userinfo(url)}")
     headers = {"User-Agent": "secaudit-fetch-tools/1.0", "Accept": "application/octet-stream"}
     token = os.environ.get("SECAUDIT_TOOLCHAIN_TOKEN")
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    host = _url_host(url)
+    timeout_msg = (
+        f"error: download from {host} timed out: a connect or read call made no "
+        f"progress for {timeout:g}s - the mirror stalled or the network path is "
+        "dead (the size cap, not this timeout, bounds the total transfer)")
     print(f"downloading {_redact_url_userinfo(url)}")
+    completed = False
     try:
-        with urlopen(Request(url, headers=headers)) as resp, dest.open("wb") as out:
-            total = 0
-            while True:
-                chunk = resp.read(CHUNK)
-                if not chunk:
-                    break
-                out.write(chunk)
-                total += len(chunk)
-                if total and total % (64 << 20) < CHUNK:
-                    print(f"  ... {total >> 20} MiB")
+        with urlopen(Request(url, headers=headers), timeout=timeout) as resp:
+            try:
+                out = dest.open("wb")
+            except OSError as exc:
+                sys.exit(f"error: writing the download to {dest} failed: {exc}")
+            # The sink is closed explicitly (not via a with) so a failure on
+            # the final buffered flush is reported as the local-write class
+            # instead of blaming the mirror.  When an abort is already in
+            # flight, its original error is preserved: the close failure is
+            # only warned about, and the partial file is removed regardless.
+            flushed = False
+            try:
+                total = 0
+                while True:
+                    chunk = resp.read(CHUNK)
+                    if not chunk:
+                        break
+                    try:
+                        out.write(chunk)
+                    except OSError as exc:
+                        sys.exit(
+                            f"error: writing the download to {dest} failed: {exc}")
+                    total += len(chunk)
+                    if total > max_bytes:
+                        sys.exit(
+                            f"error: download from {host} exceeded the "
+                            f"{_fmt_bytes(max_bytes)} size cap (received at least "
+                            f"{_fmt_bytes(total)}) - transfer aborted before the "
+                            "digest check")
+                    if total and total % (64 << 20) < CHUNK:
+                        print(f"  ... {total >> 20} MiB")
+                flushed = True
+            finally:
+                try:
+                    out.close()
+                except Exception as exc:  # any close failure, not just OSError
+                    if flushed:
+                        sys.exit(
+                            f"error: writing the download to {dest} failed: {exc}")
+                    print(f"warning: could not flush the partial download {dest}: "
+                          f"{exc}", file=sys.stderr)
+        completed = True
+    except HTTPError as exc:
+        sys.exit(
+            f"error: download from {host} failed: HTTP {exc.code} "
+            f"{_safe_exc_text(exc.reason)} ({_redact_url_userinfo(url)})")
+    except HTTPException as exc:
+        # A malformed or truncated response (bad status line, incomplete
+        # body): a mirror-side transport failure, not a digest problem.
+        sys.exit(
+            f"error: download from {host} failed: {_safe_exc_text(exc)} "
+            f"({_redact_url_userinfo(url)})")
+    except URLError as exc:
+        if isinstance(exc.reason, TimeoutError):
+            sys.exit(timeout_msg)
+        sys.exit(
+            f"error: download from {host} failed: {_safe_exc_text(exc.reason or exc)} "
+            f"({_redact_url_userinfo(url)})")
+    except TimeoutError:
+        sys.exit(timeout_msg)
     except OSError as exc:
-        sys.exit(f"error: download failed: {exc}")
-    print(f"downloaded {total >> 10} KiB")
+        sys.exit(
+            f"error: download from {host} failed: {_safe_exc_text(exc)} "
+            f"({_redact_url_userinfo(url)})")
+    finally:
+        if not completed:
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError as unlink_exc:
+                print(f"warning: could not remove the partial download {dest}: "
+                      f"{unlink_exc}", file=sys.stderr)
+    print(f"downloaded {total >> 10} KiB from {host}")
 
 
 def _extract(archive: Path, dest: Path) -> Path:
@@ -201,11 +325,31 @@ def main(argv: list[str] | None = None) -> int:
                         help="installation root (default: the repository root)")
     parser.add_argument("--manifest", type=Path, default=MANIFEST,
                         help="toolchain manifest to verify against")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SEC, metavar="SECONDS",
+                        help="per-socket-operation download timeout: each blocking "
+                             "connect or read call aborts after this long, so a stalled "
+                             "mirror cannot hang the bootstrap. This is NOT a total "
+                             "transfer budget - the size cap bounds that. "
+                             f"(default: {DEFAULT_TIMEOUT_SEC:g})")
+    parser.add_argument("--max-download-bytes", type=int,
+                        default=DEFAULT_MAX_DOWNLOAD_BYTES, metavar="BYTES",
+                        help="hard ceiling on total downloaded bytes; the transfer "
+                             "aborts and the partial file is removed once exceeded. "
+                             f"(default: {_fmt_bytes(DEFAULT_MAX_DOWNLOAD_BYTES)} "
+                             f"({DEFAULT_MAX_DOWNLOAD_BYTES} bytes) - comfortably above "
+                             "the pinned archive's real ~345 MiB compressed size)")
     args = parser.parse_args(argv)
 
     chosen = [flag for flag in (args.archive, args.mirror, args.url) if flag is not None]
     if len(chosen) > 1:
         sys.exit("error: --archive, --mirror and --url are mutually exclusive - pick one source")
+
+    if not math.isfinite(args.timeout) or not 0 < args.timeout <= MAX_TIMEOUT_SEC:
+        sys.exit(f"error: --timeout must be a positive number of seconds "
+                 f"(at most {MAX_TIMEOUT_SEC:g}): {args.timeout}")
+    if args.max_download_bytes <= 0:
+        sys.exit("error: --max-download-bytes must be a positive number of bytes: "
+                 f"{args.max_download_bytes}")
 
     manifest = _load_manifest(args.manifest)
     expected = manifest["sha256"].lower()
@@ -225,10 +369,35 @@ def main(argv: list[str] | None = None) -> int:
             url = args.url.strip()
         else:
             url = manifest["url"]
-        fd, tmpname = tempfile.mkstemp(prefix="secaudit-toolchain-", suffix=".tar.gz")
+        # The download temp file lives inside the installation root: a
+        # misbehaving mirror can then never fill a filesystem other than the
+        # one the verified archive must occupy.
+        try:
+            args.dest.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            sys.exit(f"error: cannot create the download directory {args.dest}: {exc}")
+        try:
+            fd, tmpname = tempfile.mkstemp(prefix="secaudit-toolchain-", suffix=".tar.gz",
+                                           dir=args.dest)
+        except OSError as exc:
+            sys.exit(f"error: cannot create the download temp file in {args.dest}: {exc}")
         os.close(fd)
         tmp = source = Path(tmpname)
-        _download(url, source)
+        # Belt-and-braces cleanup around the whole download call: it covers
+        # the refusals _download raises before its own guarded region (the
+        # empty temp file must not survive) and is idempotent with the
+        # removal _download already performs on transfer aborts.
+        downloaded = False
+        try:
+            _download(url, source, timeout=args.timeout, max_bytes=args.max_download_bytes)
+            downloaded = True
+        finally:
+            if not downloaded:
+                try:
+                    source.unlink(missing_ok=True)
+                except OSError as unlink_exc:
+                    print(f"warning: could not remove the partial download {source}: "
+                          f"{unlink_exc}", file=sys.stderr)
 
     try:
         actual = _sha256(source)
@@ -243,7 +412,11 @@ def main(argv: list[str] | None = None) -> int:
         tools = _extract(source, args.dest)
     finally:
         if tmp is not None:
-            tmp.unlink(missing_ok=True)
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError as unlink_exc:
+                print(f"warning: could not remove the downloaded archive {tmp}: "
+                      f"{unlink_exc}", file=sys.stderr)
 
     count = sum(1 for p in tools.rglob("*") if p.is_file())
     print(f"installed {count} files under {tools}")
