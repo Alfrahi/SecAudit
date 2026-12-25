@@ -10,6 +10,10 @@
   "network": "denied",
   "command": ["capa", "--quiet", "--json", "<so>"],
   "config_key": "analyzers.capa.enabled",
+  "config_keys": [
+    "analyzers",
+    "plugins"
+  ],
   "artefact": "findings.capa.json",
   "stage": "capa",
   "timeout_sec": 600,

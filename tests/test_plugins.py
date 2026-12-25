@@ -36,7 +36,8 @@ class TestPluginHost(unittest.TestCase):
         self.td.cleanup()
 
     def _make_plugin(self, name: str, artefact: str, body: str,
-                     *, network: str = "denied", timeout_sec=None) -> dict:
+                     *, network: str = "denied", timeout_sec=None,
+                     config_keys=None) -> dict:
         proot = self.root / "plugins" / name
         proot.mkdir(parents=True, exist_ok=True)
         (proot / "runner.py").write_text(
@@ -57,6 +58,8 @@ class TestPluginHost(unittest.TestCase):
         }
         if timeout_sec is not None:
             manifest["timeout_sec"] = timeout_sec
+        if config_keys is not None:
+            manifest["config_keys"] = config_keys
         # validate + resolve against the temp plugins root
         PR.validate_manifest(manifest, source=name, plugins_root=self.root)
         return manifest
@@ -205,7 +208,8 @@ class TestPluginHostHardening(unittest.TestCase):
         C.CONFIG = C.Config(self._old_cfg)
         self.td.cleanup()
 
-    def _make_plugin(self, name, artefact, body, *, network="denied", timeout_sec=None):
+    def _make_plugin(self, name, artefact, body, *, network="denied", timeout_sec=None,
+                     config_keys=None):
         proot = self.root / "plugins" / name
         proot.mkdir(parents=True, exist_ok=True)
         (proot / "runner.py").write_text(
@@ -222,6 +226,8 @@ class TestPluginHostHardening(unittest.TestCase):
         }
         if timeout_sec is not None:
             manifest["timeout_sec"] = timeout_sec
+        if config_keys is not None:
+            manifest["config_keys"] = config_keys
         PR.validate_manifest(manifest, source=name, plugins_root=self.root)
         return manifest
 
@@ -481,19 +487,24 @@ class TestPluginHostHardening(unittest.TestCase):
         self.assertEqual(res_unavail["status"], "unavailable")
         self.assertIn("not found", res_unavail["reason"].lower())
 
-        # 2. SECAUDIT_PLUGIN_CONFIG forwarding in real isolated child subprocess
+        # 2. SECAUDIT_PLUGIN_CONFIG forwarding in real isolated child subprocess:
+        # exactly the declared section crosses, a private runtime key never does.
         cfg_probe = self._make_plugin(
             "cfgprobe", "findings.cfgprobe.json",
             "import os\n"
             "cfg_data = json.loads(open(os.environ['SECAUDIT_PLUGIN_CONFIG']).read())\n"
             "assert cfg_data['analyzers']['cfgprobe']['marker'] == 'forwarded'\n"
             "assert '_secrets' not in cfg_data\n"
+            "assert 'undeclared_section' not in cfg_data\n"
             "open(f'{a.workdir}/findings.cfgprobe.json', 'w').write(json.dumps({'findings': []}))",
+            config_keys=["analyzers"],
         )
         res_cfg = PR.run_plugin(
             cfg_probe,
             apk=self.apk,
-            cfg={"analyzers": {"cfgprobe": {"enabled": True, "marker": "forwarded"}}, "_secrets": "drop"},
+            cfg={"analyzers": {"cfgprobe": {"enabled": True, "marker": "forwarded"}},
+                 "undeclared_section": {"token": "credential-shaped"},
+                 "_secrets": "drop"},
             workdir=self.work,
             plugins_root=self.root,
         )
@@ -729,6 +740,69 @@ class TestPluginHostHardening(unittest.TestCase):
         self.assertEqual(entry["status"], "ok")
         # the posture survives into the persisted stage record, not just stderr
         self.assertEqual(entry["network_isolation"], "convention-only")
+
+    def test_cli_optional_plugin_stage_persists_config_keys_forwarded(self):
+        import audit as CLI
+        from lib import common as C
+
+        cfg_file = self.root / "cfg.json"
+        work_dir = self.root / "cli_work"
+        reports_dir = self.root / "cli_reports"
+        cfg_file.write_text(json.dumps({
+            "paths": {"apks": str(self.root), "work": str(work_dir),
+                      "reports": str(reports_dir)},
+            "analyzers": {"exodus": {"enabled": True}},
+        }), encoding="utf-8")
+
+        def fake_run_plugin(manifest, *, apk, cfg=None, workdir=None, plugins_root=None):
+            wd_path = Path(workdir)
+            wd_path.mkdir(parents=True, exist_ok=True)
+            C.write_json(wd_path / manifest["artefact"], {"findings": []})
+            return {
+                "plugin": "exodus", "stage": "exodus", "status": "ran_no_findings",
+                "reason": "", "artefact": manifest["artefact"], "findings": 0,
+                "returncode": 0, "duration_sec": 0.01,
+                "config_keys_forwarded": ["analyzers", "paths", "plugin", "target"],
+            }
+
+        with mock.patch.object(PR, "run_plugin", side_effect=fake_run_plugin):
+            rc = CLI.main(["plugins", "--name", "exodus",
+                           "--config", str(cfg_file), "--apk", str(self.apk)])
+        self.assertEqual(rc, 0)
+        wd = C.workdir_for(self.apk, cfg=C.CONFIG)
+        entry = C.load_run_manifest(wd)["exodus"]
+        # the handoff record survives into the persisted stage entry
+        self.assertEqual(entry["config_keys_forwarded"],
+                         ["analyzers", "paths", "plugin", "target"])
+
+        # A launch that never happened records no handoff at all.
+        def fake_not_run(manifest, *, apk, cfg=None, workdir=None, plugins_root=None):
+            return {
+                "plugin": "exodus", "stage": "exodus", "status": "not_run",
+                "reason": "disabled by config", "artefact": manifest["artefact"],
+                "findings": 0, "returncode": None, "duration_sec": None,
+            }
+
+        with mock.patch.object(PR, "run_plugin", side_effect=fake_not_run):
+            CLI.main(["plugins", "--name", "exodus",
+                      "--config", str(cfg_file), "--apk", str(self.apk)])
+        self.assertNotIn("config_keys_forwarded", C.load_run_manifest(wd)["exodus"])
+
+        # A child that launched but failed records no handoff either: the
+        # result carries the keys, and the failure persistence omits them.
+        def fake_timeout(manifest, *, apk, cfg=None, workdir=None, plugins_root=None):
+            return {
+                "plugin": "exodus", "stage": "exodus", "status": "timeout",
+                "reason": "timed out after 120s", "artefact": manifest["artefact"],
+                "findings": 0, "returncode": None, "duration_sec": 120.0,
+                "config_keys_forwarded": ["analyzers", "paths", "plugin", "target"],
+            }
+
+        with mock.patch.object(PR, "run_plugin", side_effect=fake_timeout):
+            CLI.main(["plugins", "--name", "exodus",
+                      "--config", str(cfg_file), "--apk", str(self.apk)])
+        self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "timeout")
+        self.assertNotIn("config_keys_forwarded", C.load_run_manifest(wd)["exodus"])
 
     def test_discover_rejects_duplicate_artefact_across_plugins(self):
         root = self.root / "dup_art"
@@ -1388,6 +1462,304 @@ class TestPluginBoundedOutputs(unittest.TestCase):
         self.assertGreaterEqual(PR._MAX_ARTEFACT_BYTES, 16 * 1024 * 1024)
         self.assertGreaterEqual(PR._MAX_ARTEFACT_ITEMS, 1000)
         self.assertGreaterEqual(PR._CHILD_STREAM_BYTES, 64 * 1024)
+
+
+class TestPluginConfigHandoff(unittest.TestCase):
+    """The deny-by-default config handoff: a plugin child receives a minimal
+    standard context plus exactly the sections its manifest declares."""
+
+    # The audited declarations for the bundled manifests: what each runner,
+    # its backing lib module, and the shared helpers actually read.  A change
+    # here must be a deliberate re-audit of that read surface, never a drive-by.
+    BUNDLED_DECLARATIONS = {
+        "apkid": ["analyzers", "budgets"],
+        "androguard": ["analyzers", "budgets", "plugins", "scan"],
+        "capa": ["analyzers", "plugins"],
+        "exodus": ["analyzers", "budgets"],
+        "flowdroid": ["analyzers", "plugins"],
+        "ghidra": ["analyzers", "plugins"],
+        "mitmproxy": ["analyzers", "budgets", "plugins", "report", "tools"],
+        "objection": ["analyzers", "budgets", "plugins", "report", "tools",
+                      "device", "frida"],
+        "osv_scanner": ["analyzers", "sca", "plugins"],
+        "r2frida": ["analyzers", "budgets", "plugins", "tools"],
+        "rizin": ["analyzers", "budgets", "plugins"],
+        "semgrep": ["analyzers", "report", "scan"],
+        "syft": ["analyzers", "budgets", "plugins"],
+    }
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.apk = self.root / "app.apk"
+        self.apk.write_bytes(b"PK\x03\x04dummy")
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _manifest(self, config_keys=None, **extra) -> dict:
+        m = {
+            "name": "handoff", "entry": "audit/plugins/apkid/runner.py",
+            "artefact": "f.json", "stage": "handoff",
+            "config_key": "analyzers.handoff.enabled", "network": "denied",
+        }
+        if config_keys is not None:
+            m["config_keys"] = config_keys
+        m.update(extra)
+        PR.validate_manifest(m, source="handoff", plugins_root=self.root)
+        return m
+
+    # --- manifest validation ---------------------------------------------
+
+    def test_singular_and_plural_fields_coexist(self):
+        m = self._manifest(config_keys=["analyzers"])
+        self.assertEqual(m["config_key"], "analyzers.handoff.enabled")
+        self.assertEqual(m["config_keys"], ["analyzers"])
+
+    def test_config_keys_must_be_a_list_of_section_names(self):
+        # A string where the list belongs is the singular field's shape: the
+        # error must name both fields so the mix-up cannot pass unnoticed.
+        with self.assertRaises(PluginManifestError) as ctx:
+            self._manifest(config_keys="analyzers.handoff.enabled")
+        self.assertIn("config_keys", str(ctx.exception))
+        self.assertIn("config_key", str(ctx.exception))
+        for bad in ({"analyzers": True}, 7, True):
+            with self.assertRaises(PluginManifestError):
+                self._manifest(config_keys=bad)
+
+    def test_config_keys_entries_must_be_top_level_names(self):
+        for bad in ("analyzers.apkid", "", "  ", None, 7):
+            with self.assertRaises(PluginManifestError) as ctx:
+                self._manifest(config_keys=["analyzers", bad])
+            self.assertIn("config_keys", str(ctx.exception))
+        with self.assertRaises(PluginManifestError) as ctx_dotted:
+            self._manifest(config_keys=["analyzers", "scan.skip_thirdparty_paths"])
+        self.assertIn("config_keys", str(ctx_dotted.exception))
+
+    def test_config_keys_must_not_name_private_runtime_keys(self):
+        with self.assertRaises(PluginManifestError) as ctx:
+            self._manifest(config_keys=["_secrets"])
+        self.assertIn("config_keys", str(ctx.exception))
+
+    def test_config_key_must_be_a_string_when_present(self):
+        # A list where the dotted enable-flag path belongs is the plural
+        # field's shape: the error names both fields.
+        with self.assertRaises(PluginManifestError) as ctx:
+            self._manifest(config_keys=None, config_key=["analyzers.x.enabled"])
+        self.assertIn("config_key", str(ctx.exception))
+        self.assertIn("config_keys", str(ctx.exception))
+
+    # --- the handoff document --------------------------------------------
+
+    def test_standard_context_carries_name_target_and_workdir(self):
+        from lib import common as C
+
+        wd = self.work / "com.example.app"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.app"})
+        doc, forwarded = PR.build_child_config(self._manifest(), {}, workdir=wd)
+        self.assertEqual(doc["plugin"], {"name": "handoff"})
+        self.assertEqual(doc["target"], {"slug": "com.example.app",
+                                         "package": "com.example.app"})
+        self.assertEqual(doc["paths"], {"work": str(wd)})
+        self.assertEqual(forwarded, [])
+
+    def test_package_omitted_when_inventory_is_absent_or_packageless(self):
+        from lib import common as C
+
+        doc, _ = PR.build_child_config(self._manifest(), {}, workdir=self.work)
+        self.assertEqual(doc["target"], {"slug": "work"})
+        C.write_json(self.work / "inventory.json", {"package": ""})
+        doc, _ = PR.build_child_config(self._manifest(), {}, workdir=self.work)
+        self.assertEqual(doc["target"], {"slug": "work"})
+
+    def test_undeclared_sections_and_custom_keys_never_reach_the_child(self):
+        cfg = {
+            "analyzers": {"handoff": {"enabled": True}},
+            "scan": {"skip_thirdparty_paths": ["x"]},
+            "vendor_portal": {"api_token": "credential-shaped-value"},
+        }
+        doc, forwarded = PR.build_child_config(self._manifest(), cfg, workdir=self.work)
+        self.assertEqual(sorted(doc), ["paths", "plugin", "target"])
+        self.assertNotIn("vendor_portal", doc)
+        self.assertEqual(forwarded, [])
+
+    def test_declared_sections_are_forwarded_verbatim_and_unknown_ones_omitted(self):
+        cfg = {
+            "analyzers": {"handoff": {"enabled": True, "bin": "/opt/apkid"}},
+            "budgets": {"handoff": 90},
+        }
+        doc, forwarded = PR.build_child_config(
+            self._manifest(config_keys=["analyzers", "budgets", "not_in_config"]),
+            cfg, workdir=self.work)
+        self.assertEqual(doc["analyzers"], cfg["analyzers"])
+        self.assertEqual(doc["budgets"], cfg["budgets"])
+        self.assertNotIn("not_in_config", doc)
+        self.assertEqual(forwarded, ["analyzers", "budgets"])
+
+    def test_custom_key_is_denied_unless_its_section_is_explicitly_declared(self):
+        # Deny by default holds with or without unrelated declarations: a
+        # made-up section no manifest names never reaches the child.
+        cfg = {"vendor_portal": {"api_token": "credential-shaped-value"},
+               "analyzers": {"handoff": {"enabled": True}}}
+        for keys in (None, ["analyzers"]):
+            doc, _ = PR.build_child_config(self._manifest(config_keys=keys), cfg,
+                                           workdir=self.work)
+            self.assertNotIn("vendor_portal", doc)
+            self.assertNotIn("api_token", str(doc))
+
+    def test_explicitly_declared_custom_section_crosses_and_is_recorded(self):
+        # The declaration is the opt-in: a manifest that names a section by
+        # key forwards it verbatim, and the name is recorded so the handoff
+        # never crosses silently.  Bundled manifests declare only sections
+        # their runners read (pinned above), so a made-up operator section is
+        # denied for every one of them.
+        cfg = {"vendor_portal": {"api_token": "operator-opted-in"},
+               "analyzers": {"handoff": {"enabled": True}}}
+        doc, forwarded = PR.build_child_config(
+            self._manifest(config_keys=["vendor_portal"]), cfg, workdir=self.work)
+        self.assertEqual(doc["vendor_portal"], {"api_token": "operator-opted-in"})
+        self.assertEqual(forwarded, ["vendor_portal"])
+
+    def test_declared_paths_section_replaces_the_standard_context(self):
+        cfg = {"paths": {"work": "/explicit/work", "apks": "apks"}}
+        doc, forwarded = PR.build_child_config(
+            self._manifest(config_keys=["paths"]), cfg, workdir=self.work)
+        self.assertEqual(doc["paths"], {"work": "/explicit/work", "apks": "apks"})
+        self.assertEqual(forwarded, ["paths"])
+
+    # --- the live launch path ---------------------------------------------
+
+    def test_run_plugin_child_receives_only_the_declared_document(self):
+        body = (
+            "import os, json\n"
+            "cfg = json.loads(open(os.environ['SECAUDIT_PLUGIN_CONFIG']).read())\n"
+            "assert cfg['plugin'] == {'name': 'hdoc'}\n"
+            "assert cfg['target']['slug']\n"
+            "assert cfg['paths']['work']\n"
+            "assert cfg['analyzers']['hdoc']['marker'] == 'declared'\n"
+            "assert 'vendor_token' not in json.dumps(cfg)\n"
+            "assert '_secrets' not in cfg\n"
+            "open(f'{a.workdir}/findings.hdoc.json','w').write(json.dumps({'findings': []}))\n"
+        )
+        m = self._make_hdoc_plugin(body, config_keys=["analyzers"])
+        res = PR.run_plugin(
+            m, apk=self.apk,
+            cfg={"analyzers": {"hdoc": {"enabled": True, "marker": "declared"}},
+                 "vendor_token": {"secret": "value"}, "_secrets": "drop"},
+            workdir=self.work, plugins_root=self.root,
+        )
+        self.assertEqual(res["status"], "ran_no_findings")
+        # the launch records what the child's config document contained
+        self.assertEqual(res["config_keys_forwarded"],
+                         sorted({"plugin", "target", "paths", "analyzers"}))
+
+    def test_run_plugin_child_gets_only_standard_context_without_declaration(self):
+        body = (
+            "import os, json\n"
+            "cfg = json.loads(open(os.environ['SECAUDIT_PLUGIN_CONFIG']).read())\n"
+            "assert sorted(cfg) == ['paths', 'plugin', 'target']\n"
+            "open(f'{a.workdir}/findings.hdoc.json','w').write(json.dumps({'findings': []}))\n"
+        )
+        m = self._make_hdoc_plugin(body)
+        res = PR.run_plugin(
+            m, apk=self.apk,
+            cfg={"analyzers": {"hdoc": {"enabled": True}},
+                 "undeclared": {"token": "x"}},
+            workdir=self.work, plugins_root=self.root,
+        )
+        self.assertEqual(res["status"], "ran_no_findings")
+        self.assertEqual(res["config_keys_forwarded"], ["paths", "plugin", "target"])
+
+    def _make_hdoc_plugin(self, body: str, *, config_keys=None) -> dict:
+        proot = self.root / "plugins" / "hdoc"
+        proot.mkdir(parents=True, exist_ok=True)
+        (proot / "runner.py").write_text(
+            "import argparse, json, sys\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--apk'); p.add_argument('--workdir')\n"
+            "a = p.parse_args()\n"
+            f"{body}\n",
+            encoding="utf-8",
+        )
+        m = {
+            "name": "hdoc", "entry": "plugins/hdoc/runner.py",
+            "artefact": "findings.hdoc.json", "stage": "hdoc",
+            "config_key": "analyzers.hdoc.enabled", "network": "denied",
+        }
+        if config_keys is not None:
+            m["config_keys"] = config_keys
+        PR.validate_manifest(m, source="hdoc", plugins_root=self.root)
+        return m
+
+    def test_standard_context_keeps_workdir_validating_runner_alive(self):
+        # A runner that checks --workdir against child-side work_dir() resolution
+        # must pass with the standard context alone: the context names the exact
+        # directory the host launched the child with.  The analyzer's own tool
+        # is stubbed via its python_bin seam so the outcome is deterministic.
+        wd = self.work / "com.example.andro"
+        wd.mkdir(parents=True)
+        fake_py = self.root / "fake-androguard-python.sh"
+        fake_py.write_text(
+            '#!/bin/sh\n'
+            'out=""\nprev=""\n'
+            'for a in "$@"; do\n'
+            '  if [ "$prev" = "--output" ]; then out="$a"; fi\n'
+            '  prev="$a"\n'
+            'done\n'
+            'printf \'{"status": "unavailable", "reason": "fake: not installed"}\\n\' > "$out"\n'
+            'exit 0\n',
+            encoding="utf-8",
+        )
+        fake_py.chmod(0o755)
+        m = PR.discover()["androguard"]
+        res = PR.run_plugin(
+            m, apk=self.apk,
+            cfg={"analyzers": {"androguard": {"enabled": True,
+                                              "python_bin": str(fake_py)}}},
+            workdir=wd,
+        )
+        # The child reached the analyzer (honest unavailable from the stub) —
+        # a workdir escape would have surfaced as error before any of that.
+        self.assertEqual(res["status"], "unavailable")
+        self.assertNotIn("escapes configured work directory", res["reason"])
+
+    # --- bundled manifests -------------------------------------------------
+
+    def test_bundled_manifests_declare_the_audited_allowlists(self):
+        found = PR.discover()
+        self.assertEqual(sorted(found), sorted(self.BUNDLED_DECLARATIONS))
+        for name, expected in self.BUNDLED_DECLARATIONS.items():
+            self.assertEqual(found[name].get("config_keys"), expected, name)
+
+    def test_each_bundled_plugin_receives_exactly_its_declared_sections(self):
+        manifests = PR.discover()
+        cfg = {
+            "analyzers": {n: {"enabled": True} for n in self.BUNDLED_DECLARATIONS},
+            "budgets": {"apkid": 60},
+            "plugins": {"inherit_env": False, "allow_network": False},
+            "scan": {"skip_thirdparty_paths": []},
+            "report": {"evidence_locations": 15},
+            "sca": {"osv": {}},
+            "tools": {"aapt2": "/opt/sdk/build-tools/34.0.0/aapt2"},
+            "device": {"install_flags": "-r -t"},
+            "frida": {"checksums": {}},
+            "vendor_credential": {"token": "must-not-travel"},
+        }
+        for name, declared in self.BUNDLED_DECLARATIONS.items():
+            doc, forwarded = PR.build_child_config(manifests[name], cfg, workdir=self.work)
+            expected = {
+                "plugin": {"name": name},
+                "target": {"slug": self.work.name},
+                "paths": {"work": str(self.work)},
+            }
+            for key in declared:
+                expected[key] = cfg[key]
+            self.assertEqual(doc, expected, name)
+            self.assertEqual(forwarded, sorted(declared), name)
+            self.assertNotIn("vendor_credential", json.dumps(doc))
 
 
 if __name__ == "__main__":

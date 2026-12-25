@@ -8,6 +8,12 @@
   "network": "denied",
   "command": ["python", "-m", "androguard"],
   "config_key": "analyzers.androguard.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets",
+    "plugins",
+    "scan"
+  ],
   "artefact": "findings.androguard.json",
   "stage": "androguard",
   "timeout_sec": 180,

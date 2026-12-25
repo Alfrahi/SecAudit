@@ -258,6 +258,11 @@ class StageResult:
     # network namespace ("netns") or with no namespace ("convention-only").
     # Absent for every other stage and for launches that never happened.
     network_isolation: str | None = None
+    # Plugin-stage only: the top-level keys of the config document the child
+    # was handed via SECAUDIT_PLUGIN_CONFIG (the standard launch context plus
+    # the sections its manifest declared).  Recorded on successful runs only;
+    # absent for every other stage and for launches that never happened.
+    config_keys_forwarded: list[str] | None = None
     # Dynamic-stage only: provenance (name, confined path, SHA-256, size) of
     # the operator-supplied custom hook scripts loaded into the session.  The
     # scripts are read and hashed by the driver before assembly, so these
@@ -288,6 +293,8 @@ class StageResult:
             out["artefact_hashes"] = dict(self.artefact_hashes)
         if self.network_isolation is not None:
             out["network_isolation"] = str(self.network_isolation)
+        if self.config_keys_forwarded is not None:
+            out["config_keys_forwarded"] = list(self.config_keys_forwarded)
         if self.custom_hooks is not None:
             out["custom_hooks"] = [dict(h) for h in self.custom_hooks]
         return out
@@ -388,6 +395,7 @@ def record_stage_status(
     tool_versions: dict[str, str] | None = None,
     artefact_hashes: dict[str, str] | None = None,
     network_isolation: str | None = None,
+    config_keys_forwarded: list[str] | None = None,
     custom_hooks: list[dict] | None = None,
     cfg: Config | dict | None = None,
 ) -> Path:
@@ -414,6 +422,7 @@ def record_stage_status(
         tool_versions=tool_versions,
         artefact_hashes=eff_hashes,
         network_isolation=network_isolation,
+        config_keys_forwarded=config_keys_forwarded,
         custom_hooks=custom_hooks,
         recorded_at=C.now_iso(),
     )

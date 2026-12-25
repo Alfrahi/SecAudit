@@ -8,6 +8,13 @@
   "network": "optional",
   "command": ["mitmdump", "-q", "-n", "-r", "<capture>", "-s", "audit/plugins/mitmproxy/_passive_addon.py"],
   "config_key": "analyzers.mitmproxy.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets",
+    "plugins",
+    "report",
+    "tools"
+  ],
   "artefact": "findings.mitmproxy.json",
   "stage": "mitmproxy",
   "platforms": ["android", "ios"],

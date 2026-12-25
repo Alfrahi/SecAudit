@@ -9,6 +9,12 @@
   "network_isolation": false,
   "command": ["r2", "-q", "-e", "cfg.sandbox=true", "-e", "scr.color=0", "-e", "scr.interactive=false", "-e", "log.level=0", "-c", "\\ij;\\ilj;\\dmj", "frida://spawn/usb//<pkg>"],
   "config_key": "analyzers.r2frida.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets",
+    "plugins",
+    "tools"
+  ],
   "artefact": "findings.r2frida.json",
   "stage": "r2frida",
   "timeout_sec": 180,

@@ -10,6 +10,10 @@
   "network": "denied",
   "command": ["analyzeHeadless", "<project_dir>", "SecAuditDeepNative", "-import", "<so>", "-postScript", "SecAuditExports.py"],
   "config_key": "analyzers.ghidra.enabled",
+  "config_keys": [
+    "analyzers",
+    "plugins"
+  ],
   "artefact": "findings.ghidra.json",
   "stage": "ghidra",
   "timeout_sec": 600,

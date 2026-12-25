@@ -25,9 +25,24 @@ A plugin manifest (``plugin.json``) declares the metadata the host relies on::
       "artefact": "findings.apkid.json",
       "stage": "apkid",
       "config_key": "analyzers.apkid.enabled",
+      "config_keys": ["analyzers", "budgets"],  // top-level sections the child may read
       "network": "denied",        // denied | optional | required
       "timeout_sec": 60           // optional; falls back to the stage budget
     }
+
+``config_key`` (singular) is the dotted config path of the plugin's *enable*
+flag; ``config_keys`` (plural) is the allowlist of top-level config sections
+the host copies into the child's ``SECAUDIT_PLUGIN_CONFIG`` document.  The
+handoff is deny by default: a child receives a minimal standard context (its
+own name, the target slug and package when known, the work directory it was
+launched with) plus exactly the declared sections that exist in the effective
+config — nothing else, and no operator value rides along undeclared.  A
+custom operator key (a credential-shaped token under a made-up section, for
+instance) reaches a child only when a manifest explicitly declares its
+section by name, and every top-level key of the handed document is recorded
+on the run result, so nothing crosses silently.  This governs the host
+handoff only: a child run with ``SECAUDIT_PLUGIN_CONFIG`` unset falls back to
+the repository's own ``load_config()`` and is outside this boundary.
 
 A ``network: "denied"`` declaration is enforced at the kernel boundary where
 the host allows it, not only by convention.  Under
@@ -174,6 +189,35 @@ def validate_manifest(data: Any, *, source: str = "plugin",
     if iso is not None and not isinstance(iso, bool):
         raise PluginManifestError(
             f"{source}: network_isolation must be a bool when present, got {iso!r}"
+        )
+    # The forwarded-section allowlist (plural) and the enable-flag path
+    # (singular) are distinct fields; using one where the other belongs must
+    # fail loudly with both names in the message so a plugin author cannot
+    # mistake a silent no-op for a declaration.
+    keys = data.get("config_keys")
+    if keys is not None:
+        if not isinstance(keys, list):
+            raise PluginManifestError(
+                f"{source}: config_keys must be a list of top-level config section "
+                f"names (config_key is the singular enable-flag path); got {keys!r}"
+            )
+        for idx, entry in enumerate(keys):
+            if not isinstance(entry, str) or not entry.strip() or "." in entry:
+                raise PluginManifestError(
+                    f"{source}: config_keys[{idx}] must be a non-empty top-level config "
+                    f"section name without dots (e.g. 'analyzers'; the singular "
+                    f"config_key takes the dotted enable-flag path); got {entry!r}"
+                )
+            if entry.strip().startswith("_"):
+                raise PluginManifestError(
+                    f"{source}: config_keys[{idx}] must not name a private runtime key "
+                    f"(underscore-prefixed keys are never forwarded); got {entry!r}"
+                )
+    enable_key = data.get("config_key")
+    if enable_key is not None and not isinstance(enable_key, str):
+        raise PluginManifestError(
+            f"{source}: config_key must be the dotted enable-flag path string "
+            f"(config_keys is the plural forwarded-section allowlist); got {enable_key!r}"
         )
 
 
@@ -523,6 +567,59 @@ def _discard_artefact(path: Path) -> None:
         pass
 
 
+def _child_standard_context(name: str, wd: Path) -> dict[str, Any]:
+    """The minimal context every plugin child receives regardless of allowlist.
+
+    The child learns its own identity (``plugin.name``), the target it is
+    scanning (``target.slug``, plus ``target.package`` when the work
+    directory's inventory recorded one), and the work directory it was
+    launched with (``paths.work`` — the value child-side ``C.work_dir()``
+    resolution and workdir escape checks evaluate against).  These keys are
+    launch context, not operator configuration: no config value reaches the
+    child through them undeclared.  A manifest may still declare one of these
+    names in ``config_keys``; the declared section then replaces the
+    same-named context key wholesale (:func:`build_child_config` precedence).
+    """
+    target: dict[str, Any] = {"slug": wd.name}
+    inv = C.read_json(wd / "inventory.json")
+    pkg = inv.get("package") if isinstance(inv, dict) else None
+    if isinstance(pkg, str) and pkg.strip():
+        target["package"] = pkg.strip()
+    return {
+        "plugin": {"name": name},
+        "target": target,
+        "paths": {"work": str(wd)},
+    }
+
+
+def build_child_config(manifest: dict, cfg: C.Config | dict | None = None, *,
+                       workdir: Path | str) -> tuple[dict[str, Any], list[str]]:
+    """Build the config document handed to a plugin child, deny by default.
+
+    Starts from :func:`_child_standard_context` and copies each top-level
+    section the manifest's ``config_keys`` allowlist requests, only when the
+    effective config actually carries it.  Undeclared sections — including
+    any custom operator key — never reach the child; a requested key the
+    config does not carry is omitted silently (the manifest itself was
+    validated up front).  A declared section replaces the same-named standard
+    context key, so an explicit ``paths`` declaration forwards the operator's
+    effective section.  Returns ``(document, forwarded_keys)`` where the
+    second item is the sorted list of top-level keys actually copied from the
+    config.
+    """
+    c = C.as_config(cfg)
+    name = str(manifest.get("name") or "plugin")
+    doc = _child_standard_context(name, Path(workdir))
+    raw = manifest.get("config_keys")
+    forwarded: set[str] = set()
+    for entry in raw if isinstance(raw, list) else ():
+        key = str(entry).strip()
+        if key in c:
+            doc[key] = c[key]
+            forwarded.add(key)
+    return doc, sorted(forwarded)
+
+
 def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
                workdir: Path | str | None = None,
                plugins_root: Path | None = None) -> dict:
@@ -534,7 +631,10 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
     that reaches the launch step additionally carries ``network_isolation`` —
     ``netns`` when the launch was wrapped in a fresh network namespace,
     ``convention-only`` otherwise (wrap disabled by config, manifest opt-out,
-    or host refusal); earlier outcomes carry no posture.
+    or host refusal); earlier outcomes carry no posture.  A child that reaches
+    the launch step also carries ``config_keys_forwarded`` — the sorted
+    top-level keys of the config document it was handed — so the run manifest
+    can show exactly what crossed the boundary.
     """
     c = C.as_config(cfg)
     name = str(manifest.get("name") or "plugin")
@@ -635,15 +735,22 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
         env[EXPERIMENTAL_ENV] = "1"
     cfg_tmp: Path | None = None
     try:
-        safe_cfg = {k: v for k, v in dict(c).items() if k != "_secrets"}
+        child_cfg, _declared = build_child_config(manifest, c, workdir=wd)
         fd, tmp_name = tempfile.mkstemp(
             prefix=f".secaudit-plugin-cfg-{secrets.token_hex(4)}-",
             suffix=".json",
         )
         cfg_tmp = Path(tmp_name)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(safe_cfg, fh)
+            json.dump(child_cfg, fh)
         env["SECAUDIT_PLUGIN_CONFIG"] = str(cfg_tmp)
+        # Record what the handoff carried: the top-level keys of the child's
+        # config document — the standard context plus exactly the declared
+        # sections that existed in the effective config.  The fact rides the
+        # run result from launch onward; the stage recorder persists it into
+        # the run manifest on successful runs only, like the engine
+        # provenance.
+        result["config_keys_forwarded"] = sorted(child_cfg)
         rc, out, err, timed_out, duration = _launch(cmd, timeout, env, cwd=wd)
     except OSError as exc:
         # Launch failure (missing interpreter, fd exhaustion): not a plugin error.

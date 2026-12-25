@@ -9,6 +9,15 @@
   "network_isolation": false,
   "command": ["objection", "-S", "<serial>", "-n", "<pkg>", "run", "<readonly_cmd>"],
   "config_key": "analyzers.objection.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets",
+    "plugins",
+    "report",
+    "tools",
+    "device",
+    "frida"
+  ],
   "artefact": "findings.objection.json",
   "stage": "objection",
   "entry": "audit/plugins/objection/runner.py"

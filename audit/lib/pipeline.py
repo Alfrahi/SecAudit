@@ -270,6 +270,7 @@ def record_stage_run(
     tool_versions: dict[str, str] | None = None,
     apk_sha256: str | None = None,
     network_isolation: str | None = None,
+    config_keys_forwarded: list[str] | None = None,
     budget_exceeded: bool | None = None,
     custom_hooks: list[dict] | None = None,
 ) -> Path:
@@ -304,6 +305,7 @@ def record_stage_run(
         tool_versions=tool_versions,
         artefact_hashes=art_hashes,
         network_isolation=network_isolation,
+        config_keys_forwarded=config_keys_forwarded,
         custom_hooks=custom_hooks,
         cfg=cfg,
     )

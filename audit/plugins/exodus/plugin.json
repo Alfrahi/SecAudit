@@ -8,6 +8,10 @@
   "network": "denied",
   "command": ["data-only", "audit/plugins/exodus/trackers.json"],
   "config_key": "analyzers.exodus.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets"
+  ],
   "artefact": "findings.exodus.json",
   "stage": "exodus",
   "timeout_sec": 120,

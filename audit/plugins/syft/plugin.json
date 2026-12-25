@@ -9,6 +9,11 @@
   "network": "denied",
   "command": ["syft", "scan", "-q", "-o", "syft-json", "file:<apk>"],
   "config_key": "analyzers.syft.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets",
+    "plugins"
+  ],
   "artefact": "findings.syft.json",
   "stage": "syft",
   "platforms": ["android", "ios"],

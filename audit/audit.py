@@ -1175,14 +1175,16 @@ def _run_optional_plugin_stage(
                                 cfg=cfg, artefacts=[artefact],
                                 reason=partial_reason,
                                 tool_versions=tool_vers,
-                                network_isolation=res.get("network_isolation"))
+                                network_isolation=res.get("network_isolation"),
+                                config_keys_forwarded=res.get("config_keys_forwarded"))
             C.warn(f"{apk.name}: {pname} partial "
                    f"({res.get('findings', 0)} finding(s); {partial_reason})")
             return
         PL.record_stage_run(wd(), stage, status="ok", started=started, cfg=cfg,
                             artefacts=[artefact],
                             tool_versions=tool_vers,
-                            network_isolation=res.get("network_isolation"))
+                            network_isolation=res.get("network_isolation"),
+                            config_keys_forwarded=res.get("config_keys_forwarded"))
         C.ok(f"{apk.name}: {pname} -> {res.get('findings', 0)} finding(s)")
 
     def _on_not_run(res, started):
@@ -1256,7 +1258,8 @@ def _run_apkid_stage(
         tool_vers = {"apkid": ver} if ver else None
         PL.record_stage_run(wd(), "apkid", status="ok", started=started, cfg=cfg,
                             artefacts=[artefact], tool_versions=tool_vers,
-                            network_isolation=res.get("network_isolation"))
+                            network_isolation=res.get("network_isolation"),
+                            config_keys_forwarded=res.get("config_keys_forwarded"))
         C.ok(f"{apk.name}: apkid {counts}")
 
     def _on_not_run(res, started):

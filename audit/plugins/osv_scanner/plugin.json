@@ -9,6 +9,11 @@
   "network": "denied",
   "command": ["osv-scanner", "--offline", "--format", "json"],
   "config_key": "analyzers.osv_scanner.enabled",
+  "config_keys": [
+    "analyzers",
+    "sca",
+    "plugins"
+  ],
   "artefact": "findings.osv_scanner.json",
   "stage": "osv_scanner",
   "platforms": ["android", "ios"],

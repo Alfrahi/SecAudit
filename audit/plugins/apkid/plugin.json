@@ -8,6 +8,10 @@
   "network": "denied",
   "command": ["apkid", "-j"],
   "config_key": "analyzers.apkid.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets"
+  ],
   "artefact": "findings.apkid.json",
   "stage": "apkid",
   "entry": "audit/plugins/apkid/runner.py"

@@ -9,6 +9,10 @@
   "network": "denied",
   "command": ["flowdroid", "--apk", "<apk>", "--output", "<out>", "--outputFormat", "json"],
   "config_key": "analyzers.flowdroid.enabled",
+  "config_keys": [
+    "analyzers",
+    "plugins"
+  ],
   "artefact": "findings.flowdroid.json",
   "stage": "flowdroid",
   "timeout_sec": 300,

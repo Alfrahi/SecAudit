@@ -8,6 +8,11 @@
   "network": "denied",
   "command": ["rizin", "-q", "-e", "log.level=0", "-e", "scr.color=0", "-e", "bin.demangle=false", "-c", "ij;iij", "<so>"],
   "config_key": "analyzers.rizin.enabled",
+  "config_keys": [
+    "analyzers",
+    "budgets",
+    "plugins"
+  ],
   "artefact": "findings.rizin.json",
   "stage": "rizin",
   "timeout_sec": 180,

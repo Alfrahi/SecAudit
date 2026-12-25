@@ -2305,8 +2305,8 @@ External analyzers are driven through the subprocess plugin host
 (`audit/lib/plugins/runner.py`), which discovers `audit/plugins/<name>/plugin.json`
 manifests, runs each `runner.py` entry in its own process group with a minimal
 environment (no host credentials; `.env` loading is blocked for isolated
-children unless `plugins.inherit_env` is set, and sanitized config is forwarded
-via `SECAUDIT_PLUGIN_CONFIG`), enforces per-plugin timeouts, and reports an
+children unless `plugins.inherit_env` is set, and the config handoff is
+deny-by-default — see below), enforces per-plugin timeouts, and reports an
 honest status: `ok | ran_no_findings | not_run | unavailable | error | timeout |
 denied_network`. Both `sec-audit apkid` and `sec-audit all` execute APKiD
 through this plugin host and record its status, duration, budget, and hashes
@@ -2314,6 +2314,33 @@ into `run_manifest.json`. A plugin declaring `network: required` is refused
 (`denied_network`) under the local-only posture unless `plugins.allow_network` is
 set; children inherit the full environment only when `plugins.inherit_env` is set
 (off by default, trusted first-party plugins only).
+
+**Deny-by-default config handoff.** The config document a child receives via
+`SECAUDIT_PLUGIN_CONFIG` is built from a minimal standard context — the
+plugin's own name, the target slug and package when the work directory's
+inventory recorded one, and the work directory the child was launched with —
+plus exactly the top-level config sections the manifest's `config_keys` list
+declares (e.g. `"config_keys": ["analyzers", "budgets"]`), and only when the
+effective config actually carries them. Every bundled manifest declares the
+sections its runner, its backing module, and the shared helpers read
+(`analyzers.<name>.*` options, `budgets.*` timeouts, `plugins.*` env/network
+posture, the `tools` SDK resolution, the `device`/`frida` knobs the
+objection prepare-target path consults, and the `scan`/`report`/`sca` knobs
+specific analyzers consult); nothing else crosses the boundary. A custom
+operator key — a token under a made-up section, for instance — reaches a
+child only when a manifest explicitly declares its section by name, and the
+top-level keys of every handed document ride the plugin run result (persisted
+into the run manifest entry on successful runs), so no operator value crosses
+silently. `config_keys` (plural, forwarded sections) is a distinct field from
+`config_key` (singular, the dotted enable-flag path); using one where the
+other belongs fails manifest validation with an error naming both. The
+allowlist governs the host handoff only — it is not a sandbox: a child run
+with `SECAUDIT_PLUGIN_CONFIG` unset (direct manual invocation of a runner)
+falls back to the repository's own `audit/config.json` and is outside this
+boundary. A successful run records the top-level keys the child's config
+document actually contained as `config_keys_forwarded` in its
+`run_manifest.json` entry, so an operator can audit what crossed per plugin
+and per run.
 
 **Bounded capture and strict artefact acceptance.** Everything a plugin child
 writes is read through hard bounds: captured stdout/stderr are retained only up
@@ -4407,7 +4434,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3372 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3390 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
