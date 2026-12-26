@@ -580,6 +580,199 @@ class TestSecretEngine(unittest.TestCase):
             self.assertEqual(t_max, 20 * 1024 * 1024)
 
 
+class TestFormatAwareThresholds(unittest.TestCase):
+    """Context-sensitive floors: strongly sensitive key names relax the
+    toolkit default length/entropy thresholds; placeholder fillers and very
+    short values stay dismissed; explicit operator floors always govern."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_strong_key_short_credential_classifies(self):
+        # The motivating shape: a real password length assigned to a
+        # password-bearing key name, below the generic 16-char floor.
+        k, sev, conf, _ = SEC.classify("Sup3rS3cret!", key_hint="db_password")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+        self.assertEqual(conf, "potential")
+
+        # Bare/plural token and credential key forms reach the same path.
+        for key in ("db_token", "credentials", "user_auth", "auth_key"):
+            k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint=key)
+            self.assertEqual(k, "credential", key)
+
+        # An 8-char moderate-entropy password is caught; a 7-char one is not.
+        k, _, _, _ = SEC.classify("Xk3$mQ9z", key_hint="password")
+        self.assertEqual(k, "credential")
+        k, _, _, reason = SEC.classify("hunter2", key_hint="db_password")
+        self.assertEqual(k, "non_secret")
+        self.assertIn("below threshold", reason)
+
+    def test_generic_key_short_value_stays_dismissed(self):
+        # Credential-adjacent nouns that pass the keyword gate but do not name
+        # the credential keep the configured floors.
+        k, _, _, reason = SEC.classify("Sup3rS3cret!", key_hint="encryption_key")
+        self.assertEqual(k, "non_secret")
+        self.assertIn("below threshold 16", reason)
+
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="bearer")
+        self.assertEqual(k, "non_secret")
+
+        # Keys without any sensitive keyword never classify.
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="app_name")
+        self.assertEqual(k, "non_secret")
+
+    def test_generic_key_long_random_value_still_classifies(self):
+        # The generic keyword path is unchanged: long high-entropy values on
+        # generic key names remain findings.
+        k, sev, conf, _ = SEC.classify("xK9mQ2vNp7wR4tZ9qLb", key_hint="encryption_key")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+        self.assertEqual(conf, "potential")
+
+        k, _, _, _ = SEC.classify("xK9mQ2vNp7wR4tZ9qLbA", key_hint="bearer")
+        self.assertEqual(k, "credential")
+
+        # The classic generic finding is unchanged too.
+        k, _, _, _ = SEC.classify("abcdef1234567890", key_hint="client_secret")
+        self.assertEqual(k, "credential")
+
+    def test_auth_keyword_bounds(self):
+        # The bounded auth forms match credential material only: a bare
+        # ``auth`` or qualified auth compound classifies, lookalike words
+        # never reach the sensitive-key path.
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="auth_token_value")
+        self.assertEqual(k, "credential")  # qualified auth compound, like password_hash
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="author_id")
+        self.assertEqual(k, "non_secret")
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="authorization_header")
+        self.assertEqual(k, "non_secret")
+
+    def test_placeholder_values_never_classify(self):
+        for val in ("changeme", "change_me", "change-me", "CHANGE_ME1", "changeit",
+                    "dummy", "DUMMY1234", "sample", "test", "TEST1234",
+                    "xxxx", "XXXXXXXX", "****", "....", "____", "####"):
+            k, sev, _, reason = SEC.classify(val, key_hint="password")
+            self.assertEqual(k, "non_secret", val)
+            self.assertEqual(sev, "info", val)
+            self.assertIn("Placeholder", reason, val)
+
+        # Real-looking values on the same keys still classify.
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="password")
+        self.assertEqual(k, "credential")
+
+    def test_placeholder_guard_matches_exact_fillers_only(self):
+        # The guard matches whole filler literals, not values that merely
+        # contain or extend a filler word; those are judged by the floors.
+        k, _, _, reason = SEC.classify("dummy", key_hint="client_secret")
+        self.assertEqual(k, "non_secret")
+        self.assertIn("Placeholder", reason)
+
+        k, _, _, _ = SEC.classify("testkey123456", key_hint="client_secret")
+        self.assertEqual(k, "credential")
+
+        k, _, _, _ = SEC.classify("testing", key_hint="client_secret")
+        self.assertEqual(k, "non_secret")  # 7 chars, below the relaxed length floor
+
+    def test_absolute_minimum_length(self):
+        # Values shorter than the absolute minimum are dismissed regardless of
+        # how sensitive the key name is.
+        k, _, _, reason = SEC.classify("abc12", key_hint="password")
+        self.assertEqual(k, "non_secret")
+        self.assertIn("absolute minimum", reason)
+
+        # The absolute minimum holds even when the caller lowers the floors.
+        k, _, _, reason = SEC.classify("abc12", key_hint="password", min_length=1, min_entropy=0.0)
+        self.assertEqual(k, "non_secret")
+        self.assertIn("absolute minimum", reason)
+
+    def test_strong_relaxation_applies_only_at_default_floors(self):
+        # An explicitly raised floor is honored verbatim on a strong key.
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="db_password", min_entropy=4.5)
+        self.assertEqual(k, "non_secret")
+        k, _, _, _ = SEC.classify("Sup3rS3cret!", key_hint="db_password", min_length=32)
+        self.assertEqual(k, "non_secret")
+
+        # An explicitly lowered floor is honored verbatim (never re-relaxed
+        # downward and never raised): a 9-char value passes the relaxed
+        # default length floor of 8 but not the caller's explicit 10.
+        k, _, _, reason = SEC.classify("Xk3$mQ9zP", key_hint="password", min_length=10)
+        self.assertEqual(k, "non_secret")
+        self.assertIn("below threshold 10", reason)
+
+        k, _, _, _ = SEC.classify("aaaabbbb", key_hint="api_key", min_entropy=1.0, min_length=8)
+        self.assertEqual(k, "credential")
+        k, _, _, _ = SEC.classify("aaaabbbb", key_hint="password", min_entropy=1.0, min_length=8)
+        self.assertEqual(k, "credential")
+
+    def test_keyword_gate_extension_bounded(self):
+        # The gate extension admits bare token/credential keys without
+        # admitting lookalike words.
+        k, _, _, _ = SEC.classify("xK9mQ2vNp7wR4tZ", key_hint="tokenize")
+        self.assertEqual(k, "non_secret")
+        k, _, _, _ = SEC.classify("xK9mQ2vNp7wR4tZ", key_hint="credentialize")
+        self.assertEqual(k, "non_secret")
+        k, _, _, _ = SEC.classify("xK9mQ2vNp7wR4tZ", key_hint="db_token")
+        self.assertEqual(k, "credential")
+
+    def test_structural_formats_precede_thresholds(self):
+        # Structural token formats classify exactly as before, regardless of
+        # key name or the relaxed floors.
+        for val, kind, sev in (
+            ("sk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f", "credential", "critical"),
+            ("AKIAIOSFODNN7EXAMPLE", "credential", "critical"),
+            ("ghp_123456789012345678901234567890123456", "credential", "critical"),
+            ("xoxb-1234567890-123456789012-abcdefghijklmnopqrstuvwx", "credential", "high"),
+        ):
+            k, s, conf, _ = SEC.classify(val)
+            self.assertEqual(k, kind, val)
+            self.assertEqual(s, sev, val)
+
+        jwt_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        k, sev, conf, _ = SEC.classify(jwt_token, key_hint="auth")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+        self.assertEqual(conf, "likely")
+
+    def test_short_credential_in_code_scan(self):
+        # End to end through the code rule path: a 12-char DB password on a
+        # strongly sensitive key name becomes a SECRET-ASSIGN finding, while
+        # the placeholder and generic-key equivalents stay silent.
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "Creds.java").write_text(
+                'class Creds {\n'
+                '    private static final String DB_PASSWORD = "Sup3rS3cret!";\n'
+                '    private static final String TEST_PASSWORD = "changeme123";\n'
+                '}\n'
+            )
+            findings = S.scan_code(src)
+            assign = [f for f in findings if f.rule_id == "SECRET-ASSIGN"]
+            self.assertEqual(len(assign), 1)
+            self.assertEqual(assign[0].confidence, "potential")
+
+    def test_short_credential_in_resource_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            values = root / "res" / "values"
+            values.mkdir(parents=True)
+            (values / "strings.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<resources>\n'
+                '    <string name="db_password">Sup3rS3cret!</string>\n'
+                '    <string name="api_key_hint">changeme</string>\n'
+                '</resources>\n'
+            )
+            findings = S.scan_resources(root)
+            assign = [f for f in findings if f.rule_id == "SECRET-ASSIGN"]
+            self.assertEqual(len(assign), 1)
+            self.assertIn("res/values/strings.xml", assign[0].location)
+
+
 class TestResourceSecretScan(unittest.TestCase):
     """Integration tests for non-Java resource and asset secret scanning."""
 
