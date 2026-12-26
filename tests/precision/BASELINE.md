@@ -1,23 +1,23 @@
 ## Fixture Precision & Recall Harness Report
 
 - **Fixtures Evaluated:** 4
-- **Labelled Assertions:** 408
-- **Counts:** TP=119, FP=0, TN=289, FN=0
+- **Labelled Assertions:** 412
+- **Counts:** TP=119, FP=0, TN=293, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
-- **Active Rule Coverage:** 164/164 (100.0%)
-- **Positively Asserted Rules:** 50/164 (30.5%)
-- **Negative-Only Rules:** 114
+- **Active Rule Coverage:** 165/165 (100.0%)
+- **Positively Asserted Rules:** 50/165 (30.3%)
+- **Negative-Only Rules:** 115
 - **Recall Note:** `n/a` in per-rule metrics denotes negative-only coverage (no expected-fire assertion), not 100% recall.
 - **Threshold Status:** PASS
 
 ### Per-Fixture Summary
 | Fixture | TP | FP | TN | FN | Precision | Recall | Unlabelled |
 |---|---|---|---|---|---|---|---|
-| com.secaudit.fixture | 35 | 0 | 56 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.clean | 6 | 0 | 158 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.obfuscated | 33 | 0 | 27 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.v1only | 45 | 0 | 48 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture | 35 | 0 | 57 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.clean | 6 | 0 | 159 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.obfuscated | 33 | 0 | 28 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.v1only | 45 | 0 | 49 | 0 | 100.0% | 100.0% | 0 |
 
 ### Per-Rule FP/FN Breakdown
 | Rule ID | TP | FP | TN | FN | Precision | Recall | Mismatches |
@@ -163,6 +163,7 @@
 | STORE-ENCRYPTED-DATASTORE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | STORE-ENCRYPTED-DB | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | STORE-EXTERNAL | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| STORE-EXTERNAL-APPSCOPED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | STORE-MODE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | STORE-PLAINTEXT | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | STORE-PLAINTEXT-DB | 0 | 0 | 1 | 0 | n/a | n/a | 0 |

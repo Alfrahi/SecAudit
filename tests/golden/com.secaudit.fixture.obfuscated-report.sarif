@@ -822,12 +822,12 @@
             },
             {
               "id": "STORE-EXTERNAL",
-              "name": "External_storage_used_for_app_data",
+              "name": "Data_written_to_world_readable_external_storage",
               "shortDescription": {
-                "text": "External storage used for app data"
+                "text": "Data written to world-readable external storage"
               },
               "fullDescription": {
-                "text": "Files on shared external storage are readable by other apps with storage permissions."
+                "text": "Legacy shared-storage paths are readable by other apps with storage permissions."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -3196,9 +3196,22 @@
           "kind": "fail",
           "level": "warning",
           "message": {
-            "text": "External storage used for app data: 1 occurrence(s) in smali"
+            "text": "Data written to world-readable external storage: 2 occurrence(s) in smali"
           },
           "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 540,
+                  "snippet": {
+                    "text": "const-string p3, \"/sdcard/audit_dump.txt\""
+                  }
+                }
+              }
+            },
             {
               "physicalLocation": {
                 "artifactLocation": {
@@ -3214,9 +3227,25 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "c6de99d8e0bd126aa8bd58eaf3b44d84f5593a903e544980d61fa6484ef6cedd",
-            "primaryLocationLineHash": "251bf851250adecdc687f9aa3f2e17f0c0194ac36487bab809263c31900a1723"
+            "primaryLocationHash": "7c73b1f53282153ba9428ece30b5359b4056a19793ae5c01da170dc6a20d753b",
+            "primaryLocationLineHash": "f51c48295b6af16d439dbe8060dc1f3ac928e6c5b53ca6660f713c4ee2ff34eb"
           },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 568,
+                  "snippet": {
+                    "text": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;"
+                  }
+                }
+              }
+            }
+          ],
           "properties": {
             "severity": "medium",
             "confidence": "likely",
@@ -3243,11 +3272,11 @@
               "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
               "class_name": "com.secaudit.fixture.VulnApp",
               "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-              "method": "storeExternalImage",
+              "method": "saveToken",
               "hook_class": "",
               "hook_method": "",
-              "discriminator": "com.secaudit.fixture.VulnApp#storeExternalImage",
-              "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp#storeExternalImage"
+              "discriminator": "com.secaudit.fixture.VulnApp#saveToken",
+              "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp#saveToken"
             }
           }
         },

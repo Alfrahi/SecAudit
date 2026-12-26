@@ -783,7 +783,7 @@
     }
   },
   "focused_flows": {
-    "schema_version": "1.0",
+    "schema_version": "1.1",
     "components_analyzed": 1,
     "flows": [],
     "summary": {
@@ -888,12 +888,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "22eee1124d4d656c_1a70d1c14e1a671c99e0ce74",
+    "key": "22eee1124d4d656c_26e6f06fcf3446939964217a",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.6+0.1.0+c1eca690df54",
+    "analyzer_version": "static/1.6+0.1.0+6a51f1ecd4d2",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

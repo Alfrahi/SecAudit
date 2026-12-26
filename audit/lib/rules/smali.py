@@ -75,13 +75,15 @@ SMALI_RULES = [
     ),
     dict(
         id="STORE-EXTERNAL",
-        title="External storage used for app data",
+        title="Data written to world-readable external storage",
         severity="medium",
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
         confidence="likely",
-        regex=r'getExternalStorageDirectory|getExternalStoragePublicDirectory|getExternalFilesDir',
-        note="Files on shared external storage are readable by other apps with storage permissions.",
+        # Same calibration as the Java rule: only the world-readable legacy
+        # paths stay a defect; app-scoped APIs are the recommended pattern.
+        regex=r'getExternalStorageDirectory|/sdcard/|/storage/emulated/',
+        note="Legacy shared-storage paths are readable by other apps with storage permissions.",
     ),
     dict(
         id="CODE-DESERIALIZE",
@@ -157,6 +159,9 @@ SMALI_RULES = [
         masvs="MASVS-PRIVACY-1",
         cwe="CWE-927",
         confidence="potential",
+        # Deliberately coarse: the jadx-path payload validator has no smali
+        # counterpart (register-level intent tracking), so every send in the
+        # fallback keeps the baseline severity.
         regex=r'invoke-[^;]*;->send(?:Sticky)?(?:Ordered)?Broadcast(?:AsUser)?\(',
         note="Unprotected broadcasts are visible to any receiver-declaring app.",
     ),

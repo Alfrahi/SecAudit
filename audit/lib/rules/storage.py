@@ -25,14 +25,33 @@ STORAGE_RULES = [
     ),
     dict(
         id="STORE-EXTERNAL",
-        title="Data written to external storage",
+        title="Data written to world-readable external storage",
         severity="medium",
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
         glob="*.java",
         confidence="likely",
-        regex=r'getExternalStorageDirectory|getExternalFilesDir|EXTERNAL_STORAGE',
-        note="External storage is globally readable by peer apps on most devices.",
+        # Only the world-readable legacy paths stay a defect: the shared
+        # storage root and raw /sdcard/-rooted path literals.  App-scoped
+        # APIs are the recommended pattern and are covered by
+        # STORE-EXTERNAL-APPSCOPED below.
+        regex=r'getExternalStorageDirectory|/sdcard/|/storage/emulated/',
+        note="Legacy shared-storage paths are world-readable by peer apps on most devices.",
+    ),
+    dict(
+        id="STORE-EXTERNAL-APPSCOPED",
+        title="App-scoped external storage API used",
+        severity="info",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-312",
+        glob="*.java",
+        confidence="potential",
+        # Deliberately not a POSITIVE control: unlike the encrypted-storage
+        # strengths, calling the recommended API is a usage signal (reported
+        # as an informational lead), not a defensive control against an
+        # attack class.
+        regex=r'getExternalFilesDir|getExternalStoragePublicDirectory',
+        note="Informational: getExternalFilesDir/getExternalStoragePublicDirectory are the recommended app-scoped (or per-type) external APIs and need no storage permission; report context, not a defect.",
     ),
     dict(
         id="STORE-MODE",

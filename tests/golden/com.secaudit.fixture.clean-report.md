@@ -71,7 +71,7 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
-| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 0 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 0 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+20) |
 | MASVS-STORAGE-2 | MASVS-STORAGE | `not_run` | 8/15 (+1 gaps) | 0 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_run` | 4/7 (+1 gaps) | 0 | `CHAIN-UNTRUSTED-KEY-MATERIAL`, `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB` (+13) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_run` | 7/13 (+1 gaps) | 0 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |

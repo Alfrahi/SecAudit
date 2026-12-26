@@ -519,9 +519,16 @@ class TestRuleCorpus(unittest.TestCase):
         ),
         "PRIV-BROADCAST": (
             [
+                # Plain sends keep firing: the payload validator demotes the
+                # no-payload notification to info rather than deleting it.
                 'context.sendBroadcast(intent);',
+                # Risk-elevating shapes keep the baseline severity.
                 'context.sendOrderedBroadcast(intent, null);',
                 'context.sendStickyBroadcast(intent);',
+                'context.sendBroadcastAsUser(intent, user);',
+                'Intent i = new Intent(ACTION); i.putExtra("id", 1); context.sendBroadcast(i);',
+                'context.sendBroadcast(new Intent(ACTION).putExtra("key", value));',
+                'Intent u = (Intent) getIntent().getParcelableExtra("in"); context.sendBroadcast(u);',
             ],
             [
                 'LocalBroadcastManager.getInstance(context).sendBroadcast(intent);',
@@ -767,8 +774,25 @@ class TestRuleCorpus(unittest.TestCase):
         "STORE-EXTERNAL": (
             [
                 'File dir = Environment.getExternalStorageDirectory();',
+                'new FileOutputStream("/sdcard/audit_dump.txt");',
             ],
             [
+                'File dir = context.getFilesDir();',
+                # App-scoped APIs are the recommended pattern: they are
+                # covered by the informational sibling rule, not a defect.
+                'File dir = context.getExternalFilesDir(null);',
+                'File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);',
+            ],
+        ),
+        "STORE-EXTERNAL-APPSCOPED": (
+            [
+                'File dir = context.getExternalFilesDir(null);',
+                'File[] dirs = context.getExternalFilesDirs("docs");',
+                'File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);',
+            ],
+            [
+                'File dir = Environment.getExternalStorageDirectory();',
+                'new FileOutputStream("/sdcard/audit_dump.txt");',
                 'File dir = context.getFilesDir();',
             ],
         ),
@@ -973,6 +997,7 @@ class TestRuleCorpus(unittest.TestCase):
             [
                 'Log.d("Auth", "token=" + authToken);',
                 'Log.e("Login", "user_pin=" + pinCode);',
+                'Log.w("Http", "Authorization: Bearer " + sessionToken);',
                 ("LogKt.kt", 'Log.i("Session", "otp=$verificationCode")'),
             ],
             [
@@ -987,9 +1012,16 @@ class TestRuleCorpus(unittest.TestCase):
             [
                 'Log.d("Http", responseBody);',
                 'Log.i(TAG, token);',
-                ("DumpKt.kt", 'Log.d("Api", response)'),
+                'Log.v(TAG, headers);',
+                ("DumpKt.kt", 'Log.d("Api", responseBody)'),
             ],
             [
+                # Whole response/json/body object dumps are debugging idioms
+                # without credential evidence: the bare-name rule stays quiet.
+                'Log.d("Http", response);',
+                'Log.i(TAG, json);',
+                'Log.d(TAG, body);',
+                ("DumpKt.kt", 'Log.d("Api", response)'),
                 'Log.d("Http", "status=" + response.code());',
                 'Log.i("Http", "request completed");',
                 'Log.d(TAG, statusMessage);',

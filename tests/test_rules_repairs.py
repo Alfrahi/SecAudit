@@ -1780,7 +1780,11 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
             rids = {f.rule_id for f in findings}
             self.assertNotIn("KT-STATIC-IV", rids)
             self.assertNotIn("CRYPTO-KEYSTORE", rids)
-            ext = next(f for f in findings if f.rule_id == "STORE-EXTERNAL")
+            # App-scoped external APIs are the recommended pattern: they are
+            # covered by the informational sibling rule at every target SDK
+            # and never read as a storage defect.
+            self.assertNotIn("STORE-EXTERNAL", rids)
+            ext = next(f for f in findings if f.rule_id == "STORE-EXTERNAL-APPSCOPED")
             self.assertEqual(ext.severity, "info")
             self.assertEqual(ext.confidence, "potential")
 

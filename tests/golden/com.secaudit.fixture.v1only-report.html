@@ -485,7 +485,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <div class="table-wrap">
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
-<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+20)</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>7/15 (+1 gaps)</td><td>3</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
 <tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>4/7 (+1 gaps)</td><td>3</td><td><code>CHAIN-UNTRUSTED-KEY-MATERIAL</code>, <code>CRYPTO-ATTESTATION-CHALLENGE</code>, <code>CRYPTO-ECB</code> (+13)</td></tr>
 <tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>7/13 (+1 gaps)</td><td>1</td><td><code>CRYPTO-DEVICE-LOCK-CHECK</code>, <code>CRYPTO-GCM-IV-REUSE</code>, <code>CRYPTO-LEGACY</code> (+13)</td></tr>
@@ -525,6 +525,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>IPC-DYNAMIC-LOAD</code></td><td>High</td><td>1</td><td>2</td></tr>
 <tr><td><code>SECRET-JWT-TOKEN</code></td><td>High</td><td>1</td><td>2</td></tr>
 <tr><td><code>WEB-FILE-ACCESS</code></td><td>High</td><td>1</td><td>2</td></tr>
+<tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>2</td></tr>
 <tr><td><code>NET-TRUST-ALL</code></td><td>Critical</td><td>1</td><td>1</td></tr>
 <tr><td><code>CRYPTO-ECB</code></td><td>High</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-CLEARTEXT</code></td><td>High</td><td>1</td><td>1</td></tr>
@@ -537,7 +538,6 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>MANIFEST-DEEPLINK</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-V1-ONLY-SIGNING</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>NATIVE-CLEARTEXT</code></td><td>Medium</td><td>1</td><td>1</td></tr>
-<tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-SDK</code></td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 <tr><td><code>NATIVE-KEYSTORE</code></td><td>Informational</td><td>1</td><td>1</td></tr>
@@ -556,7 +556,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-PLATFORM-3</td><td>1</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>2</td><td>High</td><td>fail</td><td>APK signed with legacy v1 JAR scheme only; Application declares android:debuggable=true</td></tr>
 <tr><td>MASVS-RESILIENCE-2</td><td>1</td><td>High</td><td>fail</td><td>Dynamic code loading (DexClassLoader)</td></tr>
-<tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>Data written to world-readable external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>3</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key</td></tr>
 </table>
 </div>
@@ -1506,9 +1506,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 27. Data written to external storage com/secaudit/fixture/VulnApp.java:156 CWE-312 MASVS-STORAGE-1  com/secaudit/fixture/VulnApp.java:156 ">
+<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 27. Data written to world-readable external storage com/secaudit/fixture/VulnApp.java:150 CWE-312 MASVS-STORAGE-1  com/secaudit/fixture/VulnApp.java:150 ,  com/secaudit/fixture/VulnApp.java:156 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="27-data-written-to-external-storage">27. Data written to external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code></span></summary>
+<summary class="finding-summary"><h3 id="27-data-written-to-world-readable-external-storage">27. Data written to world-readable external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
@@ -1519,13 +1519,17 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:156</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:150</code></li>
+<li><strong>Occurrences:</strong> 2</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-312</li>
-<li><strong>Description:</strong> External storage is globally readable by peer apps on most devices.</li>
+<li><strong>Description:</strong> Legacy shared-storage paths are world-readable by peer apps on most devices.</li>
 </ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:156</code></p>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 108 chars)</summary><pre><code>new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + &quot;/secret.jpg&quot;).write(bArr);</code></pre></details>
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:150</code>, <code>com/secaudit/fixture/VulnApp.java:156</code></p>
+<ul>
+<li><code>com/secaudit/fixture/VulnApp.java:156</code>: <code>new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + &quot;/secret.jpg&quot;).write(bArr);</code></li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 69 chars)</summary><pre><code>new FileOutputStream(&quot;/sdcard/audit_dump.txt&quot;).write(str.getBytes());</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.</li>
 <li><strong>Verification:</strong> Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.</li>
@@ -2126,7 +2130,7 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:67</code></li>
 <li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: broadcastToken] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-927</li>
-<li><strong>Description:</strong> Unprotected broadcasts are visible to any receiver-declaring app.</li>
+<li><strong>Description:</strong> Broadcasts carrying data are visible to any receiver-declaring app; plain no-payload notifications are reported as informational.</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:67</code></p>
 <details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 30 chars)</summary><pre><code>context.sendBroadcast(intent);</code></pre></details>

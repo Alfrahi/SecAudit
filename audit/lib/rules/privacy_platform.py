@@ -17,14 +17,17 @@ PRIVACY_PLATFORM_RULES = [
     ),
     dict(
         id="LOG-TOKEN-DUMP",
-        title="Entire object/token dumped to log",
+        title="Credential-bearing variable dumped to log",
         severity="low",
         masvs="MASVS-PRIVACY-1",
         cwe="CWE-532",
         glob="*.java",
         confidence="potential",
-        regex=r'Log\s*\.\s*[vdiwe]\s*\([^)]*,\s*(?:response|responseBody|json|body|token|headers)\s*\)',
-        note="Dumping whole objects frequently leaks auth headers and PII.",
+        # Only credential-bearing bare names fire: a whole response/json/body
+        # object dump is often a debugging idiom with no credentials, so the
+        # generic-object names stay quiet rather than drowning the signal.
+        regex=r'Log\s*\.\s*[vdiwe]\s*\([^)]*,\s*(?:token|headers|responseBody)\s*\)',
+        note="Dumping a token, header map, or response body into logcat leaks credentials and PII.",
     ),
     # ---------------- Logging of sensitive data ----------------
     dict(
@@ -35,8 +38,12 @@ PRIVACY_PLATFORM_RULES = [
         cwe="CWE-927",
         glob="*.java",
         confidence="potential",
+        # static_scan_code() classifies each send: sticky/ordered/as-user
+        # variants and sends whose intent carries extras or originates from
+        # an untrusted read keep the baseline severity; a plain no-payload
+        # send is demoted to an info-level surface signal.
         regex=r'send(?:Sticky)?(?:Ordered)?Broadcast(?:AsUser)?\s*\(',
-        note="Unprotected broadcasts are visible to any receiver-declaring app.",
+        note="Broadcasts carrying data are visible to any receiver-declaring app; plain no-payload notifications are reported as informational.",
     ),
     # ---------------- Platform hygiene & positive controls ----------------
     dict(

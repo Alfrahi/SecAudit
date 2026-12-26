@@ -482,7 +482,7 @@ session through the same `lib.common.paths` implementation.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 180 MASVS rules (Java, native `.so`, smali fallback; plus 38 manifest/resource/graph rules — 218 entries across 164 distinct ids) + component/permission graph + focused component-to-sink flow evidence + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 181 MASVS rules (Java, native `.so`, smali fallback; plus 38 manifest/resource/graph rules — 219 entries across 165 distinct ids) + component/permission graph + focused component-to-sink flow evidence + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
@@ -1043,7 +1043,7 @@ and the ZAP API.
 
 ## Static analysis
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 109-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 110-rule code
 set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
 `IPC-RECEIVER-UNEXPORTED` / `IPC-PENDING-UNSAFE-IMPLICIT` on targetSdk 34+ and `IPC-UNTYPED-PARCELABLE` on targetSdk 33+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
@@ -1344,7 +1344,7 @@ smali-only findings keep the smali value.
 | `SECRET-SLACK-WEBHOOK` | high | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `SECRET-ASSIGN` | high | MASVS-STORAGE-2 | CWE-798 | potential |
 
-### Code rules — Java/Kotlin (109)
+### Code rules — Java/Kotlin (110)
 
 `RULES` in `audit/lib/rules_code.py`. Informational rows describing defensive
 controls or public configuration (such as certificate pinning, encrypted storage,
@@ -1382,7 +1382,8 @@ and do not reduce the score.
 | `NET-CERT-PINNING` | Certificate pinning in code (CertificatePinner) | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
 | `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences, DataStore, or private file without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `STORE-ENCRYPTED-DATASTORE` | Encrypted Jetpack DataStore (Tink AEAD / Keystore-backed) | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
-| `STORE-EXTERNAL` | Data written to external storage | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `STORE-EXTERNAL` | Data written to world-readable external storage | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `STORE-EXTERNAL-APPSCOPED` | App-scoped external storage API used | info | MASVS-STORAGE-1 | CWE-312 | potential |
 | `STORE-MODE` | World-readable/writable SharedPreferences mode | high | MASVS-STORAGE-1 | CWE-732 | likely |
 | `STORE-SQLI` | SQL query constructed via string concatenation (SQLi risk) | high | MASVS-CODE-4 | CWE-89 | likely |
 | `STORE-TEMP-FILE` | Insecure temporary file creation in shared directory | medium | MASVS-STORAGE-1 | CWE-377 | potential |
@@ -1393,7 +1394,7 @@ and do not reduce the score.
 | `STORE-UNENCRYPTED-MMKV` | MMKV store initialized without encryption cryptKey | medium | MASVS-STORAGE-1 | CWE-312 | potential |
 | `PLAT-ENCRYPTED-SP` | Deprecated EncryptedSharedPreferences / MasterKey used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `LOG-SENSITIVE` | Possibly sensitive data written to logcat | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
-| `LOG-TOKEN-DUMP` | Entire object/token dumped to log | low | MASVS-PRIVACY-1 | CWE-532 | potential |
+| `LOG-TOKEN-DUMP` | Credential-bearing variable dumped to log | low | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `PRIV-BROADCAST` | Sensitive data broadcast without permission | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
 | `IPC-CLIPBOARD-LEAK` | Sensitive data copied to system clipboard | medium | MASVS-PRIVACY-1 | CWE-200 | likely |
 | `PRIV-CLIPBOARD-SENSITIVE` | Clipboard write without Android 13+ EXTRA_IS_SENSITIVE flag | medium | MASVS-PRIVACY-1 | CWE-200 | potential |
@@ -4434,7 +4435,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3432 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3447 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

@@ -177,9 +177,9 @@
     },
     "LOG-TOKEN-DUMP": {
       "language": "java",
-      "insecure": "// Dumps headers, cookies, and the body into the log.\nLog.i(TAG, response.toString());",
+      "insecure": "// Dumps the auth header map or token into the log.\nLog.i(TAG, headers);\nLog.d(TAG, token);",
       "secure": "Log.i(TAG, \"Response received: status=\" + response.code()\n        + \" bytes=\" + body.length());",
-      "note": "Dumping whole response objects leaks authentication headers and PII into system logs; log the metadata you actually need for debugging."
+      "note": "Dumping tokens, header maps, or response bodies into system logs leaks credentials and PII; log the metadata you actually need for debugging."
     },
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "language": "java",

@@ -311,6 +311,10 @@
     "CHAIN-UNTRUSTED-KEY-MATERIAL": {
       "expected": "silent",
       "reason": "No key or IV material is derived from untrusted input."
+    },
+    "STORE-EXTERNAL-APPSCOPED": {
+      "expected": "silent",
+      "reason": "Fixture writes only world-readable legacy external paths; no app-scoped API is called."
     }
   }
 }

@@ -485,7 +485,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <div class="table-wrap">
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
-<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+20)</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>7/15 (+1 gaps)</td><td>3</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
 <tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>3/7 (+1 gaps)</td><td>2</td><td><code>CHAIN-UNTRUSTED-KEY-MATERIAL</code>, <code>CRYPTO-ATTESTATION-CHALLENGE</code>, <code>CRYPTO-ECB</code> (+13)</td></tr>
 <tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>4/13 (+1 gaps)</td><td>1</td><td><code>CRYPTO-DEVICE-LOCK-CHECK</code>, <code>CRYPTO-GCM-IV-REUSE</code>, <code>CRYPTO-LEGACY</code> (+13)</td></tr>
@@ -523,6 +523,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>WEB-SSL-ERROR</code></td><td>Critical</td><td>1</td><td>3</td></tr>
 <tr><td><code>STORE-PLAINTEXT</code></td><td>Medium</td><td>1</td><td>3</td></tr>
 <tr><td><code>IPC-DYNAMIC-LOAD</code></td><td>High</td><td>1</td><td>2</td></tr>
+<tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>2</td></tr>
 <tr><td><code>NET-TRUST-ALL</code></td><td>Critical</td><td>1</td><td>1</td></tr>
 <tr><td><code>CRYPTO-ECB</code></td><td>High</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-CLEARTEXT</code></td><td>High</td><td>1</td><td>1</td></tr>
@@ -535,7 +536,6 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>CRYPTO-LEGACY</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-ALLOWBACKUP</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-DEEPLINK</code></td><td>Medium</td><td>1</td><td>1</td></tr>
-<tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-SDK</code></td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td><code>WEB-JS-ENABLED</code></td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
@@ -554,7 +554,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-PLATFORM-3</td><td>1</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>1</td><td>High</td><td>fail</td><td>Application declares android:debuggable=true</td></tr>
 <tr><td>MASVS-RESILIENCE-2</td><td>1</td><td>High</td><td>fail</td><td>Dynamic code loading (DexClassLoader)</td></tr>
-<tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>External storage used for app data; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>Data written to world-readable external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>3</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key</td></tr>
 </table>
 </div>
@@ -1412,9 +1412,9 @@ webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 23. External storage used for app data smali/com/secaudit/fixture/VulnApp.smali:568 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:568 ">
+<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 23. Data written to world-readable external storage smali/com/secaudit/fixture/VulnApp.smali:540 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:540 ,  smali/com/secaudit/fixture/VulnApp.smali:568 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="23-external-storage-used-for-app-data">23. External storage used for app data</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code></span></summary>
+<summary class="finding-summary"><h3 id="23-data-written-to-world-readable-external-storage">23. Data written to world-readable external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
@@ -1425,13 +1425,17 @@ webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code><
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: storeExternalImage] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:540</code></li>
+<li><strong>Occurrences:</strong> 2</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 5.5, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</code>)</li>
 <li><strong>CWE:</strong> CWE-312</li>
-<li><strong>Description:</strong> Files on shared external storage are readable by other apps with storage permissions.</li>
+<li><strong>Description:</strong> Legacy shared-storage paths are readable by other apps with storage permissions.</li>
 </ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></p>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 87 chars)</summary><pre><code>invoke-static {}, Landroid/os/Environment;-&gt;getExternalStorageDirectory()Ljava/io/File;</code></pre></details>
+<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:540</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:568</code></p>
+<ul>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:568</code>: <code>invoke-static {}, Landroid/os/Environment;-&gt;getExternalStorageDirectory()Ljava/io/File;</code></li>
+</ul></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 41 chars)</summary><pre><code>const-string p3, &quot;/sdcard/audit_dump.txt&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.</li>
 <li><strong>Verification:</strong> Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.</li>
@@ -1591,7 +1595,7 @@ prefs.edit().putString(KEY_SESSION_STATE,
 <li>Native libraries (<code>.so</code>) and non-Java frameworks (Flutter/React Native) yield partial coverage.</li>
 <li>Runtime testing was performed with test accounts owned by the operator.</li>
 <li>Static coverage limitation: jadx produced no Java sources; fell back to smali scan.</li>
-<li>Static coverage limitation: smali fallback covers 53/109 code rules (56 Java-AST/Kotlin rules skipped).</li>
+<li>Static coverage limitation: smali fallback covers 53/110 code rules (57 Java-AST/Kotlin rules skipped).</li>
 </ul>
 <h2 id="software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</h2>
 <p>SCA stage was not run; bundled library inventory not assessed.</p>

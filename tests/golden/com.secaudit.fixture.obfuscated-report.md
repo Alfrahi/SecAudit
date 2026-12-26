@@ -85,7 +85,7 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
-| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+20) |
 | MASVS-STORAGE-2 | MASVS-STORAGE | `not_run` | 7/15 (+1 gaps) | 3 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_run` | 3/7 (+1 gaps) | 2 | `CHAIN-UNTRUSTED-KEY-MATERIAL`, `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB` (+13) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_run` | 4/13 (+1 gaps) | 1 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |
@@ -123,6 +123,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `WEB-SSL-ERROR` | Critical | 1 | 3 |
 | `STORE-PLAINTEXT` | Medium | 1 | 3 |
 | `IPC-DYNAMIC-LOAD` | High | 1 | 2 |
+| `STORE-EXTERNAL` | Medium | 1 | 2 |
 | `NET-TRUST-ALL` | Critical | 1 | 1 |
 | `CRYPTO-ECB` | High | 1 | 1 |
 | `MANIFEST-CLEARTEXT` | High | 1 | 1 |
@@ -135,7 +136,6 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `CRYPTO-LEGACY` | Medium | 1 | 1 |
 | `MANIFEST-ALLOWBACKUP` | Medium | 1 | 1 |
 | `MANIFEST-DEEPLINK` | Medium | 1 | 1 |
-| `STORE-EXTERNAL` | Medium | 1 | 1 |
 | `MANIFEST-SDK` | Low | 1 | 1 |
 | `WEB-JS-ENABLED` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
@@ -154,7 +154,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | MASVS-PLATFORM-3 | 1 | Medium | fail | Deep link / App Link handler on exported component |
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
 | MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
-| MASVS-STORAGE-1 | 3 | Medium | fail | External storage used for app data; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
+| MASVS-STORAGE-1 | 3 | Medium | fail | Data written to world-readable external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
 | MASVS-STORAGE-2 | 3 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key |
 
 _Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
@@ -932,7 +932,7 @@ Secure pattern:
 byte[] integrity = MessageDigest.getInstance("SHA-256").digest(data);
 ```
 
-### 23. External storage used for app data
+### 23. Data written to world-readable external storage
 
 - **ID:** STORE-EXTERNAL
 - **Severity:** Medium
@@ -942,15 +942,17 @@ byte[] integrity = MessageDigest.getInstance("SHA-256").digest(data);
 - **Verification:** `static_observed`
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:568`
-- **Evidence:** 1 occurrence(s) in smali [static call site: storeExternalImage] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
-**More:** `smali/com/secaudit/fixture/VulnApp.smali:568`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:540`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:540`, `smali/com/secaudit/fixture/VulnApp.smali:568`
+  - `smali/com/secaudit/fixture/VulnApp.smali:568`: `invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;`
 - **CWE:** CWE-312
-- **Description:** Files on shared external storage are readable by other apps with storage permissions.
+- **Description:** Legacy shared-storage paths are readable by other apps with storage permissions.
 - **Remediation:** Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.
 - **Verification:** Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.
 ```text
-invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;
+const-string p3, "/sdcard/audit_dump.txt"
 ```
 
 ### 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption
@@ -1096,7 +1098,7 @@ const/4 v1, 0x1
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
 - Static coverage limitation: jadx produced no Java sources; fell back to smali scan.
-- Static coverage limitation: smali fallback covers 53/109 code rules (56 Java-AST/Kotlin rules skipped).
+- Static coverage limitation: smali fallback covers 53/110 code rules (57 Java-AST/Kotlin rules skipped).
 
 ## Software Bill of Materials (SBOM)
 

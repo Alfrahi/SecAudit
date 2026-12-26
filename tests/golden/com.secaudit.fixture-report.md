@@ -85,7 +85,7 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
-| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+20) |
 | MASVS-STORAGE-2 | MASVS-STORAGE | `not_run` | 7/15 (+1 gaps) | 3 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_run` | 4/7 (+1 gaps) | 2 | `CHAIN-UNTRUSTED-KEY-MATERIAL`, `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB` (+13) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_run` | 7/13 (+1 gaps) | 1 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |
@@ -123,6 +123,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `IPC-DYNAMIC-LOAD` | High | 1 | 2 |
 | `SECRET-JWT-TOKEN` | High | 1 | 2 |
 | `WEB-FILE-ACCESS` | High | 1 | 2 |
+| `STORE-EXTERNAL` | Medium | 1 | 2 |
 | `NET-TRUST-ALL` | Critical | 1 | 1 |
 | `WEB-SSL-ERROR` | Critical | 1 | 1 |
 | `CRYPTO-ECB` | High | 1 | 1 |
@@ -135,7 +136,6 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `CRYPTO-LEGACY` | Medium | 1 | 1 |
 | `MANIFEST-ALLOWBACKUP` | Medium | 1 | 1 |
 | `MANIFEST-DEEPLINK` | Medium | 1 | 1 |
-| `STORE-EXTERNAL` | Medium | 1 | 1 |
 | `MANIFEST-SDK` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
 
@@ -153,7 +153,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | MASVS-PLATFORM-3 | 1 | Medium | fail | Deep link / App Link handler on exported component |
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
 | MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
-| MASVS-STORAGE-1 | 3 | Medium | fail | Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
+| MASVS-STORAGE-1 | 3 | Medium | fail | Data written to world-readable external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
 | MASVS-STORAGE-2 | 3 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key |
 
 _Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
@@ -892,7 +892,7 @@ Secure pattern:
 byte[] integrity = MessageDigest.getInstance("SHA-256").digest(data);
 ```
 
-### 23. Data written to external storage
+### 23. Data written to world-readable external storage
 
 - **ID:** STORE-EXTERNAL
 - **Severity:** Medium
@@ -902,15 +902,17 @@ byte[] integrity = MessageDigest.getInstance("SHA-256").digest(data);
 - **Verification:** `static_observed`
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
-- **Location:** `com/secaudit/fixture/VulnApp.java:156`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
-**More:** `com/secaudit/fixture/VulnApp.java:156`
+- **Location:** `com/secaudit/fixture/VulnApp.java:150`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
+**More:** `com/secaudit/fixture/VulnApp.java:150`, `com/secaudit/fixture/VulnApp.java:156`
+  - `com/secaudit/fixture/VulnApp.java:156`: `new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + "/secret.jpg").write(bArr);`
 - **CWE:** CWE-312
-- **Description:** External storage is globally readable by peer apps on most devices.
+- **Description:** Legacy shared-storage paths are world-readable by peer apps on most devices.
 - **Remediation:** Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.
 - **Verification:** Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.
 ```text
-new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + "/secret.jpg").write(bArr);
+new FileOutputStream("/sdcard/audit_dump.txt").write(str.getBytes());
 ```
 
 ### 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption
@@ -1285,7 +1287,7 @@ if (BuildConfig.DEBUG) {
 - **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: broadcastToken] (CVSS 5.5, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `com/secaudit/fixture/VulnApp.java:67`
 - **CWE:** CWE-927
-- **Description:** Unprotected broadcasts are visible to any receiver-declaring app.
+- **Description:** Broadcasts carrying data are visible to any receiver-declaring app; plain no-payload notifications are reported as informational.
 - **Remediation:** Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.
 - **Verification:** List sendBroadcast* call sites and confirm receiver permissions/scope.
 ```text

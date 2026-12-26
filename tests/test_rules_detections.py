@@ -3760,5 +3760,163 @@ class TestStructuralStaticRules(unittest.TestCase):
         )
 
 
+class TestBroadcastPrecision(unittest.TestCase):
+    """Payload calibration for the broadcast rule: only data-moving sends stay medium."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _sev(self, body, target_sdk=None):
+        (self.src / "B.java").write_text(f"class B {{ {body} }}")
+        findings = [
+            f for f in S.scan_code(self.src, target_sdk=target_sdk)
+            if f.rule_id == "PRIV-BROADCAST"
+        ]
+        self.assertEqual(len(findings), 1, f"expected one broadcast finding for {body!r}")
+        return findings[0]
+
+    def test_benign_global_broadcast_without_payload_is_info(self):
+        f = self._sev('void f(Context c) { c.sendBroadcast(new Intent(ACTION)); }')
+        self.assertEqual(f.severity, "info")
+        self.assertEqual(f.confidence, "potential")
+        self.assertEqual(f.extra.get("context"), "broadcast_no_payload")
+
+    def test_broadcast_with_extras_keeps_medium(self):
+        f = self._sev(
+            'void f(Context c) { Intent i = new Intent(ACTION);'
+            ' i.putExtra("id", 1); c.sendBroadcast(i); }'
+        )
+        self.assertEqual(f.severity, "medium")
+
+    def test_this_field_intent_with_extras_keeps_medium(self):
+        f = self._sev(
+            'Intent mIntent; void f(Context c) { mIntent = new Intent(ACTION);'
+            ' this.mIntent.putExtra("t", tok); c.sendBroadcast(this.mIntent); }'
+        )
+        self.assertEqual(f.severity, "medium")
+
+    def test_inline_extra_chain_keeps_medium(self):
+        f = self._sev(
+            'void f(Context c) { c.sendBroadcast(new Intent(ACTION).putExtra("key", value)); }'
+        )
+        self.assertEqual(f.severity, "medium")
+
+    def test_untrusted_intent_source_keeps_medium(self):
+        f = self._sev(
+            'void f(Context c) { Intent i = (Intent) getIntent().getParcelableExtra("in");'
+            ' c.sendBroadcast(i); }'
+        )
+        self.assertEqual(f.severity, "medium")
+
+    def test_sticky_ordered_as_user_variants_keep_medium(self):
+        for call in ("sendStickyBroadcast(i)", "sendOrderedBroadcast(i, null)",
+                     "sendBroadcastAsUser(i, user)"):
+            f = self._sev(f'void f(Context c) {{ Intent i = new Intent(ACTION); c.{call}; }}')
+            self.assertEqual(f.severity, "medium", call)
+
+    def test_local_broadcast_stays_suppressed(self):
+        (self.src / "B.java").write_text(
+            "class B { void f(Context c) {"
+            " LocalBroadcastManager.getInstance(c).sendBroadcast(new Intent(ACTION)); } }")
+        findings = [f for f in S.scan_code(self.src) if f.rule_id == "PRIV-BROADCAST"]
+        self.assertEqual(findings, [])
+
+
+class TestExternalStoragePrecision(unittest.TestCase):
+    """Split external-storage semantics: app-scoped APIs are informational at every target SDK."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _findings(self, body, target_sdk=None):
+        (self.src / "S.java").write_text(f"class S {{ {body} }}")
+        return S.scan_code(self.src, target_sdk=target_sdk)
+
+    def test_app_scoped_api_is_info_at_all_target_sdks(self):
+        for sdk in (21, 28, 29, 33):
+            findings = self._findings(
+                'void f(Context c) { File d = c.getExternalFilesDir(null); }', target_sdk=sdk)
+            app_scoped = [f for f in findings if f.rule_id == "STORE-EXTERNAL-APPSCOPED"]
+            legacy = [f for f in findings if f.rule_id == "STORE-EXTERNAL"]
+            self.assertEqual(len(app_scoped), 1, f"targetSdk {sdk}")
+            self.assertEqual(app_scoped[0].severity, "info", f"targetSdk {sdk}")
+            self.assertEqual(app_scoped[0].confidence, "potential", f"targetSdk {sdk}")
+            self.assertEqual(legacy, [], f"targetSdk {sdk}")
+
+    def test_public_directory_api_is_app_scoped_info(self):
+        findings = self._findings(
+            'void f() { File d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS); }')
+        app_scoped = [f for f in findings if f.rule_id == "STORE-EXTERNAL-APPSCOPED"]
+        self.assertEqual(len(app_scoped), 1)
+        self.assertEqual(app_scoped[0].severity, "info")
+
+    def test_legacy_root_keeps_medium_likely(self):
+        for sdk in (21, 33):
+            findings = self._findings(
+                'void f() { new FileOutputStream(Environment.getExternalStorageDirectory() + "/x"); }',
+                target_sdk=sdk)
+            legacy = [f for f in findings if f.rule_id == "STORE-EXTERNAL"]
+            self.assertEqual(len(legacy), 1, f"targetSdk {sdk}")
+            self.assertEqual(legacy[0].severity, "medium", f"targetSdk {sdk}")
+            self.assertEqual(legacy[0].confidence, "likely", f"targetSdk {sdk}")
+            self.assertFalse(
+                any(f.rule_id == "STORE-EXTERNAL-APPSCOPED" for f in findings), f"targetSdk {sdk}")
+
+    def test_sdcard_literal_keeps_medium(self):
+        findings = self._findings('void f() { new FileOutputStream("/sdcard/dump.txt"); }')
+        legacy = [f for f in findings if f.rule_id == "STORE-EXTERNAL"]
+        self.assertEqual(len(legacy), 1)
+        self.assertEqual(legacy[0].severity, "medium")
+
+    def test_private_files_dir_stays_silent(self):
+        findings = self._findings('void f(Context c) { File d = c.getFilesDir(); }')
+        self.assertFalse(
+            any(f.rule_id in ("STORE-EXTERNAL", "STORE-EXTERNAL-APPSCOPED") for f in findings))
+
+
+class TestLogTokenDumpPrecision(unittest.TestCase):
+    """Narrowed bare-name log rule: credential-bearing names fire, generic objects stay quiet."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _dump(self, arg, filename="L.java"):
+        for f in self.src.glob("*"):
+            f.unlink()
+        (self.src / filename).write_text(f"class L {{ void f() {{ Log.d(\"T\", {arg}); }} }}")
+        return [f for f in S.scan_code(self.src) if f.rule_id == "LOG-TOKEN-DUMP"]
+
+    def test_credential_bearing_names_fire_low_potential(self):
+        for arg in ("token", "headers", "responseBody"):
+            hits = self._dump(arg)
+            self.assertEqual(len(hits), 1, arg)
+            self.assertEqual(hits[0].severity, "low", arg)
+            self.assertEqual(hits[0].confidence, "potential", arg)
+
+    def test_generic_object_names_stay_silent(self):
+        for arg in ("response", "json", "body", "responseBody2"):
+            self.assertEqual(self._dump(arg), [], arg)
+
+    def test_sensitive_message_interpolation_unchanged(self):
+        # The message-shape rule is untouched: concatenating a token into the
+        # message keeps firing through the sibling rule.
+        (self.src / "L.java").write_text(
+            'class L { void f(String t) { Log.d("Session", "token=" + t); } }')
+        rids = {f.rule_id for f in S.scan_code(self.src)}
+        self.assertIn("LOG-SENSITIVE", rids)
+
+
 if __name__ == "__main__":
     unittest.main()

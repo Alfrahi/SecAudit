@@ -1255,6 +1255,22 @@ _NOTIF_SENSITIVE_TERM_RE = re.compile(
 _NOTIF_PRIVATE_VIS_RE = re.compile(
     r'\.set(?:Lockscreen)?Visibility\s*\(\s*(?:Notification(?:Compat)?\s*\.\s*)?VISIBILITY_(?:PRIVATE|SECRET)\s*\)'
 )
+# Broadcast payload analysis: a plain sendBroadcast is a risk-elevating shape
+# only when data actually leaves the app context.  Extras on the sent intent
+# (inline chain or on the intent variable inside the enclosing method) and an
+# intent read from an untrusted channel both qualify; the same-method scope
+# keeps an unrelated extras call in a sibling method from promoting a send.
+_BROADCAST_PUT_EXTRA_RE = re.compile(
+    r'\.(?:put[A-Za-z0-9_]*Extra|putExtras|replaceExtras|setExtras)\s*\('
+)
+_BROADCAST_UNTRUSTED_READ_RE = re.compile(
+    r'\bget[A-Za-z0-9_]*Extra\s*\('
+    r'|\bgetExtras\s*\(\s*\)'
+    r'|\bgetDataString\s*\(\s*\)'
+    r'|\bgetData\s*\(\s*\)'
+    r'|\bgetQueryParameter\s*\('
+)
+_BROADCAST_SIMPLE_ARG_RE = re.compile(r'\b[a-z_][A-Za-z0-9_]*\b')
 # Cipher-suite names appear in allowlists (enabling a weak suite) and in
 # denylists (removing one).  Only an allowlist use is a defect, but the
 # literal alone cannot tell them apart, so a deny/exclusion mention near the
@@ -1497,6 +1513,56 @@ def _notification_exposes_sensitive(text: str, m: re.Match) -> bool:
     if _NOTIF_PRIVATE_VIS_RE.search(window):
         return False
     return bool(_NOTIF_SENSITIVE_TERM_RE.search(window))
+
+
+def _broadcast_risk_elevating(text: str, m: re.Match) -> bool:
+    """Return True when a broadcast send keeps its baseline severity.
+
+    Sticky/ordered/as-user variants always qualify; a plain send qualifies
+    only when data actually leaves the app context: the intent argument
+    itself carries extras (inline chain), the intent variable gains extras
+    inside the enclosing method, or the intent originates from an untrusted
+    read channel.  The contextless no-payload event notification is the
+    benign majority and is demoted to info by the caller.
+    """
+    if any(v in m.group(0) for v in ("Sticky", "Ordered", "AsUser")):
+        return True
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p == -1:
+        return True
+    close_p = _matching_paren(text, open_p) if text[open_p] == "(" else -1
+    args = text[open_p + 1:close_p] if close_p != -1 else ""
+    if not args.strip():
+        return False
+    if _BROADCAST_UNTRUSTED_READ_RE.search(args):
+        return True
+    if _BROADCAST_PUT_EXTRA_RE.search(args):
+        return True
+    cand = args.strip()
+    # A ``this.<field>`` intent argument tracks the field name, mirroring the
+    # receiver-strip in the static-IV validator: the extras/untrusted evidence
+    # sits on the field, not on the enclosing object.
+    if cand.startswith("this."):
+        cand = cand[len("this."):]
+    arg_m = _BROADCAST_SIMPLE_ARG_RE.search(cand)
+    if arg_m is None:
+        return False
+    name = arg_m.group(0)
+    # The window is bounded (2000 chars) and best-effort method-scoped: the
+    # boundary recognizer keys on modifier-declared declarations, so a
+    # package-private neighbour can leak into the window.  That leaks toward
+    # promotion only when a same-named variable gains extras there.
+    w_start, _ = _method_window(text, m.start(), back=2000, forward=0)
+    window = text[w_start:m.start()]
+    var_extras = re.compile(
+        rf'\b{name}\s*(?:\?)?\.\s*(?:put[A-Za-z0-9_]*Extra|putExtras|replaceExtras|setExtras)\s*\('
+    )
+    if var_extras.search(window):
+        return True
+    var_untrusted = re.compile(
+        rf'\b{name}\s*=[^=][^;\n]{{0,300}}?(?:{_BROADCAST_UNTRUSTED_READ_RE.pattern})'
+    )
+    return bool(var_untrusted.search(window))
 
 
 _TAPJACKING_OBSCURED_GUARD_RE = re.compile(
@@ -2241,6 +2307,12 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     window = comment_mask[w_start:m.start()]
                     if "LocalBroadcastManager" in window:
                         continue
+                    if not _broadcast_risk_elevating(comment_mask, m):
+                        # Plain no-payload notification: keep the hit visible
+                        # as an informational surface signal, not a defect.
+                        sev = "info"
+                        c_conf = "potential"
+                        context_bucket = "broadcast_no_payload"
 
                 elif rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE"):
                     open_p = comment_mask.find("(", m.start(), m.end() + 1)
@@ -2433,16 +2505,6 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         sev = "info"
                         c_conf = "potential"
                         context_bucket = "weak_cipher_denylist"
-
-                elif rule_id == "STORE-EXTERNAL":
-                    if (
-                        m.group(0) == "getExternalFilesDir"
-                        and target_sdk is not None
-                        and target_sdk >= 29
-                    ):
-                        sev = "info"
-                        c_conf = "potential"
-                        context_bucket = "app_scoped_external"
 
                 is_test_code = (
                     origin == "app"

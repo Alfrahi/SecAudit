@@ -670,6 +670,10 @@
     "MANIFEST-WEAK-PERM-GUARD": {
       "expected": "silent",
       "reason": "Clean fixture guards no component with a platform normal permission."
+    },
+    "STORE-EXTERNAL-APPSCOPED": {
+      "expected": "silent",
+      "reason": "Clean fixture uses app-private storage only; no external storage API is called."
     }
   }
 }

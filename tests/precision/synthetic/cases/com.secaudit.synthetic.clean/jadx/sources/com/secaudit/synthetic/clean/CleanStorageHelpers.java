@@ -8,6 +8,11 @@ import net.sqlcipher.database.SupportFactory;
 import java.io.File;
 
 public class CleanStorageHelpers {
+    public File appScopedExternalDir(Context ctx) {
+        // Recommended external-storage pattern: app-scoped, no storage permission.
+        return ctx.getExternalFilesDir(null);
+    }
+
     public Object openEncryptedRealm(byte[] key64) {
         return new RealmConfiguration.Builder().encryptionKey(key64).build();
     }

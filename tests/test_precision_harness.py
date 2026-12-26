@@ -306,8 +306,8 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertTrue(ok, msg)
 
         baseline_md = PH.BASELINE_REPORT_PATH.read_text(encoding="utf-8")
-        self.assertIn("**Positively Asserted Rules:** 50/164 (30.5%)", baseline_md)
-        self.assertIn("**Negative-Only Rules:** 114", baseline_md)
+        self.assertIn("**Positively Asserted Rules:** 50/165 (30.3%)", baseline_md)
+        self.assertIn("**Negative-Only Rules:** 115", baseline_md)
         self.assertIn("`n/a` in per-rule metrics denotes negative-only coverage", baseline_md)
 
         with tempfile.TemporaryDirectory() as td:
@@ -418,9 +418,9 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(overall["unlabelled_findings"], 0)
         self.assertEqual(overall["precision"], 1.0)
         self.assertEqual(overall["recall"], 1.0)
-        self.assertEqual(overall["rules_with_positive_coverage"], 155)
+        self.assertEqual(overall["rules_with_positive_coverage"], 156)
         self.assertEqual(overall["negative_only_rules"], 21)
-        self.assertEqual(overall["positive_rule_coverage"], 0.8289)
+        self.assertEqual(overall["positive_rule_coverage"], 0.8298)
 
         by_rule = report["by_rule"]
         for rid in PH.HIGH_RISK_TP_RULES:
@@ -475,7 +475,7 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(payload_all["overall"]["mismatches"], 0)
         self.assertEqual(payload_all["overall"]["unlabelled_findings"], 0)
         self.assertEqual(payload_all["overall"]["rule_coverage"], 1.0)
-        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 187)
+        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 188)
         self.assertEqual(payload_all["overall"]["negative_only_rules"], 0)
         self.assertEqual(payload_all["overall"]["positive_rule_coverage"], 1.0)
 
@@ -552,8 +552,8 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertTrue(payload_merged["thresholds"]["passed"])
         ov_merged = payload_merged["overall"]
         self.assertEqual(ov_merged["fixtures"], 18)
-        self.assertEqual(ov_merged["active_rules_total"], 231)
-        self.assertEqual(ov_merged["rules_with_positive_coverage"], 231)
+        self.assertEqual(ov_merged["active_rules_total"], 232)
+        self.assertEqual(ov_merged["rules_with_positive_coverage"], 232)
         self.assertEqual(ov_merged["negative_only_rules"], 0)
         self.assertEqual(ov_merged["positive_rule_coverage"], 1.0)
         self.assertEqual(ov_merged["unlabelled_findings"], 0)

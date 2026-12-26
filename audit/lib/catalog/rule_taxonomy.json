@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 246,
+  "rule_count": 247,
   "rules": {
     "AUTH-AUTOFILL-BLOCKED": {
       "masvs": "MASVS-AUTH-1",
@@ -2700,6 +2700,24 @@
         "CWE-522"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+    },
+    "STORE-EXTERNAL-APPSCOPED": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
     },
     "STORE-MODE": {
       "masvs": "MASVS-STORAGE-1",

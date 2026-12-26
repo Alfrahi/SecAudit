@@ -822,12 +822,12 @@
             },
             {
               "id": "STORE-EXTERNAL",
-              "name": "Data_written_to_external_storage",
+              "name": "Data_written_to_world_readable_external_storage",
               "shortDescription": {
-                "text": "Data written to external storage"
+                "text": "Data written to world-readable external storage"
               },
               "fullDescription": {
-                "text": "External storage is globally readable by peer apps on most devices."
+                "text": "Legacy shared-storage paths are world-readable by peer apps on most devices."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -1317,7 +1317,7 @@
                 "text": "Sensitive data broadcast without permission"
               },
               "fullDescription": {
-                "text": "Unprotected broadcasts are visible to any receiver-declaring app."
+                "text": "Broadcasts carrying data are visible to any receiver-declaring app; plain no-payload notifications are reported as informational."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -3151,9 +3151,22 @@
           "kind": "fail",
           "level": "warning",
           "message": {
-            "text": "Data written to external storage: 1 occurrence(s) across 1 file(s)"
+            "text": "Data written to world-readable external storage: 2 occurrence(s) across 1 file(s)"
           },
           "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 150,
+                  "snippet": {
+                    "text": "new FileOutputStream(\"/sdcard/audit_dump.txt\").write(str.getBytes());"
+                  }
+                }
+              }
+            },
             {
               "physicalLocation": {
                 "artifactLocation": {
@@ -3169,9 +3182,25 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "3dc7cf204523900eb9eb39d040cbb275749534e12cee44bb118d0d549a81054d",
-            "primaryLocationLineHash": "b629da377891c6d834fc5fec7485c621d3cafc1ea6b4f6c70146a549e119c6d1"
+            "primaryLocationHash": "b277345395a2310cd4090a2bc69502f58cb5273806396a5019a094bcc6235204",
+            "primaryLocationLineHash": "28f634308296ecdfa301a02caeae95e5b7c7cc06daab52d6011d046c6895434f"
           },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 156,
+                  "snippet": {
+                    "text": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);"
+                  }
+                }
+              }
+            }
+          ],
           "properties": {
             "severity": "medium",
             "confidence": "likely",
@@ -3198,11 +3227,11 @@
               "entity_id": "com/secaudit/fixture/VulnApp.java",
               "class_name": "com.secaudit.fixture.VulnApp",
               "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-              "method": "storeExternalImage",
+              "method": "saveToken",
               "hook_class": "",
               "hook_method": "",
-              "discriminator": "com.secaudit.fixture.VulnApp#storeExternalImage",
-              "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp#storeExternalImage"
+              "discriminator": "com.secaudit.fixture.VulnApp#saveToken",
+              "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp#saveToken"
             }
           }
         },

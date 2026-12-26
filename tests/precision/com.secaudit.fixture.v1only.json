@@ -472,6 +472,10 @@
     "MANIFEST-WEAK-PERM-GUARD": {
       "expected": "silent",
       "reason": "v1-only fixture guards no component with a platform normal permission."
+    },
+    "STORE-EXTERNAL-APPSCOPED": {
+      "expected": "silent",
+      "reason": "Fixture writes only world-readable legacy external paths; no app-scoped API is called."
     }
   }
 }

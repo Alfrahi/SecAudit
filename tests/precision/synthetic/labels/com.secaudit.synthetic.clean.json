@@ -488,6 +488,12 @@
     "CHAIN-UNTRUSTED-KEY-MATERIAL": {
       "expected": "silent",
       "reason": "No key or IV material is derived from untrusted input."
+    },
+    "STORE-EXTERNAL-APPSCOPED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential",
+      "reason": "Hardened fixture demonstrates the recommended app-scoped external API; informational finding."
     }
   }
 }

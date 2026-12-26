@@ -145,6 +145,10 @@ RULE_META = {
         "remediation": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.",
         "verify": "Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.",
     },
+    "STORE-EXTERNAL-APPSCOPED": {
+        "remediation": "No action required for scoped-storage usage; keep sensitive payloads out of any shared location and confirm the chosen directory is the app-scoped one.",
+        "verify": "Confirm external writes resolve under getExternalFilesDir/getExternalStoragePublicDirectory (app-scoped or per-type directories) rather than the storage root.",
+    },
     "STORE-MODE": {
         "remediation": "Remove MODE_WORLD_READABLE/MODE_WORLD_WRITEABLE; use MODE_PRIVATE (default).",
         "verify": "Search sources for MODE_WORLD_* constants.",
@@ -154,8 +158,8 @@ RULE_META = {
         "verify": "Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.",
     },
     "LOG-TOKEN-DUMP": {
-        "remediation": "Log only non-sensitive status/IDs, never whole response bodies, headers, tokens, or JSON objects.",
-        "verify": "Inspect Log.* calls that pass response/responseBody/headers/token objects.",
+        "remediation": "Log only non-sensitive status/IDs, never tokens, header maps, or whole response bodies.",
+        "verify": "Inspect Log.* calls that pass a bare token/headers/responseBody variable.",
     },
     "WEB-JS-BRIDGE": {
         "remediation": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.",
