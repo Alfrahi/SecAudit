@@ -211,7 +211,6 @@ _redact_patterns = [
     ),
     (re.compile(r'\b(sk_(?:live|test)_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
     (re.compile(r'\b(pk_(?:live|test)_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
-    (re.compile(r'\b(AKIA)[0-9A-Z]{16}\b'), r"\1[REDACTED]"),
     # Provider API tokens keep their prefix so the reader can tell *which*
     # kind of credential leaked, never the secret itself.
     (re.compile(r'\b(AIza)[0-9A-Za-z\-_]{16,}'), r"\1[REDACTED]"),
@@ -239,6 +238,42 @@ _redact_patterns = [
         ),
         r'\1[REDACTED]',
     ),
+    # A cloud secret access key is a bare 40-character base64 body with no
+    # structural prefix - on its own it is indistinguishable from digests,
+    # signatures and build artefacts, so it is masked only in credential
+    # context: the paired access-key id within a bounded window.  The block
+    # sits after the provider-token/JWT/bearer/CLI patterns so those mask
+    # their own shapes first (a partially masked token could no longer be
+    # recognised by its own pattern), and the id pattern closes the block so
+    # raw ids stay anchorable for the pair patterns above it.  Both orders
+    # are covered; the value-first pattern runs first so an id re-emitted by
+    # it is still raw when the id-first pattern masks ids anchoring secrets
+    # on their other side.  The run boundaries are \b semantics for the
+    # base64 alphabet: only a run delimited by non-base64 characters on both
+    # sides matches, so interior slices of longer blobs never do, and a body
+    # drawn entirely from the hex alphabet is treated as a digest, not a
+    # credential.  A body pairs with the first id inside the window after
+    # it, and an id with the first delimited body inside the window after
+    # it; several unlabeled bodies sharing one id leave the surplus bodies
+    # unmasked.  The id keeps its prefix mask; the body - which has no
+    # prefix to preserve - is fully masked.  Assignments to sensitive key
+    # names are handled by the key-name patterns above.
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_/+])(?![0-9A-Fa-f]{40})([0-9A-Za-z/+]{40})"
+            r"(?![A-Za-z0-9_/+])([\s\S]{0,120}?)\b(AKIA[0-9A-Z]{16})\b"
+        ),
+        r"[REDACTED]\g<2>\g<3>",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_])(AKIA)[0-9A-Z]{16}\b([\s\S]{0,120}?)"
+            r"(?<![A-Za-z0-9_/+])(?![0-9A-Fa-f]{40})([0-9A-Za-z/+]{40})"
+            r"(?![A-Za-z0-9_/+])"
+        ),
+        r"\1[REDACTED]\g<2>[REDACTED]",
+    ),
+    (re.compile(r'\b(AKIA)[0-9A-Z]{16}\b'), r"\1[REDACTED]"),
 ]
 
 

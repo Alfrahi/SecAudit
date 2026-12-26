@@ -438,6 +438,8 @@ class TestRedactionIdempotent(unittest.TestCase):
             '{"password": "secret with spaces"}',
             '<string name="pwd">top secret</string>',
             'sk_live_abcd12345678901234',
+            'credentials AKIAIOSFODNN7EXAMPLE / '
+            'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY',
         ]
         for s in samples:
             once = C.redact(s)
@@ -552,6 +554,12 @@ class TestRedactionEdgeCases(unittest.TestCase):
             'password="' + ("a" * 10000),
             'ed.putString("token", ' + ("(" * 25) + ("a" * 500),
             '\\"api_key\\": \\"' + ("\\\\" * 500),
+            # paired-id scans: many unpaired runs, many unpaired ids, many
+            # pairs, and an id facing a base64 wall beyond the pairing window
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY " * 3000,
+            "AKIAIOSFODNN7EXAMPLE " * 3000,
+            "AKIAIOSFODNN7EXAMPLE wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY " * 2000,
+            "AKIAIOSFODNN7EXAMPLE " + "a" * 100000,
         ]
         for sample in inputs:
             t0 = time.monotonic()
@@ -581,6 +589,8 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
         single = self._rand_token(rng, 16)
         multi = self._rand_words(rng, 3)
         b64_body = "".join(rng.choice(string.ascii_letters + string.digits + "+/") for _ in range(20)) + "=="
+        aws_id = "AKIA" + "".join(rng.choice(string.ascii_uppercase + string.digits) for _ in range(16))
+        aws_secret = "".join(rng.choice(string.ascii_letters + string.digits + "+/") for _ in range(40))
         cases: list[tuple[str, str, str]] = [
             ("quoted_singleword", f'{key}="{single}"', single),
             ("quoted_multiword", f'{key}="{multi}"', multi),
@@ -597,6 +607,8 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
             ("secretkeyspec", f'new SecretKeySpec("{single}", "AES")', single),
             ("stripe_live", f"sk_live_{single[3:]}", single[3:]),
             ("aws_key", f"AKIA{''.join(rng.choice(string.ascii_uppercase + string.digits) for _ in range(16))}", ""),
+            # unlabeled 40-char secret access key paired with its access-key id
+            ("aws_secret_pair", f"credentials {aws_id} / {aws_secret}", aws_secret),
             ("google_api_key", f"AIza{''.join(rng.choice(string.ascii_letters + string.digits + '-_') for _ in range(35))}", ""),
             ("github_pat", f"ghp_{''.join(rng.choice(string.ascii_letters + string.digits) for _ in range(36))}", ""),
             ("slack_bot", f"xoxb-{''.join(rng.choice(string.ascii_letters + string.digits + '-') for _ in range(20))}", ""),
@@ -826,6 +838,15 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
                 "Basic authentication should be avoided over HTTP.",
             ):
                 self.assertEqual(C.redact(benign), benign, f"over-masked benign text: {benign!r}")
+        # A 40-character base64 body with no credential context stays put:
+        # hex digests, signatures and data-URI payloads share the shape.
+        for benign in (
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+            "AAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        ):
+            self.assertEqual(C.redact(benign), benign, f"over-masked benign text: {benign!r}")
 
     def test_redact_data_handles_sets_bytes_and_key_collisions(self):
         secret_a = "password=SecretAlpha123"

@@ -134,6 +134,103 @@ class TestCommon(unittest.TestCase):
             self.assertNotIn("s-secret", out)
             self.assertNotIn("def123", out)
 
+    def test_redact_masks_paired_cloud_secret_access_keys(self):
+        """A cloud secret access key is a bare 40-character base64 body with
+        no structural prefix, so it is masked only in credential context: the
+        paired access-key id within a bounded window.  The id keeps its
+        prefix mask; the body - which has no prefix to preserve - is fully
+        masked, and the text between the pair survives."""
+        body = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        key_id = "AKIAIOSFODNN7EXAMPLE"
+        # id first, value after: the value is replaced, the separator survives
+        self.assertEqual(
+            C.redact(f"credentials {key_id} / {body}"),
+            "credentials AKIA[REDACTED] / [REDACTED]",
+        )
+        # the classic signed-request header form (colon separator)
+        self.assertEqual(
+            C.redact(f"Authorization: AWS {key_id}:{body}"),
+            "Authorization: AWS AKIA[REDACTED]:[REDACTED]",
+        )
+        # value first, id after
+        out = C.redact(f"{body} (access key {key_id})")
+        self.assertEqual(out, "[REDACTED] (access key AKIA[REDACTED])")
+        # unlabeled JSON fields: neither field name is a sensitive key name,
+        # so only the paired-id context catches the body
+        out = C.redact(f'{{"key_id": "{key_id}", "key": "{body}"}}')
+        self.assertEqual(out, '{"key_id": "AKIA[REDACTED]", "key": "[REDACTED]"}')
+        # the window may span lines within the same text
+        out = C.redact(f"aws_access_key_id = {key_id}\n# unlabeled:\n{body}")
+        self.assertIn("AKIA[REDACTED]", out)
+        self.assertNotIn(body, out)
+        # two pairs, and a body on each side of one id
+        for sample in (f"{key_id} {body} {key_id} {body}",
+                       f"{body} {key_id} {body}"):
+            out = C.redact(sample)
+            self.assertNotIn(body, out, sample)
+            self.assertNotIn(key_id, out, sample)
+            self.assertEqual(out.count("[REDACTED]"), sample.count(key_id) + sample.count(body), sample)
+        # a 64-char hex signature next to the id is not a 40-char body and
+        # survives (its run never terminates inside the hex blob)
+        signed = (f"Credential={key_id}/20130728/us-east-1/s3/aws4_request, "
+                  "Signature=5d672d79c15b1234abcd0000ffff4eaef06b8ca7c6a4d2e39f7b8c1d2e3f4a5b")
+        out = C.redact(signed)
+        self.assertIn("AKIA[REDACTED]", out)
+        self.assertIn("5d672d79c15b1234abcd0000ffff4eaef06b8ca7c6a4d2e39f7b8c1d2e3f4a5b", out)
+        # provider-token/JWT shapes inside a pairing window are masked whole
+        # by their own patterns first: the pair patterns must not pre-empt
+        # them and leave a partially masked token behind
+        jwt = ("eyJhbGciOiJIUzI1NiJ9." + "YmJi" * 10 +
+               ".SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c")
+        self.assertEqual(
+            C.redact(f"{key_id} {jwt}"),
+            "AKIA[REDACTED] [REDACTED_JWT]",
+        )
+        # an assignment to a sensitive key name masks the body through the
+        # key-name patterns, with or without an id anywhere near
+        for sample in (f"aws_secret_access_key = {body}",
+                       f"AWS_SECRET_ACCESS_KEY={body}",
+                       f'{{"secret_access_key": "{body}"}}'):
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, sample)
+            self.assertNotIn(body, out, sample)
+
+    def test_redact_leaves_unpaired_40_char_bodies_alone(self):
+        """Without credential context a 40-character base64 body stays put:
+        digests, signatures and build artefacts must not be masked."""
+        body = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+        key_id = "AKIAIOSFODNN7EXAMPLE"
+        for sample in (
+            body,
+            "F5w3xO8pQ1rT4vY7bZ2cE6dH9gK3jL5mN1qS4uWx",
+            "aB3dEf7hIj9kL1mNn3Op5qRs7tUv9wXyZ01aB3dE",
+            "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+            "AAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        ):
+            self.assertEqual(C.redact(sample), sample, sample)
+        # the pairing window is bounded: a body just past it keeps its value
+        # (only the id itself is masked)
+        beyond = f"{key_id} {'x' * 119} {body}"
+        out = C.redact(beyond)
+        self.assertIn(body, out)
+        self.assertIn("AKIA[REDACTED]", out)
+        # ... while the last inside-the-window gap is still masked
+        inside = f"{key_id} {'x' * 118} {body}"
+        self.assertNotIn(body, C.redact(inside))
+        # a body embedded in a longer base64 blob never matches (its run does
+        # not terminate), even with an id in the window
+        blob = f"{key_id} {body}AAAAAAAAAAAA"
+        self.assertIn(body, C.redact(blob))
+        # a 40-char hex digest stays readable even next to an id: a body
+        # drawn entirely from the hex alphabet is a digest, not a credential
+        digest = "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"
+        out = C.redact(f"git commit {digest} deployed with credentials {key_id}")
+        self.assertIn(digest, out)
+        self.assertIn("AKIA[REDACTED]", out)
+        # an id with no 40-char body in reach is masked by the id pattern alone
+        self.assertEqual(C.redact(key_id), "AKIA[REDACTED]")
+
     def test_redact_is_idempotent(self):
         """Applying the shared redaction to already-redacted text is a no-op.
 
@@ -165,6 +262,11 @@ class TestCommon(unittest.TestCase):
             "sk_live_abcd1234efgh5678ijkl",
             "pk_live_abcd1234efgh5678ijkl",
             "AKIA" + "B" * 16,
+            "credentials AKIAIOSFODNN7EXAMPLE / "
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY (access key "
+            "AKIAIOSFODNN7EXAMPLE)",
+            "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
             "AIza" + "D" * 30,
             "ghp_" + "A" * 36,
             "github_pat_" + "B" * 22,
