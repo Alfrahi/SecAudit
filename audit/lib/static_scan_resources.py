@@ -51,7 +51,10 @@ def _mk_layout_finding(rule_id: str, rel_path: str, line_no: int, snippet: str,
         title=str(rule_info.get("title") or rule_id),
         severity=sev,
         masvs=str(rule_info.get("masvs") or "MASVS-PLATFORM-3"),
-        confidence=confidence or str(rule_info.get("confidence") or "confirmed"),
+        # An id missing from the rule table must never silently mint a
+        # locally-authoritative claim, so the last-resort default is the
+        # weakest band (every registered rule carries its own confidence).
+        confidence=confidence or str(rule_info.get("confidence") or "potential"),
         evidence=evidence,
         location=f"{rel_path}:{line_no}",
         snippet=C.redact(snippet.strip())[:300],

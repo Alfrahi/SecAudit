@@ -1836,15 +1836,25 @@ def graph_findings(
                 })
     if assetlinks_bad:
         al_loc = str((g.get("assetlinks") or {}).get("path") or "assets/.well-known/assetlinks.json")
+        # Confidence stays below confirmed: the verdict compares the manifest
+        # against the app's own bundled statement, while the authoritative
+        # hosted statement (https://<host>/.well-known/assetlinks.json) and the
+        # signer-fingerprint check were never retrieved or run — the offline
+        # toolkit cannot reach them.  Severity is unchanged: the local
+        # inconsistency itself is real and worth acting on.
         out.append(_mk(
             "MANIFEST-APPLINK-MISMATCH",
-            "confirmed",
+            "likely",
             "; ".join(
                 f"{item['component']} ({item['scheme']}://{item['host']}): {item['status']}"
                 for item in assetlinks_bad
             )
-            + " (bundled assetlinks.json is local-consistency evidence only; "
-            "App Links verification requires the hosted statement and signer checks)",
+            + " (the bundled assetlinks.json does not support the manifest's "
+            "autoVerify claim; verified locally only — the hosted statement at "
+            "https://<host>/.well-known/assetlinks.json was not retrieved and "
+            "no signer-fingerprint comparison ran. Complete verification with "
+            "`adb shell pm verify-app-links --re-verify <package>` and inspect "
+            "the platform verdict via `adb shell pm get-app-links <package>`)",
             location=al_loc,
             extra={"applink_mismatches": assetlinks_bad},
         ))

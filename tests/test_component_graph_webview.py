@@ -425,7 +425,9 @@ class TestComponentPermissionGraph(unittest.TestCase):
 
     def test_assetlinks_mismatch_finding_uses_stored_path_and_local_consistency_note(self):
         """The bundled assetlinks file is stored under ``path``; the mismatch
-        finding must locate it there and say its evidence is local consistency
+        finding must locate it there, carry ``likely`` (never ``confirmed`` —
+        the hosted statement and signer check were not performed), keep the
+        rule's default severity, and say its evidence is local consistency
         only, never platform verification."""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -457,9 +459,13 @@ class TestComponentPermissionGraph(unittest.TestCase):
             findings = SG.graph_findings(md, graph=graph)
             al_finding = next(f for f in findings if f.rule_id == "MANIFEST-APPLINK-MISMATCH")
             self.assertEqual(al_finding.location, "assets/.well-known/assetlinks.json")
+            self.assertEqual(al_finding.confidence, "likely")
+            self.assertEqual(al_finding.severity, "medium")
             self.assertIn("local_assetlinks_mismatch", al_finding.evidence)
-            self.assertIn("local-consistency evidence only", al_finding.evidence)
+            self.assertIn("verified locally only", al_finding.evidence)
             self.assertIn("hosted statement", al_finding.evidence)
+            self.assertIn("was not retrieved", al_finding.evidence)
+            self.assertIn("verify-app-links", al_finding.evidence)
 
     def test_unresolved_edges_and_graph_caps(self):
         with tempfile.TemporaryDirectory() as td:

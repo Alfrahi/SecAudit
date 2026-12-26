@@ -4135,6 +4135,16 @@ versions by id rather than by line numbers that shift with every build.
   code or a runtime event), `likely`, or `potential` (pattern match needing
   review). Dynamic findings are graded per event type; a heuristic such as
   "key outside Keystore" is not automatically `confirmed`.
+* `confirmed` is reserved for locally authoritative evidence: literal manifest
+  or resource attribute values, structurally validated secret formats, parsed
+  binary structure, and direct runtime observations. A check that compares
+  local artefacts against an external authority the offline toolkit cannot
+  reach — the hosted Digital Asset Links statement behind App Links
+  verification, for example — stays at `likely`, and its evidence states what
+  was and was not verified plus the operator command that completes the check.
+  A test guard freezes the rule ids permitted to emit `confirmed` across the
+  static rule tables and emission modules, so a new locally-authoritative
+  emission must be registered deliberately.
 * The scoring engine weights findings by confidence band: `confirmed` at 1.0,
   `likely` at 0.75, and `potential` at 0.35. Heuristic leads contribute to the
   numeric score with reduced weight, but can never trigger severity clamps
@@ -4435,7 +4445,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3447 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3452 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
