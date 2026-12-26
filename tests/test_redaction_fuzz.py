@@ -774,7 +774,7 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
                 def json(self):
                     return self._body
 
-            def fake_get(url, params=None, timeout=None):
+            def fake_get(url, params=None, headers=None, timeout=None):
                 if "/pscan/view/recordsToScan/" in url:
                     return FakeResp(200, {"recordsToScan": "0"})
                 if "/core/view/sites/" in url:

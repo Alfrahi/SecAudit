@@ -811,7 +811,7 @@ class TestDynamicRobustness(unittest.TestCase):
 
                 get_calls = {"version": 0}
 
-                def fake_get(url, params=None, timeout=None):
+                def fake_get(url, params=None, headers=None, timeout=None):
                     if url.endswith("/core/view/version/"):
                         get_calls["version"] += 1
                         if get_calls["version"] == 1:
@@ -1598,7 +1598,7 @@ class TestDynamicZapCaptureIsolation(unittest.TestCase):
             })
             return cap
 
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             return daemon.requests_get(url, params=params, timeout=timeout)
 
         return (

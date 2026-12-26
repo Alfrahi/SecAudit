@@ -111,7 +111,7 @@ class TestZapCaptureIsolation(unittest.TestCase):
         self.td.cleanup()
 
     def _route(self, daemon, resp_calls=None):
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             if resp_calls is not None:
                 resp_calls.append(url)
             return daemon.requests_get(url, params=params, timeout=timeout)
@@ -172,7 +172,7 @@ class TestZapCaptureIsolation(unittest.TestCase):
         ])
         urls = []
 
-        def failing_snapshot(url, params=None, timeout=None):
+        def failing_snapshot(url, params=None, headers=None, timeout=None):
             urls.append(url)
             if "/core/action/snapshotSession/" in url:
                 class _R:
@@ -454,6 +454,174 @@ class TestZapCaptureIsolation(unittest.TestCase):
                          "targets of one batch invocation share the batch id")
 
 
+class TestZapApiKeyTransport(unittest.TestCase):
+    """The daemon API key is authenticated via the request header, never a URL.
+
+    ZAP's daemon accepts the key as the ``X-ZAP-API-Key`` request header (its
+    pinned 2.17 distribution reads that header before the ``apikey`` query
+    parameter).  Request URLs are captured by local access logging and end up
+    interpolated inside exception text, so every client request must carry the
+    key in the header only.
+    """
+
+    KEY_ENV = "TEST_ZAP_KEY"
+    KEY = "transport-key-tok"
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.cfg = {"zap": {"port": 8090, "proxy_port": 8090,
+                            "host": "127.0.0.1", "api_key_env": self.KEY_ENV},
+                    "paths": {"work": str(self.root / "work")}}
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _record_and_route(self, daemon):
+        """Route requests through the fake daemon, recording every call."""
+        calls = []
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            calls.append({"url": url, "params": params, "headers": headers})
+            return daemon.requests_get(url, params=params, timeout=timeout)
+
+        return calls, mock.patch("requests.get", side_effect=fake_get)
+
+    def _assert_authenticated(self, calls):
+        self.assertTrue(calls, "the scenario must issue at least one request")
+        for call in calls:
+            self.assertEqual(call["headers"], {Z.API_KEY_HEADER: self.KEY},
+                             call["url"])
+            self.assertNotIn("apikey=", call["url"])
+            self.assertNotIn(self.KEY, call["url"])
+            self.assertNotIn("apikey", (call["params"] or {}))
+
+    def test_capture_lifecycle_authenticates_every_request_via_header(self):
+        daemon = _FakeZapDaemon([
+            {"alert": "Foreign", "risk": "Low", "url": "https://elsewhere.example/x",
+             "hostname": "elsewhere.example"},
+        ])
+        base = self.root / "work" / "com.example.app"
+        (base / "dynamic").mkdir(parents=True)
+        C.write_json(base / "inventory.json",
+                     {"package": "com.example.app", "sha256": "cafe" * 16})
+        C.write_json(base / "dynamic" / "events.json",
+                     [{"hook": "network", "ts": 1,
+                       "data": {"event": "request", "host": "app.example.com"}}])
+        calls, router = self._record_and_route(daemon)
+        with mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY}), router:
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app"})
+            daemon.add_alert({"alert": "A", "risk": "Low",
+                              "url": "https://app.example.com/x",
+                              "hostname": "app.example.com"})
+            self.assertTrue(Z.export_capture(cap, base / "dynamic" / "zap",
+                                             cfg=self.cfg, base=base))
+        self._assert_authenticated(calls)
+        # The scenario exercises the whole capture surface: alert-count probe,
+        # snapshot, session reset, pscan state, sites, and per-site pages.
+        paths = {call["url"].split("/JSON", 1)[1] for call in calls}
+        for expected in ("/core/view/numberOfAlerts/", "/core/action/snapshotSession/",
+                         "/core/action/newSession/", "/pscan/view/recordsToScan/",
+                         "/core/view/sites/", "/core/view/alerts/"):
+            self.assertIn(expected, paths)
+
+    def test_config_passive_authenticates_every_request_via_header(self):
+        calls = []
+
+        class Response:
+            status_code = 200
+
+            def json(self):
+                return {}
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            calls.append({"url": url, "params": params, "headers": headers})
+            return Response()
+
+        with mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY}), \
+             mock.patch("requests.get", side_effect=fake_get):
+            Z.config_passive(cfg=self.cfg)
+        self._assert_authenticated(calls)
+        self.assertEqual(len(calls), 5)
+
+    def test_ensure_proxy_listener_authenticates_every_request_via_header(self):
+        cfg = {"zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085,
+                       "api_key_env": self.KEY_ENV}}
+        calls = []
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            calls.append({"url": url, "params": params, "headers": headers})
+            resp = mock.MagicMock()
+            resp.status_code = 200
+            if url.endswith("/network/view/getLocalServers/"):
+                resp.json.return_value = {"getLocalServers": []}
+            else:
+                resp.json.return_value = {"Result": "OK"}
+            return resp
+
+        with mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY}), \
+             mock.patch("requests.get", side_effect=fake_get):
+            self.assertTrue(Z.ensure_proxy_listener(cfg))
+        self._assert_authenticated(calls)
+        self.assertEqual(len(calls), 2)
+
+    def test_start_reuse_probe_authenticates_via_header(self):
+        calls = []
+
+        class FakeResp:
+            status_code = 200
+            text = '{"version":"2.17.0"}'
+
+            def json(self):
+                return {"version": "2.17.0"}
+
+        def fake_get(url, params=None, headers=None, timeout=None):
+            calls.append({"url": url, "params": params, "headers": headers})
+            return FakeResp()
+
+        with mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY}), \
+             mock.patch("requests.get", side_effect=fake_get):
+            self.assertEqual(Z.start(cfg=self.cfg), 0)
+        self._assert_authenticated(calls)
+        self.assertTrue(any(call["url"].endswith("/core/view/version/")
+                            for call in calls))
+
+    def test_header_reaches_a_live_loopback_daemon(self):
+        """End-to-end: the real HTTP stack emits the auth header on the wire."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        seen = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen["path"] = self.path
+                seen["key"] = self.headers.get("X-ZAP-API-Key")
+                body = b'{"version":"2.17.0"}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            cfg = {"zap": {"host": "127.0.0.1", "port": srv.server_address[1],
+                           "api_key_env": self.KEY_ENV}}
+            with mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY}):
+                r = Z._get("/core/view/version/", cfg=cfg, timeout=5)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(seen["key"], self.KEY)
+            self.assertNotIn("apikey=", seen["path"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+
 class TestZapProxy(unittest.TestCase):
     def test_set_and_clear_proxy(self):
         # Mock device.adb
@@ -579,7 +747,7 @@ class TestZapProxy(unittest.TestCase):
     def test_ensure_proxy_listener_rejects_result_fail_and_retries_tcp(self):
         cfg = {"zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085, "api_key_env": "TEST_ZAP_KEY"}}
 
-        def fake_get_fail(url, params=None, timeout=None):
+        def fake_get_fail(url, params=None, headers=None, timeout=None):
             resp = mock.MagicMock()
             resp.status_code = 200
             if url.endswith("/network/view/getLocalServers/"):
@@ -594,7 +762,7 @@ class TestZapProxy(unittest.TestCase):
             self.assertFalse(Z.ensure_proxy_listener(cfg))
             self.assertTrue(any("port busy" in str(a) for call in mock_warn.call_args_list for a in call[0]))
 
-        def fake_get_present(url, params=None, timeout=None):
+        def fake_get_present(url, params=None, headers=None, timeout=None):
             resp = mock.MagicMock()
             resp.status_code = 200
             resp.json.return_value = {
@@ -769,7 +937,7 @@ class TestZapCommandLine(unittest.TestCase):
             def json(self):
                 return {}
 
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             calls.append((url, params or {}))
             return Response()
 
@@ -789,7 +957,7 @@ class TestZapCommandLine(unittest.TestCase):
             def json(self):
                 return {}
 
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             calls.append((url, params or {}))
             return Response()
 
@@ -998,7 +1166,7 @@ class TestZapCommandLine(unittest.TestCase):
 
         calls = {"ver": 0}
 
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             if url.endswith("/core/view/version/"):
                 calls["ver"] += 1
                 if calls["ver"] == 1:
@@ -1047,7 +1215,7 @@ class TestZapCommandLine(unittest.TestCase):
             def json(self):
                 return self._data
 
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             api_calls.append((url, params or {}))
             if url.endswith("/core/view/version/"):
                 return FakeResp(200, '{"version":"2.17.0"}')
@@ -1283,7 +1451,7 @@ class TestZapPagination(unittest.TestCase):
             def json(self):
                 return {"alerts": self._alerts, "sites": ["https://example.com"], "scanners": []}
 
-        def fake_get(url, params=None, timeout=None):
+        def fake_get(url, params=None, headers=None, timeout=None):
             if "/core/view/sites/" in url:
                 return FakeResponse([])
             if "/pscan/view/recordsToScan/" in url:

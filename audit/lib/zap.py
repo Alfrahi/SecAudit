@@ -34,6 +34,15 @@ _URL_HOST_RE = re.compile(
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
 
+# The ZAP daemon authenticates API requests with the key carried in the
+# ``X-ZAP-API-Key`` request header.  Verified against the pinned distribution:
+# ``tools/zap/zap-2.17.0.jar``'s ``org/zaproxy/zap/extension/api/API.class``
+# reads ``HttpRequestHeader.getHeader("x-zap-api-key")`` first and only falls
+# back to the ``apikey`` query parameter when that header is absent (HTTP
+# header names are case-insensitive).  The key must never travel in a request
+# URL, where local access logging and exception text would capture it.
+API_KEY_HEADER = "X-ZAP-API-Key"
+
 # Version of the additive ``capture`` metadata block written into
 # zap_passive.json.  The block is optional for readers: an artefact without it
 # loads exactly as before.
@@ -245,8 +254,7 @@ def ensure_proxy_listener(cfg: C.Config | dict | None = None, *, verify_tcp: boo
         return True
 
     try:
-        r = requests.get(_url("/network/view/getLocalServers/", cfg=c),
-                         params=_params(cfg=c), timeout=10)
+        r = _get("/network/view/getLocalServers/", cfg=c, timeout=10)
     except (requests.RequestException, OSError) as exc:
         C.warn(f"ZAP local servers check failed: {type(exc).__name__}: {C.redact(str(exc))}")
         return False
@@ -267,12 +275,10 @@ def ensure_proxy_listener(cfg: C.Config | dict | None = None, *, verify_tcp: boo
         return True
 
     try:
-        add_r = requests.get(
-            _url("/network/action/addLocalServer/", cfg=c),
-            params=_params(
-                {"address": h, "port": str(p_port), "api": "false", "proxy": "true"},
-                cfg=c,
-            ),
+        add_r = _get(
+            "/network/action/addLocalServer/",
+            cfg=c,
+            params={"address": h, "port": str(p_port), "api": "false", "proxy": "true"},
             timeout=10,
         )
     except (requests.RequestException, OSError) as exc:
@@ -364,11 +370,20 @@ def _api_key(cfg: C.Config | dict | None = None) -> str:
     return _EPHEMERAL_KEY
 
 
-def _params(extra: dict | None = None, cfg: C.Config | dict | None = None) -> dict:
-    p = {"apikey": _api_key(cfg=cfg)}
-    if extra:
-        p.update(extra)
-    return p
+def _get(path: str, cfg: C.Config | dict | None = None, *,
+         params: dict | None = None, timeout: int = 10):
+    """GET one ZAP API endpoint, authenticating via the request header.
+
+    Every daemon call in this module goes through here so the API key is
+    always carried in the ``API_KEY_HEADER`` request header and can never
+    reappear as a URL query parameter: URLs are captured by local access
+    logging and interpolated into exception text when a request fails.
+    """
+    import requests
+
+    return requests.get(_url(path, cfg=cfg), params=params,
+                        headers={API_KEY_HEADER: _api_key(cfg=cfg)},
+                        timeout=timeout)
 
 
 def start(cfg: C.Config | dict | None = None) -> int:
@@ -383,7 +398,7 @@ def start(cfg: C.Config | dict | None = None) -> int:
     # Reuse an already-running instance instead of starting a second daemon
     # that would fail to bind the port.
     try:
-        r = requests.get(_url("/core/view/version/", cfg=c), params=_params(cfg=c), timeout=3)
+        r = _get("/core/view/version/", cfg=c, timeout=3)
         if r.status_code == 200:
             C.ok(f"ZAP {r.text.strip()} already running on {host}:{port}")
             config_passive(cfg=c)
@@ -463,7 +478,7 @@ def start(cfg: C.Config | dict | None = None) -> int:
 
     for _ in range(60):
         try:
-            r = requests.get(_url("/core/view/version/", cfg=c), params=_params(cfg=c), timeout=5)
+            r = _get("/core/view/version/", cfg=c, timeout=5)
             if r.status_code == 200:
                 C.ok(f"ZAP {r.text.strip()} ready")
                 config_passive(cfg=c)
@@ -502,7 +517,7 @@ def config_passive(cfg: C.Config | dict | None = None) -> None:
         ("/ascan/action/disableAllScanners/", {}),
     ):
         try:
-            r = requests.get(_url(path, cfg=c), params=_params(extra, cfg=c), timeout=20)
+            r = _get(path, cfg=c, params=extra, timeout=20)
             if r.status_code != 200:
                 C.warn(f"zap config {path}: HTTP {r.status_code}")
                 continue
@@ -532,8 +547,8 @@ def _fetch_passive_session(
 
     c = C.as_config(cfg)
     try:
-        r = requests.get(_url("/pscan/view/recordsToScan/", cfg=c), params=_params(cfg=c), timeout=30)
-        r2 = requests.get(_url("/core/view/sites/", cfg=c), params=_params(cfg=c), timeout=30)
+        r = _get("/pscan/view/recordsToScan/", cfg=c, timeout=30)
+        r2 = _get("/core/view/sites/", cfg=c, timeout=30)
     except (requests.RequestException, OSError) as exc:
         detail = f"{type(exc).__name__}: {C.redact(str(exc))}"
         C.warn(f"ZAP export failed (is the daemon running?): {detail}")
@@ -562,9 +577,10 @@ def _fetch_passive_session(
         start = 0
         for _ in range(max_pages):
             try:
-                a = requests.get(
-                    _url("/core/view/alerts/", cfg=c),
-                    params=_params({"baseurl": site, "start": str(start), "count": str(page_size)}, cfg=c),
+                a = _get(
+                    "/core/view/alerts/",
+                    cfg=c,
+                    params={"baseurl": site, "start": str(start), "count": str(page_size)},
                     timeout=60,
                 )
             except (requests.RequestException, OSError) as exc:
@@ -735,8 +751,7 @@ def _daemon_alert_count(cfg: C.Config | dict | None = None) -> int | None:
     import requests
 
     try:
-        r = requests.get(_url("/core/view/numberOfAlerts/", cfg=cfg),
-                         params=_params(cfg=cfg), timeout=10)
+        r = _get("/core/view/numberOfAlerts/", cfg=cfg, timeout=10)
     except (requests.RequestException, OSError):
         return None
     if r.status_code != 200:
@@ -758,8 +773,7 @@ def _snapshot_session(cfg: C.Config | dict | None = None) -> tuple[bool, str]:
     import requests
 
     try:
-        r = requests.get(_url("/core/action/snapshotSession/", cfg=cfg),
-                         params=_params(cfg=cfg), timeout=60)
+        r = _get("/core/action/snapshotSession/", cfg=cfg, timeout=60)
     except (requests.RequestException, OSError) as exc:
         return False, f"snapshot request failed: {type(exc).__name__}: {C.redact(str(exc))[:120]}"
     if r.status_code != 200:
@@ -778,9 +792,8 @@ def _new_session(label: str, cfg: C.Config | dict | None = None) -> tuple[bool, 
     import requests
 
     try:
-        r = requests.get(_url("/core/action/newSession/", cfg=cfg),
-                         params=_params({"name": f"secaudit-capture-{label}"}, cfg=cfg),
-                         timeout=60)
+        r = _get("/core/action/newSession/", cfg=cfg,
+                 params={"name": f"secaudit-capture-{label}"}, timeout=60)
     except (requests.RequestException, OSError) as exc:
         return False, f"session reset request failed: {type(exc).__name__}: {C.redact(str(exc))[:120]}"
     if r.status_code != 200:
