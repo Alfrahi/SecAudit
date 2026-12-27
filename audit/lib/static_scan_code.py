@@ -49,6 +49,13 @@ from .static_webview import (
 # Code scanning (jadx sources)
 # --------------------------------------------------------------------------
 
+# Default per-file read cap for decompiled sources; the effective cap comes
+# from `scan.max_source_file_bytes` (mirrored in default_config()).
+_SOURCE_FILE_BYTES_DEFAULT = 2 * 1024 * 1024
+# How many skipped paths the coverage block names individually; the count
+# always reflects every skip (the same vocabulary as the native skip list).
+_SKIPPED_LIST_CAP = 20
+
 CRYPTO_LEGACY_NON_SECURITY_KEYWORDS = (
     "cache", "etag", "gravatar", "filename", "dedupe", "download",
     "thumbnail", "hashcode", "cachekey", "avatar", "glide", "picasso", "coil",
@@ -2080,6 +2087,59 @@ def _clean_code_snippet(text: str, m_start: int, m_end: int) -> str:
     return primary[:300]
 
 
+def _max_source_file_bytes(cfg: C.Config | dict | None = None) -> int:
+    """Effective per-file byte cap for decompiled source reads.
+
+    Reads ``scan.max_source_file_bytes`` (default 2 MiB).  Only a real
+    integer at least 1 is honoured: a bool, a float, a string or a value
+    below 1 falls back to the default with a warning, mirroring the type
+    checks ``common.validate_config`` applies to the same key.
+    """
+    c = C.as_config(cfg)
+    scan_cfg = c.get("scan") if isinstance(c, dict) else {}
+    if not isinstance(scan_cfg, dict):
+        scan_cfg = {}
+    raw = scan_cfg.get("max_source_file_bytes", _SOURCE_FILE_BYTES_DEFAULT)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        C.warn(
+            "invalid scan.max_source_file_bytes in config; using default 2097152")
+        return _SOURCE_FILE_BYTES_DEFAULT
+    if raw < 1:
+        C.warn("scan.max_source_file_bytes must be at least 1; using default 2097152")
+        return _SOURCE_FILE_BYTES_DEFAULT
+    return raw
+
+
+def _record_source_skips(coverage: dict | None, skipped: list[str],
+                         max_file_bytes: int, engine: str) -> None:
+    """Record oversized-source skips in the stage coverage block.
+
+    Mirrors the native-scan skip vocabulary: a count and the effective cap are
+    stated even when zero so a reader never has to wonder, while the bounded
+    path list and the human-readable note appear only when a skip actually
+    happened.  A skipped file is a named gap, never a silent
+    "scanned, nothing found".
+    """
+    if not isinstance(coverage, dict):
+        return
+    coverage["source_files_skipped_cap"] = int(
+        coverage.get("source_files_skipped_cap", 0)) + len(skipped)
+    coverage["source_max_file_bytes"] = max_file_bytes
+    if not skipped:
+        return
+    shown = skipped[:_SKIPPED_LIST_CAP]
+    truncated = len(skipped) > len(shown)
+    coverage["skipped_oversized_files"] = (
+        list(coverage.get("skipped_oversized_files") or []) + shown)
+    if truncated:
+        coverage["skipped_oversized_files_truncated"] = True
+    coverage.setdefault("notes", []).append(
+        f"{engine} skipped {len(skipped)} oversized source file(s) "
+        f"(> {max_file_bytes} bytes cap): {', '.join(shown)}"
+        + (", …" if truncated else "")
+    )
+
+
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
               include_sdk_sources: bool | None = None,
@@ -2098,6 +2158,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
     encrypted_serializers: set[str] = set()
     file_texts: list[tuple[Path, str, str, str, str, str, bool]] = []
+    max_file_bytes = _max_source_file_bytes(c)
+    skipped_oversized: list[str] = []
     for f in files:
         # The stage deadline is checked between units: a spent budget stops
         # new files from being read, and the coverage sink records the cut.
@@ -2112,6 +2174,17 @@ def scan_code(src: Path, target_sdk: int | None = None,
         if origin == "platform":
             continue
         if origin == "sdk" and not include_sdk_sources:
+            continue
+        # Stat before read: a machine-generated file above the per-file cap is
+        # skipped and recorded rather than read whole, so one huge file cannot
+        # consume the stage budget and starve the remaining scan.
+        try:
+            f_size = f.stat().st_size
+        except OSError:
+            f_size = None
+        if f_size is not None and f_size > max_file_bytes:
+            C.log(f"skipping source {rel}: size {f_size} exceeds {max_file_bytes} bytes cap")
+            skipped_oversized.append(rel)
             continue
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
@@ -2132,6 +2205,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
             for sm in _DATASTORE_SERIALIZER_DECL_RE.finditer(comment_mask):
                 if _serializer_decl_has_crypto(comment_mask, sm):
                     encrypted_serializers.add(sm.group(1))
+
+    _record_source_skips(coverage, skipped_oversized, max_file_bytes, engine="code scan")
 
     # Precompute WebView trust-boundary model when any file references WebView
     # APIs so WEB-CONTENT-ACCESS can inspect untrusted loads accurately even for

@@ -261,6 +261,33 @@ def _fold_chain_overlaps(findings: list[RM.Finding], component_graph: dict) -> N
         findings[:] = survivors
 
 
+def _merge_partial_smali_coverage(dst: dict, src: dict) -> None:
+    """Fold a partial-smali sink's oversized-source skip facts into the stage
+    coverage block.
+
+    The partial-smali fallback scans into its own coverage sink; a smali
+    class skipped by the per-file read cap must reach the stage block or it
+    would read as a silent absence.  Additive keys accumulate so a stage can
+    carry skips from both the code and the smali pass; the smali sink's notes
+    (which name the skipped paths) come across verbatim.
+    """
+    smali_skipped = int(src.get("source_files_skipped_cap", 0) or 0)
+    if not smali_skipped:
+        return
+    dst["source_files_skipped_cap"] = (
+        int(dst.get("source_files_skipped_cap", 0) or 0) + smali_skipped)
+    if src.get("source_max_file_bytes") is not None:
+        dst["source_max_file_bytes"] = src["source_max_file_bytes"]
+    extra_files = list(src.get("skipped_oversized_files") or [])
+    if extra_files:
+        dst["skipped_oversized_files"] = (
+            list(dst.get("skipped_oversized_files") or []) + extra_files)
+    if src.get("skipped_oversized_files_truncated"):
+        dst["skipped_oversized_files_truncated"] = True
+    for note in src.get("notes") or []:
+        dst.setdefault("notes", []).append(note)
+
+
 def _merge_partial_smali(code_findings: list[RM.Finding], smali_extra: list[RM.Finding],
                          cfg: C.Config | dict | None = None) -> list[RM.Finding]:
     """Merge partial-smali fallback findings into the jadx code findings.
@@ -872,6 +899,11 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             smali_interrupted = smali_cov.get("interrupted")
             if isinstance(smali_interrupted, str) and smali_interrupted:
                 cov_markers.setdefault("interrupted", smali_interrupted)
+            # The same holds for oversized-source skips: a smali class skipped
+            # by the per-file read cap is a named gap, so its count, cap value
+            # and bounded path list fold into the stage block additively (the
+            # code scan above may already have recorded its own).
+            _merge_partial_smali_coverage(cov_markers, smali_cov)
             if smali_extra:
                 cov_markers["code_engine"] = "jadx+smali"
                 cov_markers["fallback"] = "partial_smali"

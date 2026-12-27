@@ -185,6 +185,16 @@ jobs:
         run: |
           python -m mypy
 
+      - name: Check rule regex safety (blocking)
+        # Walks every rule-table regex (code, native, smali, manifest) with a
+        # stdlib-only parser and fails on catastrophic-backtracking shapes
+        # (nested unbounded quantifiers, ambiguous alternation under
+        # unbounded repetition) unless the pattern carries a reviewed-safe
+        # allowlist entry with a justification. No toolchain or network
+        # needed: it reads the rule tables in-tree.
+        run: |
+          python scripts/check_rule_regex.py
+
   coverage:
     name: Code Coverage
     if: github.event_name != 'schedule'

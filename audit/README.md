@@ -797,6 +797,7 @@ machine-specific absolute paths.
               "com/airbnb/", "dagger/", "butterknife/"],
               "thirdparty_weight": 0.5, "include_sdk_scan": false,
               "sdk_findings_cap": 20,
+              "max_source_file_bytes": 2097152, // per-file read cap for decompiled Java/Kotlin/smali
               "graph_enabled": true,   // build the component/permission graph
               "graph_max_nodes": 500,  // component-graph node cap (truncated notice in §4)
               "graph_max_edges": 2000, // component-graph edge cap
@@ -1115,6 +1116,16 @@ Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
 `--include-sdk-sources` (or `scan.include_sdk_scan: true`) enables scanning of SDK sources
 with findings partitioned into a dedicated report section, weighted (`scan.thirdparty_weight`,
 default 0.5), and capped (`scan.sdk_findings_cap`, default 20/sdk).
+
+Each decompiled source file is size-checked before it is read: a Java/Kotlin
+source or smali class above `scan.max_source_file_bytes` (default 2 MiB) is
+skipped and recorded in the stage coverage block (`source_files_skipped_cap`,
+`source_max_file_bytes`, and a bounded `skipped_oversized_files` path list plus
+a §6 note naming the files) instead of being read whole, so a single
+machine-generated file cannot consume the stage budget and starve the
+remaining scan. The static stage's §6 Limitations section surfaces the skip
+note, and a configured cap change invalidates the artefact cache's findings
+reuse (the scan-config digest includes the cap).
 
 `static --no-decompile` reuses an existing jadx tree (useful inside an active
 work directory); it still re-decodes the manifest with apktool. Warm re-runs of
@@ -4445,7 +4456,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3452 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3497 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4453,6 +4464,7 @@ SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration s
 ruff check .                                # lint the whole tree (rule set: pyproject [tool.ruff.lint])
 .venv/bin/python -m mypy                     # type-check the correctness core (pyproject [tool.mypy])
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
+./scripts/check_rule_regex.py               # lint rule-table regexes for catastrophic-backtracking shapes (allowlisted exceptions carry a reason)
 ./scripts/check_config_defaults.py          # verify audit/config.json and the in-code defaults have not drifted
 ./scripts/check_dep_pins.py                 # verify the four top-level dependency-pin surfaces are synchronized
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
@@ -4684,6 +4696,18 @@ time, never hand-maintained).
    out of positive controls.
 6. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit or
    `scan.skip_thirdparty_paths` in config. Both `.java` and `.kt` are scanned.
+7. Keep the regex free of catastrophic-backtracking shapes: the rule tables
+   run against arbitrarily large decompiled sources, so an unbounded
+   quantifier must never nest inside another unbounded quantifier, an
+   alternation under unbounded repetition must not share a leading character
+   between branches (a bounded group wrapper does not shield it), and an
+   unbounded loop body must not hold a variable-width element that can
+   absorb its neighbours' characters (`(?:a{0,3})*b` over a long `a`-run is
+   exponential; the fixed-width `(?:ab)*` is fine). Case-insensitive
+   patterns are reviewed conservatively. `./scripts/check_rule_regex.py`
+   enforces this mechanically (CI lint job); a pattern the conservative
+   heuristic false-positives on is allowlisted in that script with the
+   reason it is safe — prefer bounding windows over allowlisting.
 
 Run the test suite afterwards, and `./sec-audit all` against the fixture as an
 end-to-end check.
@@ -4716,7 +4740,8 @@ is a synthetic test keypair for the bundled fixtures, not a real credential.
 Releases are cut from `main` as CalVer-style tags named `vYYYY.M.P`
 (`v2026.12.0` was the first, cut 2026-12-15). A release is cut only when the
 core gate set is green on the tagged commit — the fast suite, `ruff check .`,
-`mypy` over the correctness core, `scripts/check_config_defaults.py`,
+`mypy` over the correctness core, `scripts/check_rule_regex.py`,
+`scripts/check_config_defaults.py`,
 `scripts/check_rule_corpus.py`, and `scripts/regen_golden_reports.py --check`
 — and the results are recorded in the release notes in `CHANGELOG.md` and in
 the tag message. Tags are GPG-signed when a signing key is configured

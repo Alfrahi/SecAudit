@@ -210,10 +210,19 @@ WEBVIEW_IPC_RULES = [
         cwe="CWE-287",
         glob="*.java",
         confidence="likely",
+        # The parameter-list windows are bounded, not `[^)]*`: an unbound
+        # character class ahead of a repeated group makes the scan quadratic on
+        # a source file with many unclosed/`onReceivedHttpAuthRequest(`-like
+        # fragments, and a real signature (WebView, HttpAuthHandler, host,
+        # realm + a couple of annotations) fits comfortably in 200 chars.  The
+        # modifier/annotation repetition is bounded to {0,4} for the same
+        # reason: an unbounded loop whose body ends in `\s+` nests two
+        # unbounded quantifiers, the shape the rule-regex safety lint flags.
         regex=(
-            r'onReceivedHttpAuthRequest\s*\([^)]*(?:(?:final|@\w+)\s+)*(?:[A-Za-z0-9_.]+\.)?HttpAuthHandler\s+(\w+)[^)]*\)'
+            r'onReceivedHttpAuthRequest\s*\([^)]{0,200}(?:(?:final|@\w{0,40})\s+){0,4}'
+            r'(?:[A-Za-z0-9_.]+\.)?HttpAuthHandler\s+(\w+)[^)]{0,200}\)'
             r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\1\s*\.\s*proceed\s*\('
-            r'|onReceivedHttpAuthRequest\s*\([^)]*(\w+)\s*:\s*(?:[A-Za-z0-9_.]+\.)?HttpAuthHandler\??[^)]*\)'
+            r'|onReceivedHttpAuthRequest\s*\([^)]{0,200}(\w+)\s*:\s*(?:[A-Za-z0-9_.]+\.)?HttpAuthHandler\??[^)]{0,200}\)'
             r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\2\s*\??\.\s*proceed\s*\('
         ),
         note="Proceeding with HTTP auth credentials in a WebView sends them to any realm the page claims.",

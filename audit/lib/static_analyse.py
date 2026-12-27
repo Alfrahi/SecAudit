@@ -60,13 +60,28 @@ def _rules_digest() -> str:
 # with rewritten evidence, and merged partial-smali findings carry recomputed
 # occurrence prose.  1.5 adds the focused component-to-sink flow pass: a new
 # CHAIN-* finding family and the ``focused_flows`` model in static.json that
-# the rule digest cannot see.
-ANALYZER_VERSION = "static/1.6"
+# the rule digest cannot see.  1.7 adds the per-file source read cap: the
+# coverage block now always carries ``source_files_skipped_cap`` and
+# ``source_max_file_bytes`` (plus a bounded skip list when a file was
+# skipped), so a warm cache from the previous shape would serve an artefact
+# that silently omits the oversized-source statement.
+ANALYZER_VERSION = "static/1.7"
 
 
 def static_analyzer_version() -> str:
     """Return the version identifier included in static artefact cache keys."""
     return f"{ANALYZER_VERSION}+{C.package_version()}+{_rules_digest()}"
+
+
+def _effective_source_file_cap(c: C.Config) -> int:
+    """The per-file source read cap exactly as the scan will apply it.
+
+    Resolves through ``static_scan_code._max_source_file_bytes`` so the cache
+    key can never disagree with the reader: a malformed entry hashes the
+    defaulted cap the scan actually uses (the lazy import keeps the analyse
+    module importable without the scan modules)."""
+    from .static_scan_code import _max_source_file_bytes
+    return _max_source_file_bytes(c)
 
 
 def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
@@ -77,6 +92,13 @@ def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
         "skip_thirdparty_paths": list(c.get("scan.skip_thirdparty_paths", []) or []),
         "thirdparty_weight": c.get("scan.thirdparty_weight", 0.5),
         "sdk_findings_cap": c.get("scan.sdk_findings_cap", 20),
+        # Deciding which sources are read at all: a cap change must invalidate
+        # the full-reuse path so findings and the coverage block are re-derived
+        # under the configured cap instead of served from the cached artefact.
+        # The value goes through the same validation the scan applies, so a
+        # malformed entry hashes the effective (defaulted) cap instead of
+        # crashing here or hashing a value the reader would reject.
+        "max_source_file_bytes": _effective_source_file_cap(c),
         "secrets": dict(c.get("scan.secrets", {}) or {}),
         "crossplatform": dict(c.get("scan.crossplatform", {}) or {}),
         "graph_enabled": bool(c.get("scan.graph_enabled", True)),

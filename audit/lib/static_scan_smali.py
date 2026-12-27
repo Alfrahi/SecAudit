@@ -11,7 +11,11 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 
 from .static_common import _evidence_locations_cap, _extract_smali_context, _strip_comments_preserve_lines
-from .static_scan_code import CRYPTO_LEGACY_NON_SECURITY_KEYWORDS
+from .static_scan_code import (
+    _max_source_file_bytes,
+    _record_source_skips,
+    CRYPTO_LEGACY_NON_SECURITY_KEYWORDS,
+)
 
 
 
@@ -244,6 +248,8 @@ def scan_smali(root: Path, app_package: str = "",
     C.log(f"scanning {len(target_files)} smali files with {len(RC.SMALI_COMPILED)} rules")
     hits: dict[tuple[str, str, str, str], list[dict]] = {}
     scanned_files = 0
+    max_file_bytes = _max_source_file_bytes(c)
+    skipped_oversized: list[str] = []
     for f in target_files:
         # Between-units cancellation: a spent stage deadline stops new smali
         # classes from being scanned, with the cut recorded in coverage.
@@ -258,6 +264,16 @@ def scan_smali(root: Path, app_package: str = "",
         if origin == "platform":
             continue
         if origin == "sdk" and not include_sdk_sources:
+            continue
+        # Same per-file read cap as the jadx path: an oversized smali class is
+        # skipped and recorded, never read whole.
+        try:
+            f_size = f.stat().st_size
+        except OSError:
+            f_size = None
+        if f_size is not None and f_size > max_file_bytes:
+            C.log(f"skipping smali {rel}: size {f_size} exceeds {max_file_bytes} bytes cap")
+            skipped_oversized.append(rel)
             continue
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
@@ -404,4 +420,5 @@ def scan_smali(root: Path, app_package: str = "",
         coverage["code_rules_smali_covered"] = covered_n
         coverage["code_rules_skipped_fallback"] = max(0, len(code_ids) - covered_n)
         coverage["comment_only_occurrences"] = int(coverage.get("comment_only_occurrences", 0)) + comment_only_occ
+    _record_source_skips(coverage, skipped_oversized, max_file_bytes, engine="smali scan")
     return out

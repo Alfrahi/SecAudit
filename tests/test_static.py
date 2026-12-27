@@ -22,6 +22,7 @@ from lib import native as NAT
 from lib import report as R
 from lib import rules_code as RC
 from lib import static as S
+from lib import static_scan_code as SCN
 from lib import static_scan_native as SN
 
 
@@ -1342,3 +1343,143 @@ class TestStaticAstHelpers(unittest.TestCase):
         self.assertIsNotNone(
             SAST.extract_method_body(kt_gen_arrow, kt_gen_arrow.index("verify("), allow_expression_body=True)
         )
+
+
+class TestSourceFileReadCap(unittest.TestCase):
+    """Per-file byte cap on decompiled source reads (jadx and smali paths).
+
+    A machine-generated file above ``scan.max_source_file_bytes`` is skipped
+    and recorded in the stage coverage block instead of being read whole, so
+    one huge file cannot consume the stage budget and starve the remaining
+    scan.  A skipped file is a named gap, never a silent
+    "scanned, nothing found".
+    """
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _cfg(self, cap: int) -> C.Config:
+        return C.Config({"scan": {"max_source_file_bytes": cap}})
+
+    def test_oversized_source_is_skipped_and_recorded(self):
+        src = self.root / "src" / "com" / "example"
+        src.mkdir(parents=True)
+        (src / "Big.java").write_text(
+            "package com.example;\n" + "// pad\n" * 400, encoding="utf-8")
+        (src / "Small.java").write_text(
+            'package com.example;\n'
+            'import javax.crypto.Cipher;\n'
+            'class S { void c() throws Exception { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }\n',
+            encoding="utf-8")
+        cov: dict = {}
+        findings = S.scan_code(self.root / "src", cfg=self._cfg(200), coverage=cov)
+
+        self.assertEqual(cov["source_files_skipped_cap"], 1)
+        self.assertEqual(cov["source_max_file_bytes"], 200)
+        self.assertEqual(cov["skipped_oversized_files"], ["com/example/Big.java"])
+        self.assertTrue(any("Big.java" in n for n in cov.get("notes", [])))
+        # The scan continues past the skip: the small file still produces its
+        # finding, so the skip never reads as "scanned, nothing found".
+        self.assertIn("CRYPTO-ECB", {f.rule_id for f in findings})
+
+    def test_file_exactly_at_the_cap_is_scanned(self):
+        src = self.root / "src" / "com" / "example"
+        src.mkdir(parents=True)
+        body = "class S {}\n"
+        (src / "Exact.java").write_text(body, encoding="utf-8")
+        cap = len(body.encode("utf-8"))
+        cov: dict = {}
+        S.scan_code(self.root / "src", cfg=self._cfg(cap), coverage=cov)
+        self.assertEqual(cov["source_files_skipped_cap"], 0)
+        self.assertNotIn("skipped_oversized_files", cov)
+
+    def test_zero_skip_run_still_states_the_cap(self):
+        src = self.root / "src" / "com" / "example"
+        src.mkdir(parents=True)
+        (src / "Tiny.java").write_text("class T {}\n", encoding="utf-8")
+        cov: dict = {}
+        S.scan_code(self.root / "src", cfg=self._cfg(1000), coverage=cov)
+        self.assertEqual(cov["source_files_skipped_cap"], 0)
+        self.assertEqual(cov["source_max_file_bytes"], 1000)
+
+    def test_oversized_smali_class_is_skipped_and_recorded(self):
+        ap = self.root / "apktool"
+        smali_dir = ap / "smali" / "com" / "example"
+        smali_dir.mkdir(parents=True)
+        (smali_dir / "Big.smali").write_text(
+            ".class public Lcom/example/Big;\n" + "nop\n" * 400, encoding="utf-8")
+        (smali_dir / "Small.smali").write_text(
+            '.class public Lcom/example/Small;\n'
+            '.super Ljava/lang/Object;\n'
+            'const-string v0, "AES/ECB/PKCS5Padding"\n',
+            encoding="utf-8")
+        cov: dict = {}
+        S.scan_smali(ap, app_package="com.example", cfg=self._cfg(200), coverage=cov)
+
+        self.assertEqual(cov["source_files_skipped_cap"], 1)
+        self.assertEqual(cov["skipped_oversized_files"], ["smali/com/example/Big.smali"])
+        self.assertTrue(any("Big.smali" in n for n in cov.get("notes", [])))
+
+    def test_invalid_configured_cap_falls_back_to_the_default(self):
+        # Type strictness mirrors common.validate_config: only a real integer
+        # at least 1 is honoured (a bool would coerce to a 1-byte cap and skip
+        # every source file; a float would silently truncate).
+        for bad in ("not-a-number", None, 0, -5, True, 5000.7, "4096"):
+            with self.subTest(value=bad):
+                with mock.patch.object(C, "warn") as warn:
+                    cap = SCN._max_source_file_bytes(
+                        C.Config({"scan": {"max_source_file_bytes": bad}}))
+                self.assertEqual(cap, SCN._SOURCE_FILE_BYTES_DEFAULT)
+                self.assertEqual(warn.call_count, 1)
+
+    def test_partial_smali_skip_facts_fold_into_the_stage_block(self):
+        dst: dict = {"source_files_skipped_cap": 2,
+                     "source_max_file_bytes": 100,
+                     "skipped_oversized_files": ["com/example/A.java"],
+                     "notes": ["code scan skipped 2 oversized source file(s)"]}
+        src: dict = {"source_files_skipped_cap": 1,
+                     "source_max_file_bytes": 100,
+                     "skipped_oversized_files": ["smali/com/example/Big.smali"],
+                     "notes": ["smali scan skipped 1 oversized source file(s) "
+                               "(> 100 bytes cap): smali/com/example/Big.smali"]}
+        S._merge_partial_smali_coverage(dst, src)
+        self.assertEqual(dst["source_files_skipped_cap"], 3)
+        self.assertEqual(dst["skipped_oversized_files"],
+                         ["com/example/A.java", "smali/com/example/Big.smali"])
+        self.assertTrue(any("Big.smali" in n for n in dst["notes"]))
+
+    def test_partial_smali_merge_is_additive_and_noop_without_skips(self):
+        dst: dict = {"notes": []}
+        S._merge_partial_smali_coverage(dst, {"source_files_skipped_cap": 0})
+        self.assertEqual(dst, {"notes": []})
+
+    def test_deadline_behavior_is_unchanged_alongside_the_cap(self):
+        src = self.root / "src" / "com" / "example"
+        src.mkdir(parents=True)
+        (src / "Big.java").write_text("package com.example;\n" + "// pad\n" * 400,
+                                      encoding="utf-8")
+        (src / "F1.java").write_text(
+            'package com.example;\n'
+            'import javax.crypto.Cipher;\n'
+            'class F { void c() throws Exception { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }\n',
+            encoding="utf-8")
+        (src / "F2.java").write_text("package com.example;\nclass F {}\n", encoding="utf-8")
+        clock = {"now": 1000.0}
+
+        def fake_monotonic():
+            clock["now"] += 1.0
+            return clock["now"]
+
+        dl = C.StageDeadline(budget=3.0, at=1003.0)
+        cov: dict = {}
+        with mock.patch("time.monotonic", side_effect=fake_monotonic):
+            S.scan_code(self.root / "src", cfg=self._cfg(200), coverage=cov, deadline=dl)
+        # Both honesty markers coexist: the oversized skip was recorded, and
+        # the deadline cut is still stated for the files never read.
+        self.assertEqual(cov["source_files_skipped_cap"], 1)
+        self.assertTrue(str(cov.get("interrupted") or "").startswith(
+            "stage deadline exceeded"))

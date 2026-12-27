@@ -424,6 +424,25 @@ class TestStaticArtefactCache(unittest.TestCase):
             self.assertEqual(r2["cache"]["reason"], "cache_hit_artefacts_rescan")
             self.assertEqual(calls, {"decode": 1, "decompile": 1})
 
+    def test_source_file_cap_change_invalidates_the_scan_config_digest(self):
+        # The per-file source read cap decides which files are read at all, so
+        # a cap change must re-derive findings and the coverage block instead
+        # of serving a cached artefact derived under another cap.
+        base = S._scan_config_digest(C.Config({"scan": {}}), include_sdk_scan=False)
+        changed = S._scan_config_digest(
+            C.Config({"scan": {"max_source_file_bytes": 4096}}), include_sdk_scan=False)
+        self.assertNotEqual(base, changed)
+
+    def test_malformed_cap_hashes_the_effective_default(self):
+        # The digest resolves the cap through the same validation the scan
+        # applies: a malformed entry must not crash the digest, and it must
+        # hash the defaulted cap the scan actually uses.
+        malformed = S._scan_config_digest(
+            C.Config({"scan": {"max_source_file_bytes": "not-a-number"}}),
+            include_sdk_scan=False)
+        default = S._scan_config_digest(C.Config({"scan": {}}), include_sdk_scan=False)
+        self.assertEqual(malformed, default)
+
     def test_corrupt_cache_artefact_fails_hash_verification_and_rebuilds(self):
         apk = _make_fake_apk(self.root / "corrupt.apk", b"corrupt-check")
         calls = {"decode": 0, "decompile": 0}

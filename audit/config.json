@@ -105,6 +105,7 @@
     "thirdparty_weight": 0.5,
     "include_sdk_scan": false,
     "sdk_findings_cap": 20,
+    "max_source_file_bytes": 2097152,
     "graph_enabled": true,
     "graph_max_nodes": 500,
     "graph_max_edges": 2000,

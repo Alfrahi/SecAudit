@@ -217,6 +217,7 @@ KNOWN_CONFIG_SCHEMA = {
         "thirdparty_weight": (int, float),
         "include_sdk_scan": (bool,),
         "sdk_findings_cap": (int,),
+        "max_source_file_bytes": (int,),
         "graph_enabled": (bool,),
         "graph_max_nodes": (int,),
         "graph_max_edges": (int,),
@@ -408,6 +409,16 @@ def validate_config(cfg: dict) -> list[str]:
             elif cap < 1:
                 warnings.append(
                     f"scan.sdk_findings_cap must be at least 1, got {cap}"
+                )
+        max_src = scan.get("max_source_file_bytes")
+        if max_src is not None:
+            if isinstance(max_src, bool) or not isinstance(max_src, int):
+                warnings.append(
+                    f"scan.max_source_file_bytes expected int, got {type(max_src).__name__}"
+                )
+            elif max_src < 1:
+                warnings.append(
+                    f"scan.max_source_file_bytes must be at least 1, got {max_src}"
                 )
         for gkey in ("graph_max_nodes", "graph_max_edges"):
             gval = scan.get(gkey)
@@ -1014,6 +1025,12 @@ def default_config() -> dict:
             "thirdparty_weight": 0.5,
             "include_sdk_scan": False,
             "sdk_findings_cap": 20,
+            # Per-file byte cap on decompiled Java/Kotlin/smali source reads:
+            # a machine-generated file above the cap is skipped and recorded in
+            # the static coverage block (count, bounded path list, reason)
+            # instead of being read whole, so a single huge file cannot consume
+            # the stage budget and starve the remaining scan.
+            "max_source_file_bytes": 2097152,
             "graph_enabled": True,
             "graph_max_nodes": 500,
             "graph_max_edges": 2000,
