@@ -4849,3 +4849,11 @@ parity test, and tag `v<version>`. The report envelope and
 `run_manifest.json` provenance record the package version together with the
 VCS revision and dirty flag, so the exact source a run executed is always
 identifiable.
+
+Support follows the tags: versions are calendar-tagged (`vYYYY.M.P`) and a
+tagged version is the support unit — fixes land on `main` and ship with the
+next tag, and older tags receive no backported fixes. There is no support
+contract and no response-time promise: the project is single-maintainer and
+best-effort. Where to ask questions, what to expect, and how the project is
+owned are documented in [SUPPORT.md](../SUPPORT.md) and
+[MAINTAINERS.md](../MAINTAINERS.md).
