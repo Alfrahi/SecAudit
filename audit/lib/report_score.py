@@ -26,6 +26,41 @@ from .report_common import (
 )
 
 
+#: Letter posture grades derived from the existing band labels.  A
+#: presentation mapping only: no thresholds are defined here, every entry
+#: reuses the rating ``_compute_score_breakdown`` already produced.  The
+#: score-clamp label ("critical (score)") maps to the worst grade exactly
+#: like a detected-critical rating — the grade summarises the band outcome,
+#: while that label keeps describing the score rather than a finding.
+POSTURE_GRADE_BY_RATING: dict[str, str] = {
+    "no material findings": "A",
+    "good": "B",
+    "acceptable": "C",
+    "poor": "D",
+    "critical": "E",
+    "critical (score)": "E",
+}
+
+#: One-line scale legend rendered next to every risk score instance: the
+#: score is penalty-based, so a low number means high risk.
+SCORE_LEGEND = (
+    "0 = critical risk, 100 = secure posture; the grade reflects unresolved findings."
+)
+
+
+def posture_grade(rating: str) -> str:
+    """Map a score rating to its A-E posture grade.
+
+    Pure derivation from the band label the scoring module already produced.
+    An unrecognised or missing label maps to the worst grade, so a future
+    band can never render as a better posture than the evidence supports.
+    """
+    return POSTURE_GRADE_BY_RATING.get(
+        str(rating or "").strip().lower(),
+        POSTURE_GRADE_BY_RATING["critical"],
+    )
+
+
 def _rule_occurrences(findings: list[dict]) -> list[dict]:
     """Aggregate finding counts and total occurrences per rule ID."""
     grouped: dict[str, list[dict]] = {}
@@ -280,6 +315,7 @@ def _compute_score_breakdown(
         return {
             "score": 100,
             "rating": "no material findings",
+            "posture_grade": posture_grade("no material findings"),
             "raw_score": 100,
             "total_penalty": 0.0,
             "clamp_applied": None,
@@ -337,6 +373,7 @@ def _compute_score_breakdown(
     return {
         "score": score,
         "rating": rating,
+        "posture_grade": posture_grade(rating),
         "raw_score": raw_score,
         "total_penalty": round(total_penalty, 6),
         "clamp_applied": clamp_applied,

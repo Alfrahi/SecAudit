@@ -31,7 +31,7 @@ from .report_render_common import (
     _prose_code,
     redact_finding,
 )
-from .report_score import _sdk_findings_cap, _thirdparty_weight
+from .report_score import SCORE_LEGEND, _sdk_findings_cap, _thirdparty_weight, posture_grade
 
 TEMPLATE = """# Security Assessment Report — {pkg}
 
@@ -49,7 +49,9 @@ _{honesty_note}_
 |---|---|
 {sev_table}
 
-**Risk score: {score}/100** — {rating}
+**Risk score: {score}/100** — {rating}{posture_grade_suffix}
+
+_{score_legend}_
 {score_population}{score_explanation}
 ### 1.1 Stage coverage
 
@@ -117,7 +119,9 @@ _{honesty_note}_
 |---|---|
 {sev_table}
 
-**Risk score: {score}/100** — {rating}
+**Risk score: {score}/100** — {rating}{posture_grade_suffix}
+
+_{score_legend}_
 {score_population}{score_explanation}
 ### 1.1 Stage coverage
 
@@ -867,12 +871,17 @@ def executive_summary(
     cvss, vec = _highest_cvss(primary) or (None, None)
     posture = (
         f"**Risk posture:** risk score {int(score)}/100 — {_clean_cell(str(rating))}"
+        f" (posture grade {posture_grade(str(rating))})"
     )
     if cvss is not None:
         posture += (f". Highest CVSS base score among the reported findings: {cvss:.1f}"
                     + (f" (`{_prose_code(vec)}`)" if vec else ""))
     posture += "."
     lines.append(posture)
+    lines.append("")
+    # The score is penalty-based, so a low number means high risk; state the
+    # scale direction beside the score so it cannot be read as a health score.
+    lines.append(f"_{SCORE_LEGEND}_")
     lines.append("")
 
     # Priority actions carry actionable severities only: informational
@@ -1551,6 +1560,18 @@ def render_markdown(findings: list[dict], context: dict | None = None,
                 safe_ctx[k] = v
             else:
                 safe_ctx[k] = C.redact_data(v)
+        # Score legibility: derive the posture grade and scale legend from
+        # the rating the context already carries when the caller did not
+        # supply them, so every markdown render states the scale beside the
+        # score.  Without a rating no grade is invented and the suffix
+        # renders as nothing.
+        grade_val = str(safe_ctx.get("posture_grade") or "")
+        if not grade_val:
+            rating_val = str(safe_ctx.get("rating") or "")
+            grade_val = posture_grade(rating_val) if rating_val else ""
+        safe_ctx["posture_grade_suffix"] = f" — posture grade {grade_val}" if grade_val else ""
+        if "score_legend" not in safe_ctx:
+            safe_ctx["score_legend"] = SCORE_LEGEND
         tmpl = IOS_TEMPLATE if str(safe_ctx.get("platform") or "").strip().lower() == "ios" else TEMPLATE
         return tmpl.format_map(_SafeDict(safe_ctx))
     lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]

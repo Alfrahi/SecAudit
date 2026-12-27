@@ -859,6 +859,8 @@
     "decode": "ok",
     "decompile": "ok",
     "code_engine": "jadx",
+    "source_files_skipped_cap": 0,
+    "source_max_file_bytes": 2097152,
     "comment_only_occurrences": 0,
     "native_scan": {
       "libraries_total": 0,
@@ -888,12 +890,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "22eee1124d4d656c_26e6f06fcf3446939964217a",
+    "key": "22eee1124d4d656c_bf4ac03513d3f5ef58ffcf6e",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.6+0.1.0+6a51f1ecd4d2",
+    "analyzer_version": "static/1.7+0.1.0+bf62613a2de1",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

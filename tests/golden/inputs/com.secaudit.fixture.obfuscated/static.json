@@ -4311,6 +4311,8 @@
     "code_rules_smali_covered": 53,
     "code_rules_skipped_fallback": 57,
     "comment_only_occurrences": 0,
+    "source_files_skipped_cap": 0,
+    "source_max_file_bytes": 2097152,
     "native_scan": {
       "libraries_total": 0,
       "libraries_scanned": 0,
@@ -4339,12 +4341,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_08075e09c081a9b599394ea9",
+    "key": "146a30145eba5b31_a1d2d92b1d2db532345deffe",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.6+0.1.0+6a51f1ecd4d2",
+    "analyzer_version": "static/1.7+0.1.0+bf62613a2de1",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

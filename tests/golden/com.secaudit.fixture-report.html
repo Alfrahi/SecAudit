@@ -424,7 +424,8 @@ li { overflow-wrap: anywhere; }
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
 <p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 13 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="executive-summary">Executive summary</h2>
-<p><strong>Risk posture:</strong> risk score 5/100 — critical. Highest CVSS base score among the reported findings: 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>).</p>
+<p><strong>Risk posture:</strong> risk score 5/100 — critical (posture grade E). Highest CVSS base score among the reported findings: 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>).</p>
+<p>_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._</p>
 <p><strong>Priority actions:</strong></p>
 <ul>
 <li><strong>Hardcoded Stripe live secret key</strong> (SECRET-STRIPE-KEY) — Critical severity, confirmed confidence, CVSS 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>) — <code>com/secaudit/fixture/VulnApp.java:30</code> — Remediation: Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
@@ -460,7 +461,8 @@ li { overflow-wrap: anywhere; }
 <tr><td>Heuristic leads (Appendix B)</td><td>13</td></tr>
 </table>
 </div>
-<p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 35 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
+<p><strong>Risk score: 5/100</strong> — critical — posture grade E</p>
+<p>_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._ _Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 35 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
 <pre><code>Score: 5 (critical)
 Base: 100 - total_penalty(145.5473) -&gt; raw_score=5
   critical: count=6 total_weight=4.8500 weight=40.0 cap=80.0 penalty=72.9218

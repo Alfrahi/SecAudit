@@ -15,7 +15,9 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 p
 
 ## Executive summary
 
-**Risk posture:** risk score 100/100 — no material findings.
+**Risk posture:** risk score 100/100 — no material findings (posture grade A).
+
+_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._
 
 **Priority actions:** none — no findings at an actionable severity were reported (informational entries, if any, are itemised in §4).
 
@@ -44,7 +46,9 @@ _Readiness is per observed domain only: a domain with no defect was not proven s
 | Informational | 1 |
 | Heuristic leads (Appendix B) | 1 |
 
-**Risk score: 100/100** — no material findings
+**Risk score: 100/100** — no material findings — posture grade A
+
+_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._
 _Population: §1 counts primary defects only (1 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 0 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
 
 ```text

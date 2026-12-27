@@ -15,7 +15,9 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 13 
 
 ## Executive summary
 
-**Risk posture:** risk score 5/100 — critical. Highest CVSS base score among the reported findings: 9.8 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`).
+**Risk posture:** risk score 5/100 — critical (posture grade E). Highest CVSS base score among the reported findings: 9.8 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`).
+
+_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._
 
 **Priority actions:**
 
@@ -53,7 +55,9 @@ _Readiness is per observed domain only: a domain with no defect was not proven s
 | Informational | 1 |
 | Heuristic leads (Appendix B) | 13 |
 
-**Risk score: 5/100** — critical
+**Risk score: 5/100** — critical — posture grade E
+
+_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._
 _Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 35 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
 
 ```text

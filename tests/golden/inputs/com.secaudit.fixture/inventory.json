@@ -75,12 +75,12 @@
       "derived": []
     },
     "run": {
-      "run_id": "run-1d3a3884f2a059e9",
-      "started_at": "2026-12-26T13:15:33+0300",
+      "run_id": "run-2a75076167c6ed25",
+      "started_at": "2026-12-27T15:41:14+0300",
       "toolkit_version": "0.1.0",
-      "source_revision": "825e21f7d1dea6e06a8671e1a9a047e3066d6c0b",
-      "config_sha256": "7019b0f107d4eb4af178172d9ac89b760c755acbe50f12682e0dd01f2bb39ea1",
-      "rules_sha256": "e1b599abb164603d9fd197ec1f52d0ff706f076d3880cd18e5ac7aaa83d2b0e3",
+      "source_revision": "0385b28179d8da1e939a63b9fdda64eb197fc5e4",
+      "config_sha256": "6e4d53232602bd5ec1f03649796673f539b070f33cac7925e7fe9b954df064c6",
+      "rules_sha256": "9805ba3ba8a4d1eb02262b0837291220c5753d6038f8adc93f134e415dca8075",
       "catalog_sha256": "3e3f606250403e9821b52e6284e3bd58cdae48dfa31c8f751304d7977c370947",
       "source_dirty": true
     }

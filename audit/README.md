@@ -3096,7 +3096,7 @@ device and no external network.
 `pdf` is also accepted, opt-in, and writes `reports/<slug>-report.pdf`),
 opt-in tracker import payloads (`reports/<slug>-{defectdojo,jira,github}.json` via
 `--export-tracker`, see below), `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
-cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts — the same
+cross-app `reports/SUMMARY.md` (score with band and posture grade, primary critical/high/medium counts — the same
 population §1 counts — total with `+N leads` / `+N sdk` / `+N arbitrated` annotations,
 coverage, and "Stage coverage notes", merging earlier application
 rows and notes across sequential runs). Rows and notes carried over for apps
@@ -3114,8 +3114,10 @@ archived for `--compare` records the app's full population.
 strictly from the populations the report already counts — it adds ordering
 and plain-language caveats, never invented claims or assurances of safety:
 
-- **Risk posture** — the §1 risk score/100 and rating, plus the highest CVSS
-  base score among the reported findings when the findings carry one.
+- **Risk posture** — the §1 risk score/100 and rating with the derived A–E
+  posture grade and the one-line scale legend ("0 = critical risk, 100 =
+  secure posture; the grade reflects unresolved findings."), plus the highest
+  CVSS base score among the reported findings when the findings carry one.
 - **Priority actions** — up to five primary findings at an actionable
   severity (informational entries stay in §4), ordered by severity, then
   CVSS, then confidence, each with its location, resolved CVSS vector when
@@ -3255,7 +3257,7 @@ Per-app report anatomy:
 |---|---|---|
 | — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
 | — | Executive summary | non-technical opening section: risk posture (score/rating + highest CVSS), top priority actions, MASVS domain readiness, plain-language coverage caveat — derived only from the populations below |
-| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage (per-stage *Raw items* counts entries in each stage's result file before cross-engine dedupe and §1 partitioning — they can legitimately exceed §1's totals), §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
+| 1 | Summary | severity counts, **risk score/100** + rating with the A–E posture grade and scale legend (the score is penalty-based: low = high risk), §1.1 stage coverage (per-stage *Raw items* counts entries in each stage's result file before cross-engine dedupe and §1 partitioning — they can legitimately exceed §1's totals), §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
 | 3 | Positive controls | controls observed in the app (`CertificatePinner`, encrypted DataStore, …) |
 | 4 | Findings | numbered blocks: rule, severity, confidence, kind, verification, evidence quality, CWE, evidence, impact, remediation, verify |
@@ -4456,7 +4458,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3497 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3505 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

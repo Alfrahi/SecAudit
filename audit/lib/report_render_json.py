@@ -10,6 +10,7 @@ from typing import Any
 from . import remediation_examples as REMEX
 from . import schema as SC
 from .report_render_common import _ensure_canonical_v1, redact_finding
+from .report_score import SCORE_LEGEND, posture_grade
 
 _MARKDOWN_CONTEXT_KEYS = frozenset({
     "sev_table",
@@ -120,6 +121,16 @@ def render_json(
             ctx["reachability"] = raw_ctx["reachability_data"]
     elif isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
         ctx["dynamic_coverage"] = raw_ctx["dynamic_coverage_data"]
+    # Score legibility: the posture grade and scale legend ride the metadata
+    # beside score/rating.  Derived from the same band outcome the score
+    # printed when the caller did not supply them, so both JSON modes stay
+    # self-explanatory about the penalty-based scale.  A context without a
+    # score or rating (bare findings) carries neither.
+    has_score_basis = bool(raw_ctx.get("rating")) or raw_ctx.get("score") is not None
+    if "posture_grade" not in ctx and raw_ctx.get("rating"):
+        ctx["posture_grade"] = posture_grade(str(raw_ctx["rating"]))
+    if "score_legend" not in ctx and has_score_basis:
+        ctx["score_legend"] = SCORE_LEGEND
     redacted_ctx = redact_finding(ctx)
     redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
     doc: dict[str, Any] = {

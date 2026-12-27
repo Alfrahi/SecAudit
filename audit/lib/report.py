@@ -77,6 +77,8 @@ from .report_load import (
     load_findings_with_diagnostics,
 )
 from .report_score import (
+    POSTURE_GRADE_BY_RATING,
+    SCORE_LEGEND,
     _active_weights,
     _honesty_note,
     _is_lead,
@@ -92,6 +94,7 @@ from .report_score import (
     format_explain_score_text,
     folded_lead_count,
     partition_app_findings,
+    posture_grade,
 )
 from .report_diff import (
     DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES,
@@ -701,6 +704,11 @@ def render_app(apk: Path, include_potential: bool = False,
         "masvs_population_note": masvs_pop_note,
         "score": vm.score,
         "rating": vm.rating,
+        # Score legibility: the A-E grade derived from the band outcome and
+        # the penalty-scale legend, so every format states the direction the
+        # score reads in (low = high risk).
+        "posture_grade": posture_grade(vm.rating),
+        "score_legend": SCORE_LEGEND,
         "score_basis": score_basis,
         "score_population": score_population,
         "score_explanation": score_explanation,
@@ -842,6 +850,9 @@ def build_json_report_doc(
         **({"engagement_info": vm.engagement_info} if vm.engagement_info else {}),
         "score": vm.score,
         "rating": vm.rating,
+        # Score legibility beside score/rating (see render_app's context).
+        "posture_grade": posture_grade(vm.rating),
+        "score_legend": SCORE_LEGEND,
         "score_basis": vm.score_basis,
         "honesty_note": vm.honesty_note,
         "suppressed_findings": [redact_finding(f) for f in vm.suppressed],
@@ -1205,7 +1216,10 @@ def run(apks: list[Path], fail_on: str | None = None,
                 f"stage artefact integrity failure for {app_key}: "
                 + "; ".join(health_doc.get("integrity_failures") or [])
             )
-        current_rows[app_key] = (f"| {app_key} | {score}/100 ({rating}) "
+        # The Risk cell names the band and the derived A-E posture grade, so
+        # the penalty-based scale direction is stated wherever the score is.
+        current_rows[app_key] = (f"| {app_key} | {score}/100 ({rating}, "
+                                 f"grade {posture_grade(rating)}) "
                                  f"| {crit} | {high} | {med} | {total_str} "
                                  f"| {COV.inline_summary(status)} |")
     for name, status in coverage_status.items():
@@ -1525,6 +1539,7 @@ __all__ = [
     "compare_reports", "format_compare_text", "export_evidence_bundle",
     "DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES",
     "explain_score", "format_explain_score_text",
+    "SCORE_LEGEND", "POSTURE_GRADE_BY_RATING", "posture_grade",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",
     "_worst_severity", "_occurrence_count", "_clean_cell", "_format_weight",
     "_evidence_locations_cap",

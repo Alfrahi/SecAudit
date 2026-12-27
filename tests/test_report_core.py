@@ -439,6 +439,61 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
             temp_dir.cleanup()
 
 
+class TestPostureGrade(unittest.TestCase):
+    """The A-E posture grade derived from the existing band outcome only."""
+
+    def test_every_rating_maps_to_its_grade(self):
+        self.assertEqual(R.posture_grade("no material findings"), "A")
+        self.assertEqual(R.posture_grade("good"), "B")
+        self.assertEqual(R.posture_grade("acceptable"), "C")
+        self.assertEqual(R.posture_grade("poor"), "D")
+        self.assertEqual(R.posture_grade("critical"), "E")
+
+    def test_score_clamp_label_maps_to_the_worst_grade(self):
+        # "critical (score)" describes the score, not a detected finding, but
+        # the grade must still summarise it as the worst posture band.
+        self.assertEqual(R.posture_grade("critical (score)"), "E")
+
+    def test_unknown_rating_defaults_to_the_worst_grade(self):
+        self.assertEqual(R.posture_grade("mystery band"), "E")
+        self.assertEqual(R.posture_grade(""), "E")
+
+    def test_breakdown_carries_the_grade_from_its_own_rating(self):
+        empty = R.explain_score([])
+        self.assertEqual(empty["rating"], "no material findings")
+        self.assertEqual(empty["posture_grade"], "A")
+        self.assertEqual(empty["score"], 100)
+
+        findings = [{"rule_id": "HIGH-1", "severity": "high",
+                     "confidence": "confirmed", "evidence": "e",
+                     "location": "A.java"}]
+        single_high = R.explain_score(findings)
+        self.assertEqual(single_high["posture_grade"], "C")
+
+        many = [{"rule_id": f"HIGH-{i}", "severity": "high",
+                 "confidence": "confirmed", "evidence": f"e{i}",
+                 "location": f"f{i}.java"} for i in range(30)]
+        clamped = R.explain_score(many)
+        self.assertEqual(clamped["rating"], "poor")
+        self.assertEqual(clamped["posture_grade"], "D")
+
+    def test_grade_matches_the_clamped_rating_end_to_end(self):
+        # Zero-critical low-score population: the rating is the score-qualified
+        # clamp label and the grade is still the worst band.
+        findings = (
+            [{"rule_id": f"HIGH-{i}", "severity": "high",
+              "confidence": "confirmed", "evidence": f"high {i}",
+              "location": f"High{i}.java"} for i in range(100)]
+            + [{"rule_id": f"MED-{i}", "severity": "medium",
+                "confidence": "confirmed", "evidence": f"medium {i}",
+                "location": f"Medium{i}.java"} for i in range(100)]
+        )
+        breakdown = R.explain_score(findings)
+        self.assertLess(breakdown["score"], 30)
+        self.assertEqual(breakdown["rating"], "critical (score)")
+        self.assertEqual(breakdown["posture_grade"], "E")
+
+
 class TestReportBaselineAndCoverage(unittest.TestCase):
     def setUp(self):
         self.old_config = C.CONFIG
@@ -813,6 +868,31 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
             cells = [c.strip() for c in row.split("|")[1:-1]]
             self.assertEqual([cells[2], cells[3], cells[4]], ["0", "0", "1"])
             self.assertEqual(R.run([apk], fail_on="high"), 0)
+
+    def test_summary_risk_cell_carries_the_posture_grade(self):
+        """The SUMMARY Risk cell names the band and the derived A-E grade."""
+        work = self.root / "work"
+        pkg = "com.example.summarygrade"
+        pkg_dir = work / pkg
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "summarygrade.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": pkg}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "DEFECT-HIGH", "title": "Defect High", "severity": "high",
+             "confidence": "likely", "evidence": "e", "location": "A.java:1"},
+        ]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            reports = Path(os.environ["SECAUDIT_REPORTS_DIR"])
+            R.run([apk])
+            summary = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+            row = next(line for line in summary.splitlines()
+                       if line.startswith(f"| {pkg} |"))
+            cells = [c.strip() for c in row.split("|")[1:-1]]
+            self.assertRegex(cells[1], r"^\d+/100 \(acceptable, grade C\)$")
+            self.assertEqual(len(cells), 7)
 
     def test_high_severity_positive_control_never_gates(self):
         """A positive control keeps its rule severity, not a defect role.
@@ -1584,6 +1664,51 @@ class TestReportRenderers(unittest.TestCase):
         with self.assertRaises(ValueError):
             R.render(findings, fmt="unsupported_format")
 
+    def test_posture_grade_and_legend_reach_every_score_bearing_format(self):
+        findings = [{"rule_id": "TEST-RULE-1", "title": "Sample Finding",
+                     "severity": "high", "confidence": "likely",
+                     "evidence": "http://example.com/api",
+                     "location": "com/example/Foo.java:42"}]
+        context = {"pkg": "com.example.app", "sev_table": "| High | 1 |",
+                   "score": 60, "rating": "acceptable"}
+
+        md = R.render(findings, fmt="markdown", context=dict(context))
+        self.assertIn("**Risk score: 60/100** — acceptable — posture grade C", md)
+        self.assertIn(R.SCORE_LEGEND, md)
+
+        # The markdown fallback also derives the grade when the caller
+        # supplied only the rating.
+        md_rating_only = R.render(findings, fmt="markdown", context={
+            "pkg": "com.example.app", "sev_table": "| High | 1 |",
+            "rating": "acceptable"})
+        self.assertIn("posture grade C", md_rating_only)
+
+        # A score without a rating renders neither a grade nor a dangling
+        # grade label, and no grade is invented.
+        md_score_only = R.render(findings, fmt="markdown", context={
+            "pkg": "com.example.app", "sev_table": "| High | 1 |", "score": 60})
+        self.assertIn("**Risk score: 60/100**", md_score_only)
+        self.assertNotIn("posture grade", md_score_only)
+
+        doc = json.loads(R.render(findings, fmt="json", context=dict(context)))
+        self.assertEqual(doc["metadata"]["posture_grade"], "C")
+        self.assertEqual(doc["metadata"]["score_legend"], R.SCORE_LEGEND)
+        compact = json.loads(R.render_json(findings, context=dict(context),
+                                           compact=True))
+        self.assertEqual(compact["metadata"]["posture_grade"], "C")
+        self.assertEqual(compact["metadata"]["score_legend"], R.SCORE_LEGEND)
+
+        html_str = R.render(findings, fmt="html", context=dict(context))
+        self.assertIn("posture grade C", html_str)
+        self.assertIn(R.SCORE_LEGEND, html_str)
+
+        # SARIF has no place for the aggregate score presentation.
+        sarif_doc = json.loads(R.render(findings, fmt="sarif", context=dict(context)))
+        sarif_text = json.dumps(sarif_doc)
+        self.assertNotIn("posture grade", sarif_text)
+        self.assertNotIn(R.SCORE_LEGEND, sarif_text)
+        self.assertNotIn("posture_grade", sarif_doc["runs"][0].get("properties", {}))
+
     def test_report_labels_low_score_without_critical_findings(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
@@ -2139,6 +2264,17 @@ class TestExecutiveSummary(unittest.TestCase):
         self.assertIn("**Priority actions:** none", es)
         self.assertIn("dynamic", es)
         self.assertIn("not evidence of safety", es)
+
+    def test_posture_grade_and_scale_legend_beside_the_score(self):
+        # The penalty-based scale must be stated wherever the executive
+        # summary prints the score, so a low score cannot read as healthy.
+        es = R.executive_summary([], 100, "no material findings", self._status(static={}))
+        self.assertIn("no material findings (posture grade A)", es)
+        self.assertIn(R.SCORE_LEGEND, es)
+
+        es_crit = R.executive_summary([], 5, "critical", self._status(static={}))
+        self.assertIn("critical (posture grade E)", es_crit)
+        self.assertIn(R.SCORE_LEGEND, es_crit)
 
     def test_critical_findings_rank_by_severity_cvss_confidence(self):
         findings = [
