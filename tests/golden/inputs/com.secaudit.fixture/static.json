@@ -4686,12 +4686,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "5003437ec217ff43_75f829f96ae524443d789b49",
+    "key": "5003437ec217ff43_5ac6d4b21e1275e4396c0504",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+0.1.0+bf62613a2de1",
+    "analyzer_version": "static/1.7+2026.12.1+bf62613a2de1",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

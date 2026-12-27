@@ -10,7 +10,7 @@
     "include_potential": false,
     "sev_table": "| Critical | 5 |\n| High | 12 |\n| Medium | 7 |\n| Low | 2 |\n| Informational | 1 |\n| Heuristic leads (Appendix B) | 9 |",
     "engagement": "",
-    "identity_lines": "\n**Run:** `run-goldenfixed0000`\n**Toolkit:** 0.1.0\n",
+    "identity_lines": "\n**Run:** `run-goldenfixed0000`\n**Toolkit:** 2026.12.1\n",
     "target_identity": {
       "canonical_path": "apks/sec-fixture-obfuscated.apk",
       "sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
@@ -24,7 +24,7 @@
     "run_identity": {
       "run_id": "run-goldenfixed0000",
       "started_at": "2026-01-01T00:00:00+0000",
-      "toolkit_version": "0.1.0",
+      "toolkit_version": "2026.12.1",
       "source_revision": "",
       "config_sha256": "run-goldenfixed0000",
       "rules_sha256": "run-goldenfixed0000",
@@ -4103,7 +4103,7 @@
     "generated_at": "2026-01-01T00:00:00+0000",
     "producer": {
       "name": "SecAudit",
-      "version": "0.1.0",
+      "version": "2026.12.1",
       "source_revision": "",
       "source_dirty": false
     },

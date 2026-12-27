@@ -5,7 +5,7 @@
 **SHA-256:** `9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8`
 
 **Run:** `run-goldenfixed0000`
-**Toolkit:** 0.1.0
+**Toolkit:** 2026.12.1
 **Assessed:** 2026-01-01T00:00:00+0000
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
 

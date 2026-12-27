@@ -4341,12 +4341,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_a1d2d92b1d2db532345deffe",
+    "key": "146a30145eba5b31_87251d776a28123e332ea19f",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+0.1.0+bf62613a2de1",
+    "analyzer_version": "static/1.7+2026.12.1+bf62613a2de1",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

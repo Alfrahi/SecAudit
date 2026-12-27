@@ -10,7 +10,7 @@
     "include_potential": false,
     "sev_table": "| Critical | 0 |\n| High | 0 |\n| Medium | 0 |\n| Low | 0 |\n| Informational | 1 |\n| Heuristic leads (Appendix B) | 1 |",
     "engagement": "",
-    "identity_lines": "\n**Run:** `run-goldenfixed0000`\n**Toolkit:** 0.1.0\n",
+    "identity_lines": "\n**Run:** `run-goldenfixed0000`\n**Toolkit:** 2026.12.1\n",
     "target_identity": {
       "canonical_path": "apks/sec-fixture-clean.apk",
       "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
@@ -24,7 +24,7 @@
     "run_identity": {
       "run_id": "run-goldenfixed0000",
       "started_at": "2026-01-01T00:00:00+0000",
-      "toolkit_version": "0.1.0",
+      "toolkit_version": "2026.12.1",
       "source_revision": "",
       "config_sha256": "run-goldenfixed0000",
       "rules_sha256": "run-goldenfixed0000",
@@ -692,7 +692,7 @@
     "generated_at": "2026-01-01T00:00:00+0000",
     "producer": {
       "name": "SecAudit",
-      "version": "0.1.0",
+      "version": "2026.12.1",
       "source_revision": "",
       "source_dirty": false
     },

@@ -8,6 +8,32 @@ not follow the convention ("Add …", "Fix …", "Split …", `static:`,
 group; every bullet keeps its short commit hash, so `git show <hash>` gives
 the complete change.
 
+## [v2026.12.1] — 2026-12-27
+
+The second tagged release. The toolkit version is now unified under a
+single source of truth: `TOOLKIT_VERSION` in `audit/lib/common/misc.py`
+is the constant every reported version derives from (`--version`, report
+headers and envelopes, SBOM tool stamps, the static analyzer version
+string), and the `pyproject.toml` `[project].version` is kept equal to
+it by a parity test in the suite-meta area, which also pins the
+`audit.lib` `__version__` literal and this changelog heading. The
+previous generic `0.1.0` package version is retired; reports now carry
+the CalVer release version (`2026.12.1`, the patch increment after
+`v2026.12.0`). A release now bumps the constant and the pyproject
+version together, adds the changelog entry, and tags `v<version>` —
+see the README "Releases" section.
+
+### Verification at tag time (core gates, all green)
+
+| Gate | Command | Result |
+|---|---|---|
+| Fast suite | `.venv/bin/python -m pytest -q` | see README "Verification" for the current count |
+| Lint | `ruff check .` | All checks passed |
+| Types | `.venv/bin/python -m mypy` | no issues found |
+| Golden reports | `.venv/bin/python scripts/regen_golden_reports.py --check` | OK — all 16 golden reports match |
+
+---
+
 ## [v2026.12.0] — 2026-12-15
 
 The first tagged release and the repository's baseline. **No tags existed

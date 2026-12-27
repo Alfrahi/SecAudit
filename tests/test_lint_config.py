@@ -1308,19 +1308,22 @@ class TestDocsMatchImplementation(unittest.TestCase):
         self.assertIn("work the deadline actually cuts short records `timeout`", readme)
         self.assertIn("never a refusal", readme)
 
-    def test_package_metadata_describes_both_platforms_and_static_version(self):
+    def test_package_metadata_describes_both_platforms_and_unified_version(self):
         project = _load()["project"]
         description = project["description"].lower()
         self.assertIn("android", description)
         self.assertIn("ios", description)
         # The release policy: the pyproject version is static package
-        # metadata, not the release identity (releases are CalVer tags), and
-        # bumping it is never a release prerequisite. A non-empty literal must
-        # stay so provenance always has a version to record.
+        # metadata kept equal to the runtime TOOLKIT_VERSION constant
+        # (releases are CalVer tags), enforced by the parity test. A
+        # non-empty literal must stay so provenance always has a version
+        # to record.
         self.assertTrue(str(project["version"]).strip())
         readme = _readme_prose()
         self.assertIn("static package metadata", readme)
-        self.assertIn("never a release prerequisite", readme)
+        self.assertIn("one source of truth", readme)
+        self.assertIn("TOOLKIT_VERSION", readme)
+        self.assertIn("parity test", readme)
         self.assertIn("CalVer-style tags", readme)
 
     def test_inert_config_keys_are_documented(self):

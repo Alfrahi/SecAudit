@@ -130,6 +130,7 @@ from .misc import (
     sha256_file,
     slugify,
     source_date_epoch,
+    TOOLKIT_VERSION,
     write_json,
 )
 from .paths import (
@@ -255,7 +256,7 @@ __all__ = [
     "SEV_ORDER", "CONF_ORDER", "SEV_LABEL", "max_sev", "finding_sort_key", "evidence_locations_cap",
     "read_json", "write_json", "sha256_file", "slugify", "now_iso",
     "source_date_epoch", "fixed_utc_now", "fixed_now_iso",
-    "package_version", "package_url",
+    "package_version", "package_url", "TOOLKIT_VERSION",
     # xml_safe
     "DEFAULT_MAX_XML_BYTES", "safe_xml_fromstring", "safe_xml_parse",
     # Private names kept reachable through the facade: either something in

@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "SecAudit",
-          "version": "0.1.0",
+          "version": "2026.12.1",
           "rules": [
             {
               "id": "CRYPTO-HARDCODED-KEY",

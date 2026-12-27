@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.metadata
 import json
 import os
 import re
@@ -160,28 +159,21 @@ def fixed_now_iso(epoch: float) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime(epoch))
 
 
+TOOLKIT_VERSION = "2026.12.1"
+
+
 @lru_cache(maxsize=1)
 def package_version() -> str:
-    """Return the SecAudit package version from distribution metadata or pyproject.toml."""
-    from .. import common as C
-    try:
-        ver = importlib.metadata.version("secaudit")
-        if ver:
-            return str(ver)
-    except importlib.metadata.PackageNotFoundError:
-        pass
-    except Exception:
-        pass
-    pyproject = C.ROOT / "pyproject.toml"
-    try:
-        if pyproject.is_file():
-            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-            ver = str((data.get("project") or {}).get("version") or "").strip()
-            if ver:
-                return ver
-    except Exception:
-        pass
-    return "0.0.0"
+    """Return the toolkit version.
+
+    The single source of truth is :data:`TOOLKIT_VERSION` above; the
+    ``[project].version`` in ``pyproject.toml``, the ``audit.lib``
+    ``__version__`` literal, and the changelog heading are kept equal to
+    it by the parity test in ``tests/test_suite_meta.py``.  A release
+    bumps this constant, the pyproject version, and a changelog entry,
+    then tags ``v<version>``.
+    """
+    return TOOLKIT_VERSION
 
 
 @lru_cache(maxsize=1)

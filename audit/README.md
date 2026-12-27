@@ -4491,7 +4491,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3536 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3540 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4790,10 +4790,18 @@ and `audit/toolchain.json` pins; refreshing the toolchain means building the
 archive from a verified tree, attaching the new asset to a release, and
 bumping the manifest digest in the same change.
 
-The `version` in `pyproject.toml` is static package metadata, not the release
-identity: the toolkit is not published to a package index, so no version is
-invented for a release. The tag is the release identity, and the report
-envelope and `run_manifest.json` provenance record the package version
-together with the VCS revision and dirty flag, so the exact source a run
-executed is always identifiable. Bumping the package version is a deliberate
-metadata change in its own right, never a release prerequisite.
+The toolkit version has one source of truth: `TOOLKIT_VERSION` in
+`audit/lib/common/misc.py`. Everything that reports a version — `--version`,
+report headers and envelopes, SBOM tool stamps, the static analyzer version
+string — reads it through `package_version()`. The `version` in
+`pyproject.toml` is static package metadata kept equal to the constant (the
+toolkit has no build backend configured, so the binding is enforced by
+test, not by the packager): a parity test in `tests/test_suite_meta.py`
+asserts the pyproject version, the `audit.lib` `__version__` literal, and
+the changelog heading all equal the constant. Cutting a release is
+therefore one procedure: bump `TOOLKIT_VERSION` and the pyproject
+`version` together, add the `CHANGELOG.md` entry for `v<version>`, run the
+parity test, and tag `v<version>`. The report envelope and
+`run_manifest.json` provenance record the package version together with the
+VCS revision and dirty flag, so the exact source a run executed is always
+identifiable.

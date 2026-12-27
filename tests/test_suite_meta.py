@@ -212,6 +212,43 @@ class TestSuiteMetadataHelpers(unittest.TestCase):
             self.assertEqual(_shadowed_test_methods(root), [])
 
 
+class TestVersionIdentity(unittest.TestCase):
+    """The toolkit version has one source of truth and every surface agrees.
+
+    ``TOOLKIT_VERSION`` in ``lib.common.misc`` is the constant; the
+    pyproject ``[project].version``, the ``audit.lib`` ``__version__``
+    literal, the runtime ``package_version()`` result, and the changelog
+    heading for the current version must all equal it.  A release bumps
+    the constant and the pyproject version together, adds the changelog
+    entry, and tags ``v<version>``.
+    """
+
+    def test_pyproject_version_matches_constant(self):
+        import tomllib
+
+        from lib import common as C
+
+        data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(str(data["project"]["version"]), C.TOOLKIT_VERSION)
+
+    def test_package_version_returns_constant(self):
+        from lib import common as C
+
+        self.assertEqual(C.package_version(), C.TOOLKIT_VERSION)
+
+    def test_lib_version_matches_constant(self):
+        import lib
+        from lib import common as C
+
+        self.assertEqual(lib.__version__, C.TOOLKIT_VERSION)
+
+    def test_changelog_documents_current_version(self):
+        from lib import common as C
+
+        text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        self.assertIn(f"## [v{C.TOOLKIT_VERSION}]", text)
+
+
 class TestConftestHermeticity(unittest.TestCase):
     """The conftest keeps ambient work/reports path redirects out of the suite."""
 
