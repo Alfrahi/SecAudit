@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rglEc+X4gpuIRMkF9B5y/AVSoRWLJjeJMMpM83Iy214='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dmVIkQ9mGo3D/0/iZQaYBkn7isIpSdUWWJOW+/f871c='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>SecAudit Report - com.secaudit.fixture.clean</title>
 <style>
 :root {
@@ -185,6 +185,69 @@ html.js-enabled div.js-only { display: flex; }
   margin: 8px 0 0;
   font-size: 85%;
   color: var(--muted);
+}
+.triage-status {
+  display: block;
+  margin-top: 8px;
+  min-height: 1.2em;
+  font-size: 88%;
+  color: var(--muted);
+}
+.triage-export-wrap {
+  margin-top: 10px;
+  font-size: 88%;
+  color: var(--muted);
+}
+.triage-export-wrap textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+}
+.triage-badge { background-color: #57606a; }
+.triage-badge[hidden] { display: none; }
+.triage-badge[data-disposition="reviewed"] { background-color: #0969da; }
+.triage-badge[data-disposition="fixed"] { background-color: #0e8a16; }
+.triage-badge[data-disposition="false_positive"] { background-color: #6a737d; }
+.triage-badge[data-disposition="risk_accepted"] { background-color: #dbab09; color: #24292e; }
+.triage-controls {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 90%;
+}
+.triage-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.triage-disposition,
+.triage-note {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+}
+.triage-note {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+.triage-disposition:focus-visible,
+.triage-note:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 .no-matches {
   padding: 14px 16px;
@@ -397,7 +460,10 @@ li { overflow-wrap: anywhere; }
   }
   .report-controls,
   .no-script-note,
-  .no-matches {
+  .no-matches,
+  .triage-controls,
+  .triage-export-wrap,
+  .triage-status {
     display: none !important;
   }
   h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; }
@@ -561,13 +627,26 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <button type="button" id="reset-filters-btn" class="ctrl-btn">Reset</button>
 </span>
 </div>
-<noscript><p class="no-script-note">Severity filter chips and collapsible finding cards work without JavaScript; enable JavaScript for live text search and bulk expand/collapse.</p></noscript>
+<div class="filter-meta js-only triage-panel" data-triage-report="22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834">
+<span id="triage-summary" class="triage-summary" aria-live="polite">Triage: 0 of 0 finding(s) triaged</span>
+<span class="filter-actions">
+<button type="button" id="triage-export-btn" class="ctrl-btn">Export triage JSON</button>
+<label class="ctrl-btn" for="triage-import-input">Import triage JSON</label>
+<input type="file" id="triage-import-input" class="sr-only" accept=".json,application/json">
+</span>
+</div>
+<span id="triage-status" class="triage-status" aria-live="polite"></span>
+<div id="triage-export-wrap" class="triage-export-wrap" hidden>
+<label for="triage-export-box">Triage JSON — copy this text to save the snapshot:</label>
+<textarea id="triage-export-box" rows="6" readonly></textarea>
+</div>
+<noscript><p class="no-script-note">Severity filter chips and collapsible finding cards work without JavaScript; enable JavaScript for live text search, bulk expand/collapse, and triage controls.</p></noscript>
 </section>
 <p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>
 <h2 id="4-findings">4. Findings</h2>
-<article class="finding-card" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 1. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="55ee1053ac405ddd" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 1. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="1-exported-component-inventory">1. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code></span></summary>
+<summary class="finding-summary"><h3 id="1-exported-component-inventory">1. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
@@ -590,6 +669,7 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 </ul></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
@@ -624,9 +704,9 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 1</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<article class="finding-card" data-severity="informational" data-confidence="potential" data-search="CRYPTO-NOIV B1. Symmetric cipher used without an IV com/secaudit/fixture/clean/MainActivity.java:74 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/clean/MainActivity.java:74 ">
+<article class="finding-card" data-triage-id="c83573dae873045b" data-severity="informational" data-confidence="potential" data-search="CRYPTO-NOIV B1. Symmetric cipher used without an IV com/secaudit/fixture/clean/MainActivity.java:74 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/clean/MainActivity.java:74 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b1-symmetric-cipher-used-without-an-iv">B1. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-NOIV</code></span></summary>
+<summary class="finding-summary"><h3 id="b1-symmetric-cipher-used-without-an-iv">B1. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-NOIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-NOIV</li>
@@ -657,6 +737,7 @@ cipher.init(Cipher.ENCRYPT_MODE, key);</code></pre>
 byte[] iv = new byte[16];
 new SecureRandom().nextBytes(iv);
 cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
@@ -769,6 +850,238 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
     });
     printSnapshot = null;
   });
+
+  var TRIAGE_DISPOSITIONS = ["reviewed", "fixed", "false_positive", "risk_accepted"];
+  var TRIAGE_DISPOSITION_LABELS = {
+    reviewed: "Reviewed",
+    fixed: "Fixed",
+    false_positive: "False positive",
+    risk_accepted: "Risk accepted"
+  };
+  var TRIAGE_NOTE_MAX = 500;
+  var TRIAGE_ID_RE = /^[0-9a-f]{16}(-\d+)?$/;
+  var triagePanel = document.querySelector("[data-triage-report]");
+  var triageReportKey = triagePanel ? triagePanel.dataset.triageReport || "report" : "report";
+  var triageStorageKey = "secaudit-triage:" + triageReportKey;
+  var triageSummary = document.getElementById("triage-summary");
+  var triageStatus = document.getElementById("triage-status");
+  var triageExportBtn = document.getElementById("triage-export-btn");
+  var triageExportWrap = document.getElementById("triage-export-wrap");
+  var triageExportBox = document.getElementById("triage-export-box");
+  var triageImportInput = document.getElementById("triage-import-input");
+  var triageState = {};
+
+  function setTriageStatus(message) {
+    if (triageStatus) {
+      triageStatus.textContent = message;
+    }
+  }
+
+  function normalizeTriageEntry(entry) {
+    if (!entry || typeof entry !== "object") {
+      return null;
+    }
+    var disposition = entry.disposition == null ? "" : entry.disposition;
+    if (typeof disposition !== "string") {
+      return null;
+    }
+    if (disposition !== "" && TRIAGE_DISPOSITIONS.indexOf(disposition) === -1) {
+      return null;
+    }
+    var note = entry.note == null ? "" : entry.note;
+    if (typeof note !== "string") {
+      return null;
+    }
+    note = Array.from(note).slice(0, TRIAGE_NOTE_MAX).join("");
+    var updatedAt = entry.updated_at == null ? "" : entry.updated_at;
+    if (typeof updatedAt !== "string") {
+      return null;
+    }
+    if (!disposition && !note) {
+      return null;
+    }
+    return { disposition: disposition, note: note, updated_at: updatedAt };
+  }
+
+  function normalizeTriageState(raw) {
+    var state = {};
+    var rejected = 0;
+    if (!raw || typeof raw !== "object") {
+      return { state: state, rejected: 1 };
+    }
+    if (Array.isArray(raw)) {
+      return { state: state, rejected: 1 };
+    }
+    var entries = raw.findings && typeof raw.findings === "object" ? raw.findings : raw;
+    if (Array.isArray(entries)) {
+      return { state: state, rejected: entries.length };
+    }
+    Object.keys(entries).forEach(function (id) {
+      if (!TRIAGE_ID_RE.test(id)) {
+        rejected += 1;
+        return;
+      }
+      var normalized = normalizeTriageEntry(entries[id]);
+      if (!normalized) {
+        rejected += 1;
+        return;
+      }
+      state[id] = normalized;
+    });
+    return { state: state, rejected: rejected };
+  }
+
+  function mergeTriageState(current, incoming) {
+    var merged = {};
+    Object.keys(current).forEach(function (id) {
+      merged[id] = current[id];
+    });
+    Object.keys(incoming).forEach(function (id) {
+      merged[id] = incoming[id];
+    });
+    return merged;
+  }
+
+  function loadTriageState() {
+    try {
+      var rawText = window.localStorage.getItem(triageStorageKey);
+      if (!rawText) {
+        return {};
+      }
+      return normalizeTriageState(JSON.parse(rawText)).state;
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function persistTriageState() {
+    try {
+      window.localStorage.setItem(triageStorageKey, JSON.stringify(triageState));
+    } catch (err) {
+      return;
+    }
+  }
+
+  function applyTriageState() {
+    var triaged = 0;
+    var total = 0;
+    cards.forEach(function (card) {
+      var id = card.dataset.triageId || "";
+      var select = card.querySelector(".triage-disposition");
+      var noteInput = card.querySelector(".triage-note");
+      var badge = card.querySelector("[data-triage-badge]");
+      if (!id) {
+        return;
+      }
+      total += 1;
+      var entry = triageState[id] || null;
+      if (entry) {
+        triaged += 1;
+      }
+      if (select) {
+        select.value = entry ? entry.disposition : "";
+      }
+      if (noteInput && document.activeElement !== noteInput) {
+        noteInput.value = entry ? entry.note : "";
+      }
+      if (badge) {
+        if (entry && entry.disposition) {
+          badge.textContent = TRIAGE_DISPOSITION_LABELS[entry.disposition] || entry.disposition;
+          badge.dataset.disposition = entry.disposition;
+          badge.hidden = false;
+        } else {
+          badge.textContent = "";
+          delete badge.dataset.disposition;
+          badge.hidden = true;
+        }
+      }
+      if (entry) {
+        card.dataset.triage = entry.disposition || "note";
+      } else {
+        delete card.dataset.triage;
+      }
+    });
+    if (triageSummary) {
+      triageSummary.textContent = "Triage: " + triaged + " of " + total + " finding(s) triaged";
+    }
+  }
+
+  cards.forEach(function (card) {
+    var id = card.dataset.triageId || "";
+    var select = card.querySelector(".triage-disposition");
+    var noteInput = card.querySelector(".triage-note");
+    var saveBtn = card.querySelector(".triage-save");
+    if (!id || !select || !noteInput || !saveBtn) {
+      return;
+    }
+    saveBtn.addEventListener("click", function () {
+      var disposition = select.value || "";
+      var note = Array.from(String(noteInput.value || "")).slice(0, TRIAGE_NOTE_MAX).join("");
+      if (!disposition && !note) {
+        delete triageState[id];
+        setTriageStatus("Triage cleared for this finding.");
+      } else {
+        triageState[id] = {
+          disposition: disposition,
+          note: note,
+          updated_at: new Date().toISOString()
+        };
+        setTriageStatus("Triage saved.");
+      }
+      persistTriageState();
+      applyTriageState();
+    });
+  });
+
+  if (triageExportBtn && triageExportWrap && triageExportBox) {
+    triageExportBtn.addEventListener("click", function () {
+      var snapshot = {
+        format: "secaudit-triage",
+        version: 1,
+        report: triageReportKey,
+        exported_at: new Date().toISOString(),
+        findings: triageState
+      };
+      triageExportBox.value = JSON.stringify(snapshot, null, 2);
+      triageExportWrap.hidden = false;
+      triageExportBox.focus();
+      triageExportBox.select();
+    });
+  }
+
+  if (triageImportInput) {
+    triageImportInput.addEventListener("change", function () {
+      var file = triageImportInput.files && triageImportInput.files[0];
+      if (!file) {
+        return;
+      }
+      var reader = new FileReader();
+      reader.addEventListener("load", function () {
+        var parsed;
+        try {
+          parsed = JSON.parse(String(reader.result || ""));
+        } catch (err) {
+          setTriageStatus("Import failed: file is not valid JSON; nothing imported.");
+          triageImportInput.value = "";
+          return;
+        }
+        var normalized = normalizeTriageState(parsed);
+        var imported = Object.keys(normalized.state).length;
+        triageState = mergeTriageState(triageState, normalized.state);
+        persistTriageState();
+        applyTriageState();
+        setTriageStatus(
+          "Imported " + imported + (imported === 1 ? " entry" : " entries") +
+          "; ignored " + normalized.rejected + " invalid."
+        );
+        triageImportInput.value = "";
+      });
+      reader.readAsText(file);
+    });
+  }
+
+  triageState = loadTriageState();
+  applyTriageState();
 
   applyFilters();
 })();</script>

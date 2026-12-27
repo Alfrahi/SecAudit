@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-rglEc+X4gpuIRMkF9B5y/AVSoRWLJjeJMMpM83Iy214='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dmVIkQ9mGo3D/0/iZQaYBkn7isIpSdUWWJOW+/f871c='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>SecAudit Report - com.secaudit.fixture.obfuscated</title>
 <style>
 :root {
@@ -185,6 +185,69 @@ html.js-enabled div.js-only { display: flex; }
   margin: 8px 0 0;
   font-size: 85%;
   color: var(--muted);
+}
+.triage-status {
+  display: block;
+  margin-top: 8px;
+  min-height: 1.2em;
+  font-size: 88%;
+  color: var(--muted);
+}
+.triage-export-wrap {
+  margin-top: 10px;
+  font-size: 88%;
+  color: var(--muted);
+}
+.triage-export-wrap textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+}
+.triage-badge { background-color: #57606a; }
+.triage-badge[hidden] { display: none; }
+.triage-badge[data-disposition="reviewed"] { background-color: #0969da; }
+.triage-badge[data-disposition="fixed"] { background-color: #0e8a16; }
+.triage-badge[data-disposition="false_positive"] { background-color: #6a737d; }
+.triage-badge[data-disposition="risk_accepted"] { background-color: #dbab09; color: #24292e; }
+.triage-controls {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 90%;
+}
+.triage-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.triage-disposition,
+.triage-note {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+}
+.triage-note {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+.triage-disposition:focus-visible,
+.triage-note:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 .no-matches {
   padding: 14px 16px;
@@ -397,7 +460,10 @@ li { overflow-wrap: anywhere; }
   }
   .report-controls,
   .no-script-note,
-  .no-matches {
+  .no-matches,
+  .triage-controls,
+  .triage-export-wrap,
+  .triage-status {
     display: none !important;
   }
   h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; }
@@ -600,13 +666,26 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <button type="button" id="reset-filters-btn" class="ctrl-btn">Reset</button>
 </span>
 </div>
-<noscript><p class="no-script-note">Severity filter chips and collapsible finding cards work without JavaScript; enable JavaScript for live text search and bulk expand/collapse.</p></noscript>
+<div class="filter-meta js-only triage-panel" data-triage-report="146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab">
+<span id="triage-summary" class="triage-summary" aria-live="polite">Triage: 0 of 0 finding(s) triaged</span>
+<span class="filter-actions">
+<button type="button" id="triage-export-btn" class="ctrl-btn">Export triage JSON</button>
+<label class="ctrl-btn" for="triage-import-input">Import triage JSON</label>
+<input type="file" id="triage-import-input" class="sr-only" accept=".json,application/json">
+</span>
+</div>
+<span id="triage-status" class="triage-status" aria-live="polite"></span>
+<div id="triage-export-wrap" class="triage-export-wrap" hidden>
+<label for="triage-export-box">Triage JSON — copy this text to save the snapshot:</label>
+<textarea id="triage-export-box" rows="6" readonly></textarea>
+</div>
+<noscript><p class="no-script-note">Severity filter chips and collapsible finding cards work without JavaScript; enable JavaScript for live text search, bulk expand/collapse, and triage controls.</p></noscript>
 </section>
 <p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>
 <h2 id="4-findings">4. Findings</h2>
-<article class="finding-card" data-severity="critical" data-confidence="confirmed" data-search="CRYPTO-HARDCODED-KEY 1. Hardcoded symmetric key in code smali/com/secaudit/fixture/VulnApp.smali:147 CWE-321 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:147 ,  smali/com/secaudit/fixture/VulnApp.smali:204 ,  smali/com/secaudit/fixture/VulnApp.smali:261 ">
+<article class="finding-card" data-triage-id="76add78d7fdd0e03" data-severity="critical" data-confidence="confirmed" data-search="CRYPTO-HARDCODED-KEY 1. Hardcoded symmetric key in code smali/com/secaudit/fixture/VulnApp.smali:147 CWE-321 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:147 ,  smali/com/secaudit/fixture/VulnApp.smali:204 ,  smali/com/secaudit/fixture/VulnApp.smali:261 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">CRYPTO-HARDCODED-KEY</code></span></summary>
+<summary class="finding-summary"><h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">CRYPTO-HARDCODED-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-HARDCODED-KEY</li>
@@ -657,12 +736,13 @@ generator.init(new KeyGenParameterSpec.Builder(&quot;session_key&quot;,
         .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
         .build());
 SecretKey key = generator.generateKey();</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 2. Hardcoded Stripe live secret key res/values/strings.xml:3 CWE-798 MASVS-STORAGE-2">
+<article class="finding-card" data-triage-id="aae0c674ff9efe9a" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 2. Hardcoded Stripe live secret key res/values/strings.xml:3 CWE-798 MASVS-STORAGE-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code></span></summary>
+<summary class="finding-summary"><h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
@@ -691,12 +771,13 @@ paymentClient = new PaymentClient(bundledSecretKey);</code></pre>
 <pre><code>// Publishable key in the app; the PaymentIntent is created server-side.
 PaymentSheet sheet = new PaymentSheet(activity, publishableKey);
 sheet.present(checkoutSession.getClientSecret());</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 3. Hardcoded Stripe live secret key smali/com/secaudit/fixture/SecretActivity.smali:22 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/SecretActivity.smali:22 ,  smali/com/secaudit/fixture/VulnApp.smali:15 ">
+<article class="finding-card" data-triage-id="0ff0a88ba3d6ab81" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 3. Hardcoded Stripe live secret key smali/com/secaudit/fixture/SecretActivity.smali:22 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/SecretActivity.smali:22 ,  smali/com/secaudit/fixture/VulnApp.smali:15 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code></span></summary>
+<summary class="finding-summary"><h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
@@ -730,12 +811,13 @@ paymentClient = new PaymentClient(bundledSecretKey);</code></pre>
 <pre><code>// Publishable key in the app; the PaymentIntent is created server-side.
 PaymentSheet sheet = new PaymentSheet(activity, publishableKey);
 sheet.present(checkoutSession.getClientSecret());</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="critical" data-confidence="likely" data-search="NET-TRUST-ALL 4. TLS trust manager accepts any certificate smali/com/secaudit/fixture/VulnApp$2.smali:6 CWE-295 MASVS-NETWORK-2  smali/com/secaudit/fixture/VulnApp$2.smali:6 ">
+<article class="finding-card" data-triage-id="8fb109c6c1ee9eeb" data-severity="critical" data-confidence="likely" data-search="NET-TRUST-ALL 4. TLS trust manager accepts any certificate smali/com/secaudit/fixture/VulnApp$2.smali:6 CWE-295 MASVS-NETWORK-2  smali/com/secaudit/fixture/VulnApp$2.smali:6 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-TRUST-ALL</code></span></summary>
+<summary class="finding-summary"><h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-TRUST-ALL</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-TRUST-ALL</li>
@@ -783,12 +865,13 @@ TrustManager permissive = new X509TrustManager() {
 <pre><code>// Platform default trust managers validate the full PKIX chain.
 SSLContext ctx = SSLContext.getInstance(&quot;TLS&quot;);
 ctx.init(null, null, null);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="critical" data-confidence="likely" data-search="WEB-SSL-ERROR 5. WebView proceeds through TLS errors smali/com/secaudit/fixture/VulnApp$1.smali:47 CWE-295 MASVS-NETWORK-2  smali/com/secaudit/fixture/VulnApp$1.smali:47 ,  smali/com/secaudit/fixture/VulnApp.smali:707 ,  smali/com/secaudit/fixture/VulnApp.smali:713 ">
+<article class="finding-card" data-triage-id="2c47086d2afc2956" data-severity="critical" data-confidence="likely" data-search="WEB-SSL-ERROR 5. WebView proceeds through TLS errors smali/com/secaudit/fixture/VulnApp$1.smali:47 CWE-295 MASVS-NETWORK-2  smali/com/secaudit/fixture/VulnApp$1.smali:47 ,  smali/com/secaudit/fixture/VulnApp.smali:707 ,  smali/com/secaudit/fixture/VulnApp.smali:713 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-SSL-ERROR</code></span></summary>
+<summary class="finding-summary"><h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-SSL-ERROR</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-SSL-ERROR</li>
@@ -825,12 +908,13 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <pre><code>public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
     handler.cancel(); // TLS failures stay fatal, as the platform intends
 }</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-CLEARTEXT 6. android:usesCleartextTraffic=true CWE-319 MASVS-NETWORK-1">
+<article class="finding-card" data-triage-id="365746f4b62583d9" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-CLEARTEXT 6. android:usesCleartextTraffic=true CWE-319 MASVS-NETWORK-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-CLEARTEXT</code></span></summary>
+<summary class="finding-summary"><h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-CLEARTEXT</li>
@@ -858,12 +942,13 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <p class="remex-label">Secure pattern</p>
 <pre><code>&lt;application
     android:usesCleartextTraffic=&quot;false&quot; ... &gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-DEBUGGABLE 7. Application declares android:debuggable=true CWE-489 MASVS-RESILIENCE-1">
+<article class="finding-card" data-triage-id="22f7f33663d6be36" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-DEBUGGABLE 7. Application declares android:debuggable=true CWE-489 MASVS-RESILIENCE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEBUGGABLE</code></span></summary>
+<summary class="finding-summary"><h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEBUGGABLE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEBUGGABLE</li>
@@ -893,12 +978,13 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <pre><code>&lt;!-- Release builds: debuggable defaults to false; never set it explicitly. --&gt;
 &lt;application
     android:name=&quot;.App&quot; ... &gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 8. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="4d55b0f23e4c1545" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 8. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<summary class="finding-summary"><h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -929,12 +1015,13 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <pre><code>&lt;service
     android:name=&quot;.SyncService&quot;
     android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 9. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="186bee942e367b89" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 9. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<summary class="finding-summary"><h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -965,12 +1052,13 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <pre><code>&lt;service
     android:name=&quot;.SyncService&quot;
     android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-NETSEC-CFG 10. network_security_config weaknesses apktool/res/xml/network_security_config.xml CWE-16 MASVS-NETWORK-1">
+<article class="finding-card" data-triage-id="17951023056db3b2" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-NETSEC-CFG 10. network_security_config weaknesses apktool/res/xml/network_security_config.xml CWE-16 MASVS-NETWORK-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-NETSEC-CFG</code></span></summary>
+<summary class="finding-summary"><h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-NETSEC-CFG</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NETSEC-CFG</li>
@@ -1009,12 +1097,13 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
         &lt;/trust-anchors&gt;
     &lt;/base-config&gt;
 &lt;/network-security-config&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="CRYPTO-ECB 11. Weak cipher mode (ECB / no IV) smali/com/secaudit/fixture/VulnApp.smali:138 CWE-327 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:138 ">
+<article class="finding-card" data-triage-id="e2fa0587f3df6973" data-severity="high" data-confidence="likely" data-search="CRYPTO-ECB 11. Weak cipher mode (ECB / no IV) smali/com/secaudit/fixture/VulnApp.smali:138 CWE-327 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:138 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-ECB</code></span></summary>
+<summary class="finding-summary"><h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-ECB</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-ECB</li>
@@ -1046,12 +1135,13 @@ byte[] nonce = new byte[12];
 new SecureRandom().nextBytes(nonce);
 Cipher cipher = Cipher.getInstance(&quot;AES/GCM/NoPadding&quot;);
 cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) smali/com/secaudit/fixture/VulnApp.smali:399 CWE-470 MASVS-RESILIENCE-2  smali/com/secaudit/fixture/VulnApp.smali:399 ,  smali/com/secaudit/fixture/VulnApp.smali:403 ">
+<article class="finding-card" data-triage-id="c94aad080105858e" data-severity="high" data-confidence="likely" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) smali/com/secaudit/fixture/VulnApp.smali:399 CWE-470 MASVS-RESILIENCE-2  smali/com/secaudit/fixture/VulnApp.smali:399 ,  smali/com/secaudit/fixture/VulnApp.smali:403 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">IPC-DYNAMIC-LOAD</code></span></summary>
+<summary class="finding-summary"><h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">IPC-DYNAMIC-LOAD</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-DYNAMIC-LOAD</li>
@@ -1085,12 +1175,13 @@ Class&lt;?&gt; plugin = loader.loadClass(&quot;com.example.Plugin&quot;);</code>
 <p class="remex-label">Secure pattern</p>
 <pre><code>// Ship reviewed code in the APK and reference it directly.
 Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="NET-CLEARTEXT 13. Cleartext HTTP endpoint in code smali/com/secaudit/fixture/VulnApp.smali:81 CWE-319 MASVS-NETWORK-1  smali/com/secaudit/fixture/VulnApp.smali:81 ">
+<article class="finding-card" data-triage-id="da95c4f2aa7c64e4" data-severity="high" data-confidence="likely" data-search="NET-CLEARTEXT 13. Cleartext HTTP endpoint in code smali/com/secaudit/fixture/VulnApp.smali:81 CWE-319 MASVS-NETWORK-1  smali/com/secaudit/fixture/VulnApp.smali:81 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="13-cleartext-http-endpoint-in-code">13. Cleartext HTTP endpoint in code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-CLEARTEXT</code></span></summary>
+<summary class="finding-summary"><h3 id="13-cleartext-http-endpoint-in-code">13. Cleartext HTTP endpoint in code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
@@ -1119,12 +1210,13 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 <p class="remex-label">Secure pattern</p>
 <pre><code>HttpURLConnection conn = (HttpURLConnection) new URL(
         &quot;https://api.internal.example.net/v1/status&quot;).openConnection();</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="SECRET-JWT-TOKEN 14. Hardcoded JSON Web Token (JWT) smali/com/secaudit/fixture/BootReceiver.smali:26 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/BootReceiver.smali:26 ,  smali/com/secaudit/fixture/MainActivity.smali:53 ,  smali/com/secaudit/fixture/SyncService.smali:34 ,  smali/com/secaudit/fixture/VulnApp$Bridge.smali:49 ,  smali/com/secaudit/fixture/VulnApp.smali:17 ">
+<article class="finding-card" data-triage-id="53692c76bd75fc86" data-severity="high" data-confidence="likely" data-search="SECRET-JWT-TOKEN 14. Hardcoded JSON Web Token (JWT) smali/com/secaudit/fixture/BootReceiver.smali:26 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/BootReceiver.smali:26 ,  smali/com/secaudit/fixture/MainActivity.smali:53 ,  smali/com/secaudit/fixture/SyncService.smali:34 ,  smali/com/secaudit/fixture/VulnApp$Bridge.smali:49 ,  smali/com/secaudit/fixture/VulnApp.smali:17 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="14-hardcoded-json-web-token-jwt">14. Hardcoded JSON Web Token (JWT)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">SECRET-JWT-TOKEN</code></span></summary>
+<summary class="finding-summary"><h3 id="14-hardcoded-json-web-token-jwt">14. Hardcoded JSON Web Token (JWT)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">SECRET-JWT-TOKEN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-JWT-TOKEN</li>
@@ -1159,12 +1251,13 @@ String bundledSession = &quot;header.payload.signature&quot;;</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>// Fresh token from the OAuth/OIDC authorization server for this session.
 String sessionToken = authServer.exchangeCodeForToken(authorizationCode);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="WEB-FILE-ACCESS 15. WebView file/universal access from file URLs enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-79 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<article class="finding-card" data-triage-id="7393b2746a88aa7b" data-severity="high" data-confidence="likely" data-search="WEB-FILE-ACCESS 15. WebView file/universal access from file URLs enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-79 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="15-webview-file-universal-access-from-file-urls-enabled">15. WebView file/universal access from file URLs enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-FILE-ACCESS</code></span></summary>
+<summary class="finding-summary"><h3 id="15-webview-file-universal-access-from-file-urls-enabled">15. WebView file/universal access from file URLs enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-FILE-ACCESS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-FILE-ACCESS</li>
@@ -1208,12 +1301,13 @@ WebSettings settings = webView.getSettings();
 settings.setAllowFileAccess(false);
 settings.setAllowFileAccessFromFileURLs(false);
 settings.setAllowUniversalAccessFromFileURLs(false);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="WEB-JS-BRIDGE 16. JavaScript bridge exposed to WebView smali/com/secaudit/fixture/VulnApp.smali:117 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:117 ">
+<article class="finding-card" data-triage-id="d6c1eb72a70611ae" data-severity="high" data-confidence="likely" data-search="WEB-JS-BRIDGE 16. JavaScript bridge exposed to WebView smali/com/secaudit/fixture/VulnApp.smali:117 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:117 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="16-javascript-bridge-exposed-to-webview">16. JavaScript bridge exposed to WebView</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-BRIDGE</code></span></summary>
+<summary class="finding-summary"><h3 id="16-javascript-bridge-exposed-to-webview">16. JavaScript bridge exposed to WebView</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-BRIDGE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-JS-BRIDGE</li>
@@ -1246,12 +1340,13 @@ public class AuditedBridge {
     public String readPublicStatus() { return statusProvider.publicSummary(); }
 }
 webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="likely" data-search="WEB-UNIVERSAL-FILE-ACCESS 17. WebView universal file access enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-79 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<article class="finding-card" data-triage-id="efa46c5ce9722dab" data-severity="high" data-confidence="likely" data-search="WEB-UNIVERSAL-FILE-ACCESS 17. WebView universal file access enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-79 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="17-webview-universal-file-access-enabled">17. WebView universal file access enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-UNIVERSAL-FILE-ACCESS</code></span></summary>
+<summary class="finding-summary"><h3 id="17-webview-universal-file-access-enabled">17. WebView universal file access enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-UNIVERSAL-FILE-ACCESS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-UNIVERSAL-FILE-ACCESS</li>
@@ -1291,12 +1386,13 @@ webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code><
 webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>webSettings.setAllowUniversalAccessFromFileURLs(false);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-ALLOWBACKUP 18. android:allowBackup=true (data extractable via backup transport) CWE-530 MASVS-STORAGE-1">
+<article class="finding-card" data-triage-id="d8526e6316448ba4" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-ALLOWBACKUP 18. android:allowBackup=true (data extractable via backup transport) CWE-530 MASVS-STORAGE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="18-android-allowbackup-true-data-extractable-via-backup-transport">18. android:allowBackup=true (data extractable via backup transport)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-ALLOWBACKUP</code></span></summary>
+<summary class="finding-summary"><h3 id="18-android-allowbackup-true-data-extractable-via-backup-transport">18. android:allowBackup=true (data extractable via backup transport)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-ALLOWBACKUP</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-ALLOWBACKUP</li>
@@ -1326,12 +1422,13 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
     android:allowBackup=&quot;false&quot;
     android:dataExtractionRules=&quot;@xml/data_extraction_rules&quot;
     android:fullBackupContent=&quot;@xml/backup_rules&quot; ... &gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-DEEPLINK 19. Deep link / App Link handler on exported component AndroidManifest.xml CWE-939 MASVS-PLATFORM-3">
+<article class="finding-card" data-triage-id="62ed5d92b2579f0d" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-DEEPLINK 19. Deep link / App Link handler on exported component AndroidManifest.xml CWE-939 MASVS-PLATFORM-3">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="19-deep-link-app-link-handler-on-exported-component">19. Deep link / App Link handler on exported component</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEEPLINK</code></span></summary>
+<summary class="finding-summary"><h3 id="19-deep-link-app-link-handler-on-exported-component">19. Deep link / App Link handler on exported component</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEEPLINK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEEPLINK</li>
@@ -1369,12 +1466,13 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
     &lt;category android:name=&quot;android.intent.category.BROWSABLE&quot; /&gt;
     &lt;data android:scheme=&quot;https&quot; android:host=&quot;app.example.net&quot; /&gt;
 &lt;/intent-filter&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 20. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="aef448d79e86fa3b" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 20. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="20-exported-component-without-permission-guard">20. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<summary class="finding-summary"><h3 id="20-exported-component-without-permission-guard">20. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -1405,12 +1503,13 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 <pre><code>&lt;service
     android:name=&quot;.SyncService&quot;
     android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 21. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="28bda9a4a44100b9" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 21. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="21-exported-component-without-permission-guard">21. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code></span></summary>
+<summary class="finding-summary"><h3 id="21-exported-component-without-permission-guard">21. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -1441,12 +1540,13 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 <pre><code>&lt;service
     android:name=&quot;.SyncService&quot;
     android:exported=&quot;false&quot; ... /&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="CRYPTO-LEGACY 22. Legacy/deprecated cipher or hash smali/com/secaudit/fixture/VulnApp.smali:377 CWE-327 MASVS-CRYPTO-2  smali/com/secaudit/fixture/VulnApp.smali:377 ">
+<article class="finding-card" data-triage-id="6faaeb6a40310f7e" data-severity="medium" data-confidence="likely" data-search="CRYPTO-LEGACY 22. Legacy/deprecated cipher or hash smali/com/secaudit/fixture/VulnApp.smali:377 CWE-327 MASVS-CRYPTO-2  smali/com/secaudit/fixture/VulnApp.smali:377 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="22-legacy-deprecated-cipher-or-hash">22. Legacy/deprecated cipher or hash</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-LEGACY</code></span></summary>
+<summary class="finding-summary"><h3 id="22-legacy-deprecated-cipher-or-hash">22. Legacy/deprecated cipher or hash</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-LEGACY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-LEGACY</li>
@@ -1473,12 +1573,13 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 <pre><code>byte[] integrity = MessageDigest.getInstance(&quot;MD5&quot;).digest(data);</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>byte[] integrity = MessageDigest.getInstance(&quot;SHA-256&quot;).digest(data);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 23. Data written to world-readable external storage smali/com/secaudit/fixture/VulnApp.smali:540 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:540 ,  smali/com/secaudit/fixture/VulnApp.smali:568 ">
+<article class="finding-card" data-triage-id="178857dc8b518979" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 23. Data written to world-readable external storage smali/com/secaudit/fixture/VulnApp.smali:540 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:540 ,  smali/com/secaudit/fixture/VulnApp.smali:568 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="23-data-written-to-world-readable-external-storage">23. Data written to world-readable external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code></span></summary>
+<summary class="finding-summary"><h3 id="23-data-written-to-world-readable-external-storage">23. Data written to world-readable external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
@@ -1511,12 +1612,13 @@ File exported = new File(Environment.getExternalStorageDirectory(), &quot;export
 <p class="remex-label">Secure pattern</p>
 <pre><code>// App-scoped external directory: no permission needed, other apps cannot reach it.
 File exported = new File(getExternalFilesDir(null), &quot;exports/session.json&quot;);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="likely" data-search="STORE-PLAINTEXT 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption smali/com/secaudit/fixture/VulnApp.smali:510 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:510 ,  smali/com/secaudit/fixture/VulnApp.smali:517 ,  smali/com/secaudit/fixture/VulnApp.smali:524 ">
+<article class="finding-card" data-triage-id="d3d9aa0067d1019c" data-severity="medium" data-confidence="likely" data-search="STORE-PLAINTEXT 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption smali/com/secaudit/fixture/VulnApp.smali:510 CWE-312 MASVS-STORAGE-1  smali/com/secaudit/fixture/VulnApp.smali:510 ,  smali/com/secaudit/fixture/VulnApp.smali:517 ,  smali/com/secaudit/fixture/VulnApp.smali:524 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="24-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-PLAINTEXT</code></span></summary>
+<summary class="finding-summary"><h3 id="24-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-PLAINTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-PLAINTEXT</li>
@@ -1557,12 +1659,13 @@ byte[] sealed = aead.encrypt(sessionJson.getBytes(StandardCharsets.UTF_8),
         associatedData);
 prefs.edit().putString(KEY_SESSION_STATE,
         Base64.encodeToString(sealed, Base64.NO_WRAP)).apply();</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="low" data-confidence="confirmed" data-search="MANIFEST-SDK 25. Weak SDK levels or missing latest-platform protections CWE-1104 MASVS-CODE-1">
+<article class="finding-card" data-triage-id="2f3d2d74544a4d96" data-severity="low" data-confidence="confirmed" data-search="MANIFEST-SDK 25. Weak SDK levels or missing latest-platform protections CWE-1104 MASVS-CODE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="25-weak-sdk-levels-or-missing-latest-platform-protections">25. Weak SDK levels or missing latest-platform protections</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-SDK</code></span></summary>
+<summary class="finding-summary"><h3 id="25-weak-sdk-levels-or-missing-latest-platform-protections">25. Weak SDK levels or missing latest-platform protections</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-SDK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-SDK</li>
@@ -1588,12 +1691,13 @@ prefs.edit().putString(KEY_SESSION_STATE,
 <pre><code>&lt;uses-sdk android:minSdkVersion=&quot;21&quot; android:targetSdkVersion=&quot;28&quot; /&gt;</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>&lt;uses-sdk android:minSdkVersion=&quot;24&quot; android:targetSdkVersion=&quot;35&quot; /&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="low" data-confidence="likely" data-search="WEB-JS-ENABLED 26. WebView JavaScript execution enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<article class="finding-card" data-triage-id="11383258bc7d1704" data-severity="low" data-confidence="likely" data-search="WEB-JS-ENABLED 26. WebView JavaScript execution enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="26-webview-javascript-execution-enabled">26. WebView JavaScript execution enabled</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-ENABLED</code></span></summary>
+<summary class="finding-summary"><h3 id="26-webview-javascript-execution-enabled">26. WebView JavaScript execution enabled</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-ENABLED</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-JS-ENABLED</li>
@@ -1626,12 +1730,13 @@ webView.loadUrl(remotePageUrl);</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>// JavaScript stays off unless bundled first-party content truly requires it.
 webSettings.setJavaScriptEnabled(false);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 27. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="6090295a7c0f43c0" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 27. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="27-exported-component-inventory">27. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code></span></summary>
+<summary class="finding-summary"><h3 id="27-exported-component-inventory">27. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
@@ -1654,6 +1759,7 @@ webSettings.setJavaScriptEnabled(false);</code></pre></details>
 <li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 </ul></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
@@ -1686,9 +1792,9 @@ webSettings.setJavaScriptEnabled(false);</code></pre></details>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 9</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<article class="finding-card" data-severity="high" data-confidence="potential" data-search="CRYPTO-KEYSTORE B1. Key material stored outside Android Keystore smali/com/secaudit/fixture/VulnApp.smali:155 CWE-922 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:155 ,  smali/com/secaudit/fixture/VulnApp.smali:212 ,  smali/com/secaudit/fixture/VulnApp.smali:269 ">
+<article class="finding-card" data-triage-id="c70e185ea5256c24" data-severity="high" data-confidence="potential" data-search="CRYPTO-KEYSTORE B1. Key material stored outside Android Keystore smali/com/secaudit/fixture/VulnApp.smali:155 CWE-922 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:155 ,  smali/com/secaudit/fixture/VulnApp.smali:212 ,  smali/com/secaudit/fixture/VulnApp.smali:269 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-KEYSTORE</code></span></summary>
+<summary class="finding-summary"><h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-KEYSTORE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-KEYSTORE</li>
@@ -1724,12 +1830,13 @@ SecretKey key = new SecretKeySpec(keyMaterial, &quot;AES&quot;);</code></pre>
 KeyStore keyStore = KeyStore.getInstance(&quot;AndroidKeyStore&quot;);
 keyStore.load(null);
 SecretKey key = (SecretKey) keyStore.getKey(&quot;session_key&quot;, null);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="potential" data-search="CRYPTO-STATICIV B2. Hardcoded IV / salt in crypto setup smali/com/secaudit/fixture/VulnApp.smali:204 CWE-1204 MASVS-CRYPTO-2  smali/com/secaudit/fixture/VulnApp.smali:204 ,  smali/com/secaudit/fixture/VulnApp.smali:261 ">
+<article class="finding-card" data-triage-id="7518401b97524df2" data-severity="high" data-confidence="potential" data-search="CRYPTO-STATICIV B2. Hardcoded IV / salt in crypto setup smali/com/secaudit/fixture/VulnApp.smali:204 CWE-1204 MASVS-CRYPTO-2  smali/com/secaudit/fixture/VulnApp.smali:204 ,  smali/com/secaudit/fixture/VulnApp.smali:261 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-STATICIV</code></span></summary>
+<summary class="finding-summary"><h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-STATICIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
@@ -1778,12 +1885,13 @@ byte[] iv = new byte[16];
 new SecureRandom().nextBytes(iv);
 Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);
 cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="potential" data-search="IPC-EXEC B3. Shell command execution from app code smali/com/secaudit/fixture/VulnApp.smali:485 CWE-78 MASVS-PLATFORM-1  smali/com/secaudit/fixture/VulnApp.smali:485 ">
+<article class="finding-card" data-triage-id="82ca0bf735d16228" data-severity="high" data-confidence="potential" data-search="IPC-EXEC B3. Shell command execution from app code smali/com/secaudit/fixture/VulnApp.smali:485 CWE-78 MASVS-PLATFORM-1  smali/com/secaudit/fixture/VulnApp.smali:485 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b3-shell-command-execution-from-app-code">B3. Shell command execution from app code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXEC</code></span></summary>
+<summary class="finding-summary"><h3 id="b3-shell-command-execution-from-app-code">B3. Shell command execution from app code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXEC</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
@@ -1812,12 +1920,13 @@ Runtime.getRuntime().exec(&quot;sh -c &quot; + userCommand);</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>// No shell: a fixed binary with an argv array and validated arguments only.
 Process process = new ProcessBuilder(&quot;/system/bin/ping&quot;, &quot;-c&quot;, &quot;1&quot;, validatedHost).start();</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="high" data-confidence="potential" data-search="SECRET-ASSIGN B4. Hardcoded credential-shaped literal smali/com/secaudit/fixture/VulnApp.smali:15 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/VulnApp.smali:15 ,  smali/com/secaudit/fixture/VulnApp.smali:17 ,  smali/com/secaudit/fixture/VulnApp.smali:19 ,  smali/com/secaudit/fixture/VulnApp.smali:450 ,  smali/com/secaudit/fixture/VulnApp.smali:524 ">
+<article class="finding-card" data-triage-id="5012dc32bf48e04f" data-severity="high" data-confidence="potential" data-search="SECRET-ASSIGN B4. Hardcoded credential-shaped literal smali/com/secaudit/fixture/VulnApp.smali:15 CWE-798 MASVS-STORAGE-2  smali/com/secaudit/fixture/VulnApp.smali:15 ,  smali/com/secaudit/fixture/VulnApp.smali:17 ,  smali/com/secaudit/fixture/VulnApp.smali:19 ,  smali/com/secaudit/fixture/VulnApp.smali:450 ,  smali/com/secaudit/fixture/VulnApp.smali:524 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b4-hardcoded-credential-shaped-literal">B4. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">SECRET-ASSIGN</code></span></summary>
+<summary class="finding-summary"><h3 id="b4-hardcoded-credential-shaped-literal">B4. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
@@ -1852,12 +1961,13 @@ static final String SERVICE_VALUE = &quot;bundled-dev-value&quot;;</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>// Short-lived, user-scoped credential issued by the authenticated backend.
 String serviceValue = authenticatedSession.getServiceCredential();</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="potential" data-search="IPC-EXPLICIT-INTENT B5. Untrusted Intent extra consumed without validation smali/com/secaudit/fixture/VulnApp.smali:328 CWE-20 MASVS-PLATFORM-3  smali/com/secaudit/fixture/VulnApp.smali:328 ,  smali/com/secaudit/fixture/VulnApp.smali:350 ">
+<article class="finding-card" data-triage-id="3b4535c16af75a21" data-severity="medium" data-confidence="potential" data-search="IPC-EXPLICIT-INTENT B5. Untrusted Intent extra consumed without validation smali/com/secaudit/fixture/VulnApp.smali:328 CWE-20 MASVS-PLATFORM-3  smali/com/secaudit/fixture/VulnApp.smali:328 ,  smali/com/secaudit/fixture/VulnApp.smali:350 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b5-untrusted-intent-extra-consumed-without-validation">B5. Untrusted Intent extra consumed without validation</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXPLICIT-INTENT</code></span></summary>
+<summary class="finding-summary"><h3 id="b5-untrusted-intent-extra-consumed-without-validation">B5. Untrusted Intent extra consumed without validation</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXPLICIT-INTENT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
@@ -1893,12 +2003,13 @@ if (!trustedHosts.contains(Uri.parse(target).getHost())) {
     return;
 }
 webView.loadUrl(target);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="potential" data-search="LOG-SENSITIVE B6. Possibly sensitive data written to logcat smali/com/secaudit/fixture/VulnApp.smali:414 CWE-532 MASVS-PRIVACY-1  smali/com/secaudit/fixture/VulnApp.smali:414 ">
+<article class="finding-card" data-triage-id="c2bdff6bd51d4e6c" data-severity="medium" data-confidence="potential" data-search="LOG-SENSITIVE B6. Possibly sensitive data written to logcat smali/com/secaudit/fixture/VulnApp.smali:414 CWE-532 MASVS-PRIVACY-1  smali/com/secaudit/fixture/VulnApp.smali:414 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b6-possibly-sensitive-data-written-to-logcat">B6. Possibly sensitive data written to logcat</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">LOG-SENSITIVE</code></span></summary>
+<summary class="finding-summary"><h3 id="b6-possibly-sensitive-data-written-to-logcat">B6. Possibly sensitive data written to logcat</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">LOG-SENSITIVE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> LOG-SENSITIVE</li>
@@ -1937,12 +2048,13 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 <pre><code>if (BuildConfig.DEBUG) {
     Log.d(TAG, &quot;Login attempt completed&quot;); // event only: no identifiers, no values
 }</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="medium" data-confidence="potential" data-search="PRIV-BROADCAST B7. Sensitive data broadcast without permission smali/com/secaudit/fixture/VulnApp.smali:65 CWE-927 MASVS-PRIVACY-1  smali/com/secaudit/fixture/VulnApp.smali:65 ">
+<article class="finding-card" data-triage-id="6d93a69d06c3d73e" data-severity="medium" data-confidence="potential" data-search="PRIV-BROADCAST B7. Sensitive data broadcast without permission smali/com/secaudit/fixture/VulnApp.smali:65 CWE-927 MASVS-PRIVACY-1  smali/com/secaudit/fixture/VulnApp.smali:65 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b7-sensitive-data-broadcast-without-permission">B7. Sensitive data broadcast without permission</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">PRIV-BROADCAST</code></span></summary>
+<summary class="finding-summary"><h3 id="b7-sensitive-data-broadcast-without-permission">B7. Sensitive data broadcast without permission</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">PRIV-BROADCAST</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> PRIV-BROADCAST</li>
@@ -1974,12 +2086,13 @@ sendBroadcast(update);</code></pre>
 <pre><code>// Package-scoped and permission-guarded: only this app&#x27;s own receivers.
 Intent update = new Intent(&quot;com.example.SESSION&quot;).setPackage(getPackageName());
 sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="informational" data-confidence="potential" data-search="MANIFEST-FLAG-SECURE B8. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
+<article class="finding-card" data-triage-id="8a067567764c2362" data-severity="informational" data-confidence="potential" data-search="MANIFEST-FLAG-SECURE B8. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b8-no-flag-secure-protection-on-activity">B8. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-FLAG-SECURE</code></span></summary>
+<summary class="finding-summary"><h3 id="b8-no-flag-secure-protection-on-activity">B8. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-FLAG-SECURE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
@@ -2013,12 +2126,13 @@ sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code><
             WindowManager.LayoutParams.FLAG_SECURE);
     setContentView(R.layout.payment);
 }</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
-<article class="finding-card" data-severity="informational" data-confidence="potential" data-search="MANIFEST-NO-PINNING B9. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
+<article class="finding-card" data-triage-id="419b554ca2812dca" data-severity="informational" data-confidence="potential" data-search="MANIFEST-NO-PINNING B9. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b9-no-certificate-pinning-declared">B9. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-NO-PINNING</code></span></summary>
+<summary class="finding-summary"><h3 id="b9-no-certificate-pinning-declared">B9. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-NO-PINNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
@@ -2056,6 +2170,7 @@ sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code><
         &lt;/pin-set&gt;
     &lt;/domain-config&gt;
 &lt;/network-security-config&gt;</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>
 </article>
@@ -2168,6 +2283,238 @@ sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code><
     });
     printSnapshot = null;
   });
+
+  var TRIAGE_DISPOSITIONS = ["reviewed", "fixed", "false_positive", "risk_accepted"];
+  var TRIAGE_DISPOSITION_LABELS = {
+    reviewed: "Reviewed",
+    fixed: "Fixed",
+    false_positive: "False positive",
+    risk_accepted: "Risk accepted"
+  };
+  var TRIAGE_NOTE_MAX = 500;
+  var TRIAGE_ID_RE = /^[0-9a-f]{16}(-\d+)?$/;
+  var triagePanel = document.querySelector("[data-triage-report]");
+  var triageReportKey = triagePanel ? triagePanel.dataset.triageReport || "report" : "report";
+  var triageStorageKey = "secaudit-triage:" + triageReportKey;
+  var triageSummary = document.getElementById("triage-summary");
+  var triageStatus = document.getElementById("triage-status");
+  var triageExportBtn = document.getElementById("triage-export-btn");
+  var triageExportWrap = document.getElementById("triage-export-wrap");
+  var triageExportBox = document.getElementById("triage-export-box");
+  var triageImportInput = document.getElementById("triage-import-input");
+  var triageState = {};
+
+  function setTriageStatus(message) {
+    if (triageStatus) {
+      triageStatus.textContent = message;
+    }
+  }
+
+  function normalizeTriageEntry(entry) {
+    if (!entry || typeof entry !== "object") {
+      return null;
+    }
+    var disposition = entry.disposition == null ? "" : entry.disposition;
+    if (typeof disposition !== "string") {
+      return null;
+    }
+    if (disposition !== "" && TRIAGE_DISPOSITIONS.indexOf(disposition) === -1) {
+      return null;
+    }
+    var note = entry.note == null ? "" : entry.note;
+    if (typeof note !== "string") {
+      return null;
+    }
+    note = Array.from(note).slice(0, TRIAGE_NOTE_MAX).join("");
+    var updatedAt = entry.updated_at == null ? "" : entry.updated_at;
+    if (typeof updatedAt !== "string") {
+      return null;
+    }
+    if (!disposition && !note) {
+      return null;
+    }
+    return { disposition: disposition, note: note, updated_at: updatedAt };
+  }
+
+  function normalizeTriageState(raw) {
+    var state = {};
+    var rejected = 0;
+    if (!raw || typeof raw !== "object") {
+      return { state: state, rejected: 1 };
+    }
+    if (Array.isArray(raw)) {
+      return { state: state, rejected: 1 };
+    }
+    var entries = raw.findings && typeof raw.findings === "object" ? raw.findings : raw;
+    if (Array.isArray(entries)) {
+      return { state: state, rejected: entries.length };
+    }
+    Object.keys(entries).forEach(function (id) {
+      if (!TRIAGE_ID_RE.test(id)) {
+        rejected += 1;
+        return;
+      }
+      var normalized = normalizeTriageEntry(entries[id]);
+      if (!normalized) {
+        rejected += 1;
+        return;
+      }
+      state[id] = normalized;
+    });
+    return { state: state, rejected: rejected };
+  }
+
+  function mergeTriageState(current, incoming) {
+    var merged = {};
+    Object.keys(current).forEach(function (id) {
+      merged[id] = current[id];
+    });
+    Object.keys(incoming).forEach(function (id) {
+      merged[id] = incoming[id];
+    });
+    return merged;
+  }
+
+  function loadTriageState() {
+    try {
+      var rawText = window.localStorage.getItem(triageStorageKey);
+      if (!rawText) {
+        return {};
+      }
+      return normalizeTriageState(JSON.parse(rawText)).state;
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function persistTriageState() {
+    try {
+      window.localStorage.setItem(triageStorageKey, JSON.stringify(triageState));
+    } catch (err) {
+      return;
+    }
+  }
+
+  function applyTriageState() {
+    var triaged = 0;
+    var total = 0;
+    cards.forEach(function (card) {
+      var id = card.dataset.triageId || "";
+      var select = card.querySelector(".triage-disposition");
+      var noteInput = card.querySelector(".triage-note");
+      var badge = card.querySelector("[data-triage-badge]");
+      if (!id) {
+        return;
+      }
+      total += 1;
+      var entry = triageState[id] || null;
+      if (entry) {
+        triaged += 1;
+      }
+      if (select) {
+        select.value = entry ? entry.disposition : "";
+      }
+      if (noteInput && document.activeElement !== noteInput) {
+        noteInput.value = entry ? entry.note : "";
+      }
+      if (badge) {
+        if (entry && entry.disposition) {
+          badge.textContent = TRIAGE_DISPOSITION_LABELS[entry.disposition] || entry.disposition;
+          badge.dataset.disposition = entry.disposition;
+          badge.hidden = false;
+        } else {
+          badge.textContent = "";
+          delete badge.dataset.disposition;
+          badge.hidden = true;
+        }
+      }
+      if (entry) {
+        card.dataset.triage = entry.disposition || "note";
+      } else {
+        delete card.dataset.triage;
+      }
+    });
+    if (triageSummary) {
+      triageSummary.textContent = "Triage: " + triaged + " of " + total + " finding(s) triaged";
+    }
+  }
+
+  cards.forEach(function (card) {
+    var id = card.dataset.triageId || "";
+    var select = card.querySelector(".triage-disposition");
+    var noteInput = card.querySelector(".triage-note");
+    var saveBtn = card.querySelector(".triage-save");
+    if (!id || !select || !noteInput || !saveBtn) {
+      return;
+    }
+    saveBtn.addEventListener("click", function () {
+      var disposition = select.value || "";
+      var note = Array.from(String(noteInput.value || "")).slice(0, TRIAGE_NOTE_MAX).join("");
+      if (!disposition && !note) {
+        delete triageState[id];
+        setTriageStatus("Triage cleared for this finding.");
+      } else {
+        triageState[id] = {
+          disposition: disposition,
+          note: note,
+          updated_at: new Date().toISOString()
+        };
+        setTriageStatus("Triage saved.");
+      }
+      persistTriageState();
+      applyTriageState();
+    });
+  });
+
+  if (triageExportBtn && triageExportWrap && triageExportBox) {
+    triageExportBtn.addEventListener("click", function () {
+      var snapshot = {
+        format: "secaudit-triage",
+        version: 1,
+        report: triageReportKey,
+        exported_at: new Date().toISOString(),
+        findings: triageState
+      };
+      triageExportBox.value = JSON.stringify(snapshot, null, 2);
+      triageExportWrap.hidden = false;
+      triageExportBox.focus();
+      triageExportBox.select();
+    });
+  }
+
+  if (triageImportInput) {
+    triageImportInput.addEventListener("change", function () {
+      var file = triageImportInput.files && triageImportInput.files[0];
+      if (!file) {
+        return;
+      }
+      var reader = new FileReader();
+      reader.addEventListener("load", function () {
+        var parsed;
+        try {
+          parsed = JSON.parse(String(reader.result || ""));
+        } catch (err) {
+          setTriageStatus("Import failed: file is not valid JSON; nothing imported.");
+          triageImportInput.value = "";
+          return;
+        }
+        var normalized = normalizeTriageState(parsed);
+        var imported = Object.keys(normalized.state).length;
+        triageState = mergeTriageState(triageState, normalized.state);
+        persistTriageState();
+        applyTriageState();
+        setTriageStatus(
+          "Imported " + imported + (imported === 1 ? " entry" : " entries") +
+          "; ignored " + normalized.rejected + " invalid."
+        );
+        triageImportInput.value = "";
+      });
+      reader.readAsText(file);
+    });
+  }
+
+  triageState = loadTriageState();
+  applyTriageState();
 
   applyFilters();
 })();</script>

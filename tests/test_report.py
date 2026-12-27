@@ -1928,3 +1928,294 @@ class TestReportSortingAndOrder(unittest.TestCase):
 
         # 5. Double beforeprint guard exists in inline script.
         self.assertIn("if (printSnapshot)", R.render_html([], context={"pkg": "com.example"}))
+
+
+# Mirror of the inline script's triage-state semantics.  The browser logic
+# lives in the single CSP-pinned script; these helpers restate its contract
+# (id shape, disposition whitelist, note bound, envelope form, merge rule)
+# so the semantics are pinned by tests that run without a browser, while the
+# structural tests below pin the emitted script to the same literals.
+_TRIAGE_SPEC_DISPOSITIONS = ("reviewed", "fixed", "false_positive", "risk_accepted")
+_TRIAGE_SPEC_NOTE_MAX = 500
+
+
+def _triage_spec_normalize_entry(entry):
+    if not isinstance(entry, dict):
+        return None
+    disposition = "" if entry.get("disposition") is None else entry.get("disposition")
+    if not isinstance(disposition, str):
+        return None
+    if disposition != "" and disposition not in _TRIAGE_SPEC_DISPOSITIONS:
+        return None
+    note = "" if entry.get("note") is None else entry.get("note")
+    if not isinstance(note, str):
+        return None
+    note = note[:_TRIAGE_SPEC_NOTE_MAX]
+    updated = "" if entry.get("updated_at") is None else entry.get("updated_at")
+    if not isinstance(updated, str):
+        return None
+    if not disposition and not note:
+        return None
+    return {"disposition": disposition, "note": note, "updated_at": updated}
+
+
+def _triage_spec_normalize_state(raw):
+    import re as _re
+
+    state: dict = {}
+    rejected = 0
+    if not isinstance(raw, dict):
+        return state, 1
+    findings_val = raw.get("findings")
+    entries = findings_val if isinstance(findings_val, (dict, list)) else raw
+    if isinstance(entries, list):
+        return {}, len(entries)
+    for tid, entry in entries.items():
+        if not _re.fullmatch(r"[0-9a-f]{16}(-\d+)?", str(tid)):
+            rejected += 1
+            continue
+        normalized = _triage_spec_normalize_entry(entry)
+        if normalized is None:
+            rejected += 1
+            continue
+        state[tid] = normalized
+    return state, rejected
+
+
+def _triage_spec_merge(current, incoming):
+    merged = dict(current)
+    merged.update(incoming)
+    return merged
+
+
+class TestHtmlTriageWorkflow(unittest.TestCase):
+    """Offline analyst triage controls in the HTML report."""
+
+    def _finding(self, **overrides):
+        f = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext endpoint",
+            "severity": "high",
+            "confidence": "likely",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:10",
+            "evidence": "Cleartext request",
+        }
+        f.update(overrides)
+        return f
+
+    def _render(self, findings, **context):
+        blocks = "\n".join(R._block(f, i) for i, f in enumerate(findings, 1))
+        return R.render_html(
+            findings, context={"pkg": "com.example", "findings": blocks, **context}
+        )
+
+    def test_every_card_carries_controls_with_stable_content_ids(self):
+        import re as _re
+
+        f1 = self._finding()
+        f2 = self._finding(location="Net.java:42", evidence="Second cleartext request")
+        html_out = self._render([f1, f2])
+        again = self._render([f1, f2])
+
+        ids = _re.findall(r'data-triage-id="([^"]+)"', html_out)
+        self.assertEqual(len(ids), 2)
+        for tid in ids:
+            self.assertIsNotNone(_re.fullmatch(r"[0-9a-f]{16}(-\d+)?", tid), tid)
+        self.assertNotEqual(ids[0], ids[1])
+        # Stable across re-renders of the same findings.
+        self.assertEqual(ids, _re.findall(r'data-triage-id="([^"]+)"', again))
+        # One control strip and one badge per card.
+        self.assertEqual(html_out.count('class="triage-controls js-only"'), 2)
+        self.assertEqual(html_out.count("data-triage-badge hidden"), 2)
+        cards = html_out.split('<article class="finding-card"')[1:]
+        self.assertEqual(len(cards), 2)
+        for card in cards:
+            self.assertIn('class="triage-disposition"', card)
+            self.assertIn('class="triage-note"', card)
+            self.assertIn('class="triage-save ctrl-btn"', card)
+            for value in _TRIAGE_SPEC_DISPOSITIONS:
+                self.assertIn(f'<option value="{value}">', card)
+
+    def test_identical_cards_get_distinct_ordered_ids(self):
+        import re as _re
+
+        f = self._finding()
+        blocks = "\n".join([R._block(f, 1), R._block(f, 2)])
+        html_out = R.render_html(
+            [f, f], context={"pkg": "com.example", "findings": blocks}
+        )
+        ids = _re.findall(r'data-triage-id="([^"]+)"', html_out)
+        self.assertEqual(len(ids), 2)
+        self.assertEqual(ids[1], f"{ids[0]}-2")
+
+    def test_report_key_prefers_target_sha_then_pkg(self):
+        import re as _re
+
+        html_out = self._render([self._finding()], sha="0123456789abcdef" * 4)
+        m = _re.search(r'data-triage-report="([^"]*)"', html_out)
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), "0123456789abcdef" * 4)
+
+        html_pkg = self._render([self._finding()])
+        m_pkg = _re.search(r'data-triage-report="([^"]*)"', html_pkg)
+        self.assertEqual(m_pkg.group(1), "com.example")
+
+        html_none = R.render_html([], context={})
+        m_none = _re.search(r'data-triage-report="([^"]*)"', html_none)
+        self.assertEqual(m_none.group(1), "report")
+
+    def test_report_key_attribute_escapes_context_text(self):
+        import re as _re
+
+        payload = '"><img src=x onerror=alert(1)>'
+        html_out = R.render_html([], context={"pkg": f"com.evil.{payload}"})
+        m = _re.search(r'data-triage-report="([^"]*)"', html_out)
+        self.assertIsNotNone(m)
+        self.assertNotIn("<img", m.group(1))
+        self.assertIn("&quot;", m.group(1))
+
+    def test_triage_panel_export_and_import_markup(self):
+        html_out = self._render([self._finding()])
+        for fragment in (
+            'id="triage-summary"',
+            'id="triage-status"',
+            'id="triage-export-btn"',
+            '<div id="triage-export-wrap" class="triage-export-wrap" hidden>',
+            'id="triage-export-box" rows="6" readonly',
+            'id="triage-import-input"',
+            'accept=".json,application/json"',
+            'for="triage-import-input"',
+        ):
+            self.assertIn(fragment, html_out)
+
+    def test_script_state_semantics_mirrored_literals(self):
+        import re as _re
+
+        html_out = self._render([self._finding()])
+        scripts = _re.findall(r"<script>(.*?)</script>", html_out, flags=_re.S)
+        self.assertEqual(len(scripts), 1)
+        script = scripts[0]
+
+        m = _re.search(r'var TRIAGE_DISPOSITIONS = \[([^\]]+)\];', script)
+        self.assertIsNotNone(m)
+        script_dispositions = tuple(_re.findall(r'"([^"]+)"', m.group(1)))
+        self.assertEqual(script_dispositions, _TRIAGE_SPEC_DISPOSITIONS)
+
+        m_max = _re.search(r"var TRIAGE_NOTE_MAX = (\d+);", script)
+        self.assertIsNotNone(m_max)
+        self.assertEqual(int(m_max.group(1)), _TRIAGE_SPEC_NOTE_MAX)
+        self.assertIn(f'maxlength="{_TRIAGE_SPEC_NOTE_MAX}"', html_out)
+
+        self.assertIn(r"/^[0-9a-f]{16}(-\d+)?$/", script)
+        self.assertIn("secaudit-triage:", script)
+        self.assertIn("localStorage", script)
+        self.assertIn("FileReader", script)
+        self.assertIn("normalizeTriageState", script)
+        self.assertIn("mergeTriageState", script)
+        self.assertIn("Array.isArray(entries)", script)
+        # The badge's inline-block display would otherwise win over the
+        # UA [hidden] rule and show an empty badge on every card.
+        self.assertIn(".triage-badge[hidden] { display: none; }", html_out)
+
+    def test_script_has_no_network_or_markup_sinks(self):
+        import re as _re
+
+        html_out = self._render([self._finding()])
+        script = _re.search(r"<script>(.*?)</script>", html_out, flags=_re.S).group(1)
+        for forbidden in (
+            "fetch(",
+            "XMLHttpRequest",
+            "WebSocket",
+            "sendBeacon",
+            "http://",
+            "https://",
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "document.write",
+            "eval(",
+            "new Function",
+        ):
+            self.assertNotIn(forbidden, script)
+        # Untrusted note/import text is only ever assigned as text.
+        self.assertIn("textContent", script)
+        self.assertIn(".value =", script)
+
+    def test_print_css_hides_triage_controls(self):
+        html_out = self._render([self._finding()])
+        print_block = html_out.split("@media print", 1)[1].split("</style>", 1)[0]
+        self.assertIn(".triage-controls", print_block)
+        self.assertIn(".triage-export-wrap", print_block)
+        self.assertIn("display: none !important", print_block)
+
+    def test_triage_state_spec_normalize_and_merge(self):
+        valid_id = "0123456789abcdef"
+        other_id = "fedcba9876543210-2"
+        raw = {
+            "format": "secaudit-triage",
+            "version": 1,
+            "report": "whatever",
+            "findings": {
+                valid_id: {
+                    "disposition": "fixed",
+                    "note": "patched in 1.2",
+                    "updated_at": "2026-01-01T00:00:00.000Z",
+                },
+                other_id: {"disposition": "", "note": "note only", "updated_at": ""},
+                "not-an-id": {"disposition": "reviewed", "note": "x"},
+                "aaaaaaaaaaaaaaaa": {"disposition": "confirmed", "note": "bad disposition"},
+                "bbbbbbbbbbbbbbbb": {"disposition": "reviewed", "note": 42},
+                "cccccccccccccccc": {"disposition": "", "note": ""},
+                "dddddddddddddddd": "not-an-entry",
+                # Array disposition must not coerce through the whitelist.
+                "eeeeeeeeeeeeeeee": {"disposition": ["reviewed"], "note": "x"},
+                "ffffffffffffffff": {"disposition": "reviewed", "note": "x", "updated_at": 42},
+            },
+        }
+        state, rejected = _triage_spec_normalize_state(raw)
+        self.assertEqual(rejected, 7)
+        self.assertEqual(set(state), {valid_id, other_id})
+        self.assertEqual(state[valid_id]["disposition"], "fixed")
+        self.assertEqual(state[other_id]["note"], "note only")
+
+        # A bare map (no envelope) normalizes the same way.
+        bare_state, bare_rejected = _triage_spec_normalize_state(
+            {valid_id: {"disposition": "reviewed", "note": ""}}
+        )
+        self.assertEqual(bare_rejected, 0)
+        self.assertEqual(bare_state[valid_id]["disposition"], "reviewed")
+
+        # Overlong notes are truncated to the bound, not rejected.
+        long_state, long_rejected = _triage_spec_normalize_state(
+            {valid_id: {"disposition": "reviewed", "note": "x" * 600}}
+        )
+        self.assertEqual(long_rejected, 0)
+        self.assertEqual(len(long_state[valid_id]["note"]), _TRIAGE_SPEC_NOTE_MAX)
+
+        # Truncation counts Unicode code points, matching the script's
+        # Array.from-based slice (astral characters count once).
+        astral_state, _ = _triage_spec_normalize_state(
+            {valid_id: {"disposition": "reviewed", "note": "😀" * 300}}
+        )
+        self.assertEqual(len(astral_state[valid_id]["note"]), 300)
+
+        # An array envelope rejects per element, matching the script.
+        arr_state, arr_rejected = _triage_spec_normalize_state(
+            {"findings": [{"disposition": "reviewed", "note": "x"}, 7]}
+        )
+        self.assertEqual(arr_state, {})
+        self.assertEqual(arr_rejected, 2)
+
+        # Non-object input rejects as a whole.
+        empty_state, whole_rejected = _triage_spec_normalize_state([1, 2, 3])
+        self.assertEqual(empty_state, {})
+        self.assertEqual(whole_rejected, 1)
+
+        # Import merge: incoming wins per id, untouched ids survive.
+        merged = _triage_spec_merge(
+            state, {valid_id: {"disposition": "risk_accepted", "note": "", "updated_at": "t"}}
+        )
+        self.assertEqual(merged[valid_id]["disposition"], "risk_accepted")
+        self.assertEqual(merged[other_id], state[other_id])
+        self.assertEqual(state[valid_id]["disposition"], "fixed")

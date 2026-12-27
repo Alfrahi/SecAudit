@@ -41,6 +41,20 @@ _LONG_SNIPPET_CHARS = 180
 _LONG_SNIPPET_LINES = 4
 _COLLAPSE_MORE_COUNT = 2
 
+# Analyst triage dispositions offered by the per-card controls.  The inline
+# script whitelists exactly these values (in this order); anything else in an
+# imported snapshot is rejected entry-by-entry.
+_TRIAGE_DISPOSITIONS: tuple[tuple[str, str], ...] = (
+    ("reviewed", "Reviewed"),
+    ("fixed", "Fixed"),
+    ("false_positive", "False positive"),
+    ("risk_accepted", "Risk accepted"),
+)
+
+# Upper bound for one triage note, enforced identically by the note input's
+# maxlength, the save handler, and import normalization.
+_TRIAGE_NOTE_MAX_CHARS = 500
+
 _SEVERITY_FILTERS: tuple[tuple[str, str], ...] = (
     ("critical", "Critical"),
     ("high", "High"),
@@ -161,6 +175,238 @@ _FILTER_SCRIPT = """(function () {
     });
     printSnapshot = null;
   });
+
+  var TRIAGE_DISPOSITIONS = ["reviewed", "fixed", "false_positive", "risk_accepted"];
+  var TRIAGE_DISPOSITION_LABELS = {
+    reviewed: "Reviewed",
+    fixed: "Fixed",
+    false_positive: "False positive",
+    risk_accepted: "Risk accepted"
+  };
+  var TRIAGE_NOTE_MAX = 500;
+  var TRIAGE_ID_RE = /^[0-9a-f]{16}(-\\d+)?$/;
+  var triagePanel = document.querySelector("[data-triage-report]");
+  var triageReportKey = triagePanel ? triagePanel.dataset.triageReport || "report" : "report";
+  var triageStorageKey = "secaudit-triage:" + triageReportKey;
+  var triageSummary = document.getElementById("triage-summary");
+  var triageStatus = document.getElementById("triage-status");
+  var triageExportBtn = document.getElementById("triage-export-btn");
+  var triageExportWrap = document.getElementById("triage-export-wrap");
+  var triageExportBox = document.getElementById("triage-export-box");
+  var triageImportInput = document.getElementById("triage-import-input");
+  var triageState = {};
+
+  function setTriageStatus(message) {
+    if (triageStatus) {
+      triageStatus.textContent = message;
+    }
+  }
+
+  function normalizeTriageEntry(entry) {
+    if (!entry || typeof entry !== "object") {
+      return null;
+    }
+    var disposition = entry.disposition == null ? "" : entry.disposition;
+    if (typeof disposition !== "string") {
+      return null;
+    }
+    if (disposition !== "" && TRIAGE_DISPOSITIONS.indexOf(disposition) === -1) {
+      return null;
+    }
+    var note = entry.note == null ? "" : entry.note;
+    if (typeof note !== "string") {
+      return null;
+    }
+    note = Array.from(note).slice(0, TRIAGE_NOTE_MAX).join("");
+    var updatedAt = entry.updated_at == null ? "" : entry.updated_at;
+    if (typeof updatedAt !== "string") {
+      return null;
+    }
+    if (!disposition && !note) {
+      return null;
+    }
+    return { disposition: disposition, note: note, updated_at: updatedAt };
+  }
+
+  function normalizeTriageState(raw) {
+    var state = {};
+    var rejected = 0;
+    if (!raw || typeof raw !== "object") {
+      return { state: state, rejected: 1 };
+    }
+    if (Array.isArray(raw)) {
+      return { state: state, rejected: 1 };
+    }
+    var entries = raw.findings && typeof raw.findings === "object" ? raw.findings : raw;
+    if (Array.isArray(entries)) {
+      return { state: state, rejected: entries.length };
+    }
+    Object.keys(entries).forEach(function (id) {
+      if (!TRIAGE_ID_RE.test(id)) {
+        rejected += 1;
+        return;
+      }
+      var normalized = normalizeTriageEntry(entries[id]);
+      if (!normalized) {
+        rejected += 1;
+        return;
+      }
+      state[id] = normalized;
+    });
+    return { state: state, rejected: rejected };
+  }
+
+  function mergeTriageState(current, incoming) {
+    var merged = {};
+    Object.keys(current).forEach(function (id) {
+      merged[id] = current[id];
+    });
+    Object.keys(incoming).forEach(function (id) {
+      merged[id] = incoming[id];
+    });
+    return merged;
+  }
+
+  function loadTriageState() {
+    try {
+      var rawText = window.localStorage.getItem(triageStorageKey);
+      if (!rawText) {
+        return {};
+      }
+      return normalizeTriageState(JSON.parse(rawText)).state;
+    } catch (err) {
+      return {};
+    }
+  }
+
+  function persistTriageState() {
+    try {
+      window.localStorage.setItem(triageStorageKey, JSON.stringify(triageState));
+    } catch (err) {
+      return;
+    }
+  }
+
+  function applyTriageState() {
+    var triaged = 0;
+    var total = 0;
+    cards.forEach(function (card) {
+      var id = card.dataset.triageId || "";
+      var select = card.querySelector(".triage-disposition");
+      var noteInput = card.querySelector(".triage-note");
+      var badge = card.querySelector("[data-triage-badge]");
+      if (!id) {
+        return;
+      }
+      total += 1;
+      var entry = triageState[id] || null;
+      if (entry) {
+        triaged += 1;
+      }
+      if (select) {
+        select.value = entry ? entry.disposition : "";
+      }
+      if (noteInput && document.activeElement !== noteInput) {
+        noteInput.value = entry ? entry.note : "";
+      }
+      if (badge) {
+        if (entry && entry.disposition) {
+          badge.textContent = TRIAGE_DISPOSITION_LABELS[entry.disposition] || entry.disposition;
+          badge.dataset.disposition = entry.disposition;
+          badge.hidden = false;
+        } else {
+          badge.textContent = "";
+          delete badge.dataset.disposition;
+          badge.hidden = true;
+        }
+      }
+      if (entry) {
+        card.dataset.triage = entry.disposition || "note";
+      } else {
+        delete card.dataset.triage;
+      }
+    });
+    if (triageSummary) {
+      triageSummary.textContent = "Triage: " + triaged + " of " + total + " finding(s) triaged";
+    }
+  }
+
+  cards.forEach(function (card) {
+    var id = card.dataset.triageId || "";
+    var select = card.querySelector(".triage-disposition");
+    var noteInput = card.querySelector(".triage-note");
+    var saveBtn = card.querySelector(".triage-save");
+    if (!id || !select || !noteInput || !saveBtn) {
+      return;
+    }
+    saveBtn.addEventListener("click", function () {
+      var disposition = select.value || "";
+      var note = Array.from(String(noteInput.value || "")).slice(0, TRIAGE_NOTE_MAX).join("");
+      if (!disposition && !note) {
+        delete triageState[id];
+        setTriageStatus("Triage cleared for this finding.");
+      } else {
+        triageState[id] = {
+          disposition: disposition,
+          note: note,
+          updated_at: new Date().toISOString()
+        };
+        setTriageStatus("Triage saved.");
+      }
+      persistTriageState();
+      applyTriageState();
+    });
+  });
+
+  if (triageExportBtn && triageExportWrap && triageExportBox) {
+    triageExportBtn.addEventListener("click", function () {
+      var snapshot = {
+        format: "secaudit-triage",
+        version: 1,
+        report: triageReportKey,
+        exported_at: new Date().toISOString(),
+        findings: triageState
+      };
+      triageExportBox.value = JSON.stringify(snapshot, null, 2);
+      triageExportWrap.hidden = false;
+      triageExportBox.focus();
+      triageExportBox.select();
+    });
+  }
+
+  if (triageImportInput) {
+    triageImportInput.addEventListener("change", function () {
+      var file = triageImportInput.files && triageImportInput.files[0];
+      if (!file) {
+        return;
+      }
+      var reader = new FileReader();
+      reader.addEventListener("load", function () {
+        var parsed;
+        try {
+          parsed = JSON.parse(String(reader.result || ""));
+        } catch (err) {
+          setTriageStatus("Import failed: file is not valid JSON; nothing imported.");
+          triageImportInput.value = "";
+          return;
+        }
+        var normalized = normalizeTriageState(parsed);
+        var imported = Object.keys(normalized.state).length;
+        triageState = mergeTriageState(triageState, normalized.state);
+        persistTriageState();
+        applyTriageState();
+        setTriageStatus(
+          "Imported " + imported + (imported === 1 ? " entry" : " entries") +
+          "; ignored " + normalized.rejected + " invalid."
+        );
+        triageImportInput.value = "";
+      });
+      reader.readAsText(file);
+    });
+  }
+
+  triageState = loadTriageState();
+  applyTriageState();
 
   applyFilters();
 })();"""
@@ -359,6 +605,69 @@ html.js-enabled div.js-only { display: flex; }
   margin: 8px 0 0;
   font-size: 85%;
   color: var(--muted);
+}
+.triage-status {
+  display: block;
+  margin-top: 8px;
+  min-height: 1.2em;
+  font-size: 88%;
+  color: var(--muted);
+}
+.triage-export-wrap {
+  margin-top: 10px;
+  font-size: 88%;
+  color: var(--muted);
+}
+.triage-export-wrap textarea {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 85%;
+}
+.triage-badge { background-color: #57606a; }
+.triage-badge[hidden] { display: none; }
+.triage-badge[data-disposition="reviewed"] { background-color: #0969da; }
+.triage-badge[data-disposition="fixed"] { background-color: #0e8a16; }
+.triage-badge[data-disposition="false_positive"] { background-color: #6a737d; }
+.triage-badge[data-disposition="risk_accepted"] { background-color: #dbab09; color: #24292e; }
+.triage-controls {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 90%;
+}
+.triage-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.triage-disposition,
+.triage-note {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 92%;
+}
+.triage-note {
+  flex: 1 1 180px;
+  min-width: 140px;
+}
+.triage-disposition:focus-visible,
+.triage-note:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
 }
 .no-matches {
   padding: 14px 16px;
@@ -571,7 +880,10 @@ li { overflow-wrap: anywhere; }
   }
   .report-controls,
   .no-script-note,
-  .no-matches {
+  .no-matches,
+  .triage-controls,
+  .triage-export-wrap,
+  .triage-status {
     display: none !important;
   }
   h1, h2, h3, h4, h5 { break-after: avoid; page-break-after: avoid; }
@@ -721,9 +1033,68 @@ def _render_remex_block(rule_id: str, sections: list[tuple[str, list[str]]]) -> 
     )
 
 
+def _triage_id(
+    rule_id: str,
+    core_items: list[str],
+    more_locations: list[str],
+    seen: dict[str, int],
+) -> str:
+    """Stable content-derived triage id for one finding card.
+
+    The Markdown ``**ID:**`` bullet carries the rule id, which every
+    occurrence of a rule shares, so it cannot key per-finding triage state.
+    The triage id therefore hashes the card's own identity material (rule
+    id, core bullets, additional locations): re-rendering the same findings
+    reproduces the same id, and the digest carries no finding text.
+    ``seen`` counts identical digests within one conversion so byte-identical
+    cards still receive distinct ids (``<digest>-<n>``).
+    """
+    material = "\x1f".join([rule_id, *core_items, *more_locations])
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+    ordinal = seen.get(digest, 0) + 1
+    seen[digest] = ordinal
+    return digest if ordinal == 1 else f"{digest}-{ordinal}"
+
+
+def _triage_controls_html() -> str:
+    """Per-card triage control strip (hidden until the script enables it)."""
+    options = '<option value="">—</option>' + "".join(
+        f'<option value="{html.escape(value, quote=True)}">{html.escape(label)}</option>'
+        for value, label in _TRIAGE_DISPOSITIONS
+    )
+    return (
+        '<div class="triage-controls js-only">'
+        '<label class="triage-field">Disposition '
+        f'<select class="triage-disposition" aria-label="Triage disposition">{options}</select>'
+        "</label>"
+        f'<input type="text" class="triage-note" placeholder="Triage note" '
+        f'maxlength="{_TRIAGE_NOTE_MAX_CHARS}" autocomplete="off" aria-label="Triage note">'
+        '<button type="button" class="triage-save ctrl-btn">Save triage</button>'
+        "</div>"
+    )
+
+
+def _triage_report_key(context: dict | None) -> str:
+    """Report identity keying browser-local triage persistence.
+
+    The target hash (``sha``) identifies one assessed artifact across
+    re-renders; the package name is the fallback for contexts built without
+    one.  The value is redacted like every other context string and escaped
+    again at the attribute boundary where it is embedded.
+    """
+    ctx = context or {}
+    for field in ("sha", "pkg"):
+        value = str(ctx.get(field) or "").strip()
+        if value:
+            return C.redact(value)
+    return "report"
+
+
 def _render_finding_card(
     heading_block: tuple[str, int, str, str],
     section_blocks: list[tuple[str, Any]],
+    *,
+    triage_seen: dict[str, int] | None = None,
 ) -> str:
     _kind, level, slug, raw_heading = heading_block
 
@@ -887,6 +1258,10 @@ def _render_finding_card(
         pills.append(f'<span class="badge conf-{conf_norm}">{html.escape(conf_label)}</span>')
     if rule_id:
         pills.append(f'<code class="pill-id">{html.escape(rule_id)}</code>')
+    # Triage badge: filled in by the inline script from browser-local state;
+    # hidden until a disposition exists.  Unlike the control strip it stays
+    # visible in print, where it records the saved disposition.
+    pills.append('<span class="badge triage-badge" data-triage-badge hidden></span>')
     pills_html = "".join(pills)
 
     content_parts: list[str] = []
@@ -927,12 +1302,21 @@ def _render_finding_card(
     if remex_sections:
         content_parts.append(_render_remex_block(rule_id, remex_sections))
 
+    triage_id = _triage_id(
+        rule_id,
+        core_items,
+        more_locations,
+        triage_seen if triage_seen is not None else {},
+    )
+    content_parts.append(_triage_controls_html())
+
     heading_html = (
         f'<h{level} id="{html.escape(slug, quote=True)}">{_inline_html(raw_heading)}</h{level}>'
     )
     content_html = "\n".join(content_parts)
     return (
         f'<article class="finding-card" '
+        f'data-triage-id="{html.escape(triage_id, quote=True)}" '
         f'data-severity="{sev_norm}" '
         f'data-confidence="{conf_norm}" '
         f'data-search="{html.escape(search_text, quote=True)}">\n'
@@ -1055,6 +1439,7 @@ def _parse_markdown_blocks(text: str) -> tuple[list[tuple[str, Any]], list[tuple
 
 def _markdown_to_html(text: str) -> str:
     blocks, toc = _parse_markdown_blocks(text)
+    triage_seen: dict[str, int] = {}
     out: list[str] = []
     first_h1_idx: int | None = None
     idx = 0
@@ -1069,7 +1454,9 @@ def _markdown_to_html(text: str) -> str:
                 end = idx + 1
                 while end < total and blocks[end][0] != "heading":
                     end += 1
-                out.append(_render_finding_card(blk, blocks[idx + 1 : end]))
+                out.append(
+                    _render_finding_card(blk, blocks[idx + 1 : end], triage_seen=triage_seen)
+                )
                 idx = end
                 continue
             if level == 1 and first_h1_idx is None:
@@ -1102,7 +1489,7 @@ def _markdown_to_html(text: str) -> str:
     return "\n".join(out)
 
 
-def _filter_controls_html() -> str:
+def _filter_controls_html(report_key: str = "") -> str:
     chips = "\n".join(
         f'<input type="checkbox" class="sev-toggle sr-only" '
         f'id="sev-filter-{sev}" value="{sev}" checked>\n'
@@ -1131,17 +1518,33 @@ def _filter_controls_html() -> str:
         '<button type="button" id="reset-filters-btn" class="ctrl-btn">Reset</button>\n'
         "</span>\n"
         "</div>\n"
+        '<div class="filter-meta js-only triage-panel" '
+        f'data-triage-report="{html.escape(report_key, quote=True)}">\n'
+        '<span id="triage-summary" class="triage-summary" aria-live="polite">'
+        "Triage: 0 of 0 finding(s) triaged</span>\n"
+        '<span class="filter-actions">\n'
+        '<button type="button" id="triage-export-btn" class="ctrl-btn">Export triage JSON</button>\n'
+        '<label class="ctrl-btn" for="triage-import-input">Import triage JSON</label>\n'
+        '<input type="file" id="triage-import-input" class="sr-only" '
+        'accept=".json,application/json">\n'
+        "</span>\n"
+        "</div>\n"
+        '<span id="triage-status" class="triage-status" aria-live="polite"></span>\n'
+        '<div id="triage-export-wrap" class="triage-export-wrap" hidden>\n'
+        '<label for="triage-export-box">Triage JSON — copy this text to save the snapshot:</label>\n'
+        '<textarea id="triage-export-box" rows="6" readonly></textarea>\n'
+        "</div>\n"
         '<noscript><p class="no-script-note">'
         "Severity filter chips and collapsible finding cards work without JavaScript; "
-        "enable JavaScript for live text search and bulk expand/collapse."
+        "enable JavaScript for live text search, bulk expand/collapse, and triage controls."
         "</p></noscript>\n"
         "</section>\n"
         '<p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>'
     )
 
 
-def _inject_filter_controls(body_html: str) -> str:
-    controls = _filter_controls_html()
+def _inject_filter_controls(body_html: str, report_key: str = "") -> str:
+    controls = _filter_controls_html(report_key)
     m_findings = re.search(r'<h2 id="4-findings">', body_html)
     if m_findings:
         return body_html[: m_findings.start()] + controls + "\n" + body_html[m_findings.start() :]
@@ -1184,7 +1587,9 @@ def render_html(
     md_renderer = render_markdown if markdown_fn is None else markdown_fn
     md_text = md_renderer(findings, context=context, cfg=cfg)
     title = C.redact(str((context or {}).get("pkg", "SecAudit Report")))
-    body_html = _inject_filter_controls(_markdown_to_html(md_text))
+    body_html = _inject_filter_controls(
+        _markdown_to_html(md_text), _triage_report_key(context)
+    )
     body_html = _inject_logo(body_html, cfg)
     return (
         "<!DOCTYPE html>\n"
