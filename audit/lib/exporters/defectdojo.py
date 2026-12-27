@@ -10,9 +10,14 @@ at ``confirmed`` confidence; everything else is exported as active but
 unverified.  CVSS v4 vectors are deliberately kept out of the
 ``cvssv3``/``cvssv3_score`` fields — the field names would mislabel the
 semantics — so such findings carry their score in the description metadata
-instead.  Like every exporter in this package the builder performs no
-network I/O: the operator uploads the generated payload with their own
-tooling.
+instead.  The ``mitigation`` field carries the finding's recorded
+remediation when one exists (the report loader backfills it for every
+meta-bearing rule); for meta-less families the builder composes a
+mitigation paragraph from the finding's own description, impact, and
+verification prose, and only a finding carrying no prose at all falls
+back to the bare placeholder.  Like every exporter in this package the
+builder performs no network I/O: the operator uploads the generated
+payload with their own tooling.
 """
 from __future__ import annotations
 
@@ -95,6 +100,34 @@ def _description(f: dict, meta: dict[str, Any], unknown_severity: str) -> str:
     return "\n\n".join(parts)
 
 
+def _mitigation(f: dict) -> str:
+    """Directive remediation, or a paragraph composed from the finding itself.
+
+    Recorded remediation always wins.  When a finding carries none —
+    the meta-less plugin-local families whose rule ids deliberately have
+    no rule-table entry — the mitigation is composed from the finding's
+    own recorded weakness, impact, and verification prose so the tracker
+    record carries finding-specific direction instead of the bare
+    placeholder.  The composition invents no guidance beyond what the
+    finding already states; the placeholder remains only for a finding
+    with no usable prose at all.
+    """
+    remediation = prose(f.get("remediation"))
+    if remediation:
+        return remediation
+    parts: list[str] = []
+    summary = prose(f.get("description")) or prose(f.get("snippet")) or one_line(f.get("title"))
+    if summary:
+        parts.append(f"Remediate the observed weakness: {summary}")
+    impact = prose(f.get("impact"))
+    if impact and impact != summary:
+        parts.append(impact)
+    verify = prose(f.get("verify"))
+    if verify:
+        parts.append(f"Verify the fix: {verify}")
+    return "\n\n".join(parts) or _NO_MITIGATION
+
+
 def _dd_finding(f: dict, meta: dict[str, Any]) -> dict[str, Any]:
     """One DefectDojo Generic Findings Import record."""
     raw_severity = str(f.get("severity") or "info").strip().lower()
@@ -118,7 +151,7 @@ def _dd_finding(f: dict, meta: dict[str, Any]) -> dict[str, Any]:
             label="description",
         ),
         "mitigation": truncate(
-            prose(f.get("remediation")) or _NO_MITIGATION,
+            _mitigation(f),
             DEFECTDOJO_DESCRIPTION_MAX,
             label="mitigation",
         ),

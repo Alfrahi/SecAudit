@@ -1,0 +1,393 @@
+{
+  "schema_version": 1,
+  "excluded": {
+    "CHAIN-EXPORTED-INPUT-SINK": {
+      "category": "chain-correlation",
+      "reason": "Composite graph-correlation finding joining a reachable component to a sink; the fix belongs to the constituent static rule(s) it reports, so a standalone before/after pair would misattribute the remedy."
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "category": "chain-correlation",
+      "reason": "Composite graph-correlation finding joining a reachable component to a sink; the fix belongs to the constituent static rule(s) it reports, so a standalone before/after pair would misattribute the remedy."
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "category": "chain-correlation",
+      "reason": "Composite graph-correlation finding joining a reachable component to a sink; the fix belongs to the constituent static rule(s) it reports, so a standalone before/after pair would misattribute the remedy."
+    },
+    "CHAIN-UNTRUSTED-KEY-MATERIAL": {
+      "category": "chain-correlation",
+      "reason": "Composite graph-correlation finding joining a reachable component to a sink; the fix belongs to the constituent static rule(s) it reports, so a standalone before/after pair would misattribute the remedy."
+    },
+    "DYN-CODE-ENFORCED-UPDATE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-CRYPTO-DEVICE-LOCK": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-CRYPTO-LOW-ITERATIONS": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-CRYPTO-PRNG-STATIC-SEED": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-NET-CLEARTEXT": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-NET-OBS": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-PRIV-CLIPBOARD": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-SSL-OBS": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-SSL-PINNING-ACTIVE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-SSL-TRUST-DISABLED": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-SSL-UNPIN": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-SSL-WEAK-TLS": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IOS-WEBVIEW": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation on iOS: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-IPC-PROVIDER-WRITE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-NATIVE-LOAD": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-PLAT-NOTIFICATION": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-PLAT-SCREEN-CAPTURE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-PRIV-ANALYTICS": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-PRIV-CLIPBOARD-WRITE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-RES-DEBUGGER-DETECT": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-RES-EMULATOR-DETECT": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-RES-STRICTMODE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-STORE-FILE-MODE": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-STORE-READBACK": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "DYN-STORE-SQLI": {
+      "category": "dynamic-collector",
+      "reason": "Runtime dynamic-collector observation: the finding records behaviour seen under instrumentation; remediation is expressed as guidance text, and any code fix is covered by the corresponding static rule where one exists."
+    },
+    "IOS-ENT-APP-GROUPS": {
+      "category": "informational",
+      "reason": "Informational declaration of an App Group container; sharing is a legitimate feature surface to audit, not an insecure code pattern."
+    },
+    "IOS-ENT-ASSOCIATED-DOMAINS": {
+      "category": "informational",
+      "reason": "Informational declaration of associated domains; entitlement presence alone is not an insecure pattern."
+    },
+    "IOS-ENT-ICLOUD": {
+      "category": "informational",
+      "reason": "Informational declaration of iCloud services; entitlement presence alone is not an insecure pattern (sensitive data placement is the auditable behaviour)."
+    },
+    "IOS-ENT-KEYCHAIN-GROUPS": {
+      "category": "informational",
+      "reason": "Informational declaration of shared Keychain access groups; entitlement presence alone is not an insecure code pattern."
+    },
+    "IOS-ENT-PROFILE-MISMATCH": {
+      "category": "build-pipeline",
+      "reason": "Fix is rebuilding/re-signing so embedded entitlements match the provisioning profile; a signing-pipeline operation, not an application-code snippet."
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+      "category": "informational",
+      "reason": "Informational marker that anti-debugging APIs are referenced; detecting a defensive technique is not an insecure pattern."
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+      "category": "informational",
+      "reason": "Informational marker that CommonCrypto is imported; misuse is covered by the specific weak-crypto/ECB rules, and presence alone has no insecure/secure pair."
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+      "category": "informational",
+      "reason": "Informational marker that custom-keyboard APIs are referenced; no single insecure pattern exists."
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+      "category": "informational",
+      "reason": "Informational marker of a document-picker import surface; no single insecure pattern exists."
+    },
+    "IOS-MACHO-NO-ARC": {
+      "category": "build-pipeline",
+      "reason": "Controlled by the CLANG_ENABLE_OBJC_ARC build setting; no application-code pair exists in the catalog languages."
+    },
+    "IOS-MACHO-NO-CANARY": {
+      "category": "build-pipeline",
+      "reason": "Controlled by -fstack-protector compiler flags at build time; no application-code pair exists in the catalog languages."
+    },
+    "IOS-MACHO-NO-PIE": {
+      "category": "build-pipeline",
+      "reason": "Controlled by PIE linker settings at build time; no application-code pair exists in the catalog languages."
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+      "category": "informational",
+      "reason": "Informational marker of custom TLS/challenge handling; correct and incorrect handling cannot be distinguished from symbol presence alone."
+    },
+    "IOS-MACHO-UNENCRYPTED": {
+      "category": "informational",
+      "reason": "Informational FairPlay state (cryptid=0) expected for non-App-Store distributions; not a developer-controlled code pattern."
+    },
+    "IOS-PLIST-APP-EXTENSION": {
+      "category": "informational",
+      "reason": "Informational inventory of embedded app extensions; no single insecure pattern exists."
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+      "category": "informational",
+      "reason": "Informational inventory of privacy usage descriptions; declaration presence alone is not an insecure pattern."
+    },
+    "IOS-PLIST-QUERY-SCHEMES": {
+      "category": "informational",
+      "reason": "Informational inventory of LSApplicationQueriesSchemes; the declaration is a feature surface to audit, not a code pattern."
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+      "category": "informational",
+      "reason": "Informational marker that a PrivacyInfo manifest declares Required Reasons APIs; declaration presence alone is not an insecure pattern."
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+      "category": "informational",
+      "reason": "Informational inventory of bundled Capacitor/Cordova bridge plugins in the IPA; no single insecure pattern exists."
+    },
+    "MANIFEST-BACKUP-RULES": {
+      "category": "informational",
+      "reason": "Informational finding that custom backup rules exist; the rules are the control, not an insecure pattern with a before/after pair."
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "category": "informational",
+      "reason": "Pure inventory of exported components for triage; no single insecure pattern exists to illustrate."
+    },
+    "MANIFEST-FRAMEWORK": {
+      "category": "informational",
+      "reason": "Coverage statement detecting a cross-platform runtime; explicitly not a defect or control."
+    },
+    "MANIFEST-PINNING": {
+      "category": "informational",
+      "reason": "Informational strength noting pinning is already configured in network_security_config; there is no insecure pattern to remediate."
+    },
+    "MANIFEST-SIGNING-MODERN": {
+      "category": "informational",
+      "reason": "Informational strength noting modern v2/v3+ signing is present; there is no insecure pattern to remediate."
+    },
+    "MANIFEST-V1-ONLY-SIGNING": {
+      "category": "build-pipeline",
+      "reason": "Fix is the APK signing pipeline (apksigner v2/v3 flags), not a code or manifest snippet in the catalog languages."
+    },
+    "NATIVE-CLEARTEXT": {
+      "category": "native-library",
+      "reason": "Cleartext endpoint strings live in native C/C++ code; the fix is a native-source endpoint change outside the catalog languages (Java/Kotlin/Swift/XML)."
+    },
+    "NATIVE-CLEARTEXT-IP": {
+      "category": "native-library",
+      "reason": "Cleartext IP endpoint strings live in native C/C++ code; the fix is a native-source change to an HTTPS domain outside the catalog languages."
+    },
+    "NATIVE-CRYPTO-ECB": {
+      "category": "native-library",
+      "reason": "ECB mode in native libraries is selected in C/C++ crypto calls; no meaningful before/after pair exists in the catalog languages."
+    },
+    "NATIVE-CRYPTO-STATIC-IV": {
+      "category": "native-library",
+      "reason": "Static IVs in native libraries are replaced in C/C++ source with secure-random generation; no meaningful before/after pair exists in the catalog languages."
+    },
+    "NATIVE-CRYPTO-WEAK": {
+      "category": "native-library",
+      "reason": "Weak primitives in native libraries are replaced in C/C++ source; no meaningful before/after pair exists in the catalog languages."
+    },
+    "NATIVE-HARDENING-EXEC-STACK": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (noexecstack linker flags), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-NO-BIND-NOW": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (BIND_NOW linker flags), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-NO-CANARY": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (-fstack-protector compiler flags), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-NO-FORTIFY": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (-D_FORTIFY_SOURCE build flags), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-NO-PIE": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (PIE/PIC compilation and linking), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-NO-RELRO": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (RELRO linker flags), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-NOT-STRIPPED": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (llvm-strip release packaging), not by application code in the catalog languages."
+    },
+    "NATIVE-HARDENING-RPATH": {
+      "category": "build-pipeline",
+      "reason": "ELF hardening property controlled by native build/linker settings (removal of embedded linker search paths), not by application code in the catalog languages."
+    },
+    "NATIVE-JNI-EXPORT": {
+      "category": "informational",
+      "reason": "Informational inventory of exported JNI entry points crossing the managed/native boundary; no single insecure pattern exists to illustrate."
+    },
+    "NATIVE-KEYSTORE": {
+      "category": "informational",
+      "reason": "Informational indicator that hardware keystore integration is referenced in native code; presence of a control, not an insecure pattern."
+    },
+    "NATIVE-SECRET": {
+      "category": "native-library",
+      "reason": "Secret literals in native binaries are removed from C/C++ source and rotated; the generic shipped-credential pattern is covered by the platform secret rules."
+    },
+    "PACKER-ANTI-ANALYSIS": {
+      "category": "plugin-triage",
+      "reason": "APKiD triage marker for anti-analysis behaviour detected by signature matching; not a first-party code pattern with a before/after pair."
+    },
+    "PACKER-OBFUSCATOR": {
+      "category": "plugin-triage",
+      "reason": "APKiD triage marker for obfuscator/packer signatures; not a first-party code pattern with a before/after pair."
+    },
+    "PACKER-PROTECTED": {
+      "category": "plugin-triage",
+      "reason": "APKiD triage marker for commercial packer/protector presence; not a first-party code pattern with a before/after pair."
+    },
+    "STORE-EXTERNAL-APPSCOPED": {
+      "category": "informational",
+      "reason": "Informational sibling noting the app-scoped external-storage API itself; there is no insecure counterpart here distinct from the legacy public-path rule, which is covered."
+    },
+    "TRACKER-SDK": {
+      "category": "plugin-triage",
+      "reason": "APKiD tracker-signature marker identifying a bundled third-party SDK; the SDK code is not first-party source admitting a before/after pair."
+    },
+    "XPLAT-CAPACITOR-CLEARTEXT": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-CAPACITOR-CONFIG": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-CAPACITOR-SECRET": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-CAPACITOR-STORAGE": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-CORDOVA-CLEARTEXT": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-CORDOVA-SECRET": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-CORDOVA-STORAGE": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-FLUTTER-CLEARTEXT": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-FLUTTER-METADATA": {
+      "category": "informational",
+      "reason": "Informational coverage marker for Flutter snapshot/BoringSSL metadata; presence alone is not an insecure code pattern."
+    },
+    "XPLAT-FLUTTER-SECRET": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-RN-ASYNCSTORAGE": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-RN-CLEARTEXT": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-RN-HERMES": {
+      "category": "informational",
+      "reason": "Informational coverage marker that a Hermes bytecode bundle is present; presence alone is not an insecure code pattern."
+    },
+    "XPLAT-RN-SECRET": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-UNITY-CLEARTEXT": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-UNITY-IL2CPP": {
+      "category": "informational",
+      "reason": "Informational coverage marker that Unity IL2CPP metadata is present; presence alone is not an insecure code pattern."
+    },
+    "XPLAT-UNITY-SECRET": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-XAMARIN-ASSEMBLIES": {
+      "category": "informational",
+      "reason": "Informational coverage marker that a Xamarin/.NET assembly bundle is present; presence alone is not an insecure code pattern."
+    },
+    "XPLAT-XAMARIN-CLEARTEXT": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-XAMARIN-CLEARTEXT-CALL": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-XAMARIN-SECRET": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    },
+    "XPLAT-XAMARIN-TLS-BYPASS": {
+      "category": "crossplatform-bundle",
+      "reason": "Cross-platform bundle finding extracted from packaged JS/Dart/C# assets; the fix lives in framework asset source outside the catalog languages (Java/Kotlin/Swift/XML), so no pair is recorded in the wrong language."
+    }
+  }
+}

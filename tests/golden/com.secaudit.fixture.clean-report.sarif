@@ -74,7 +74,8 @@
                 ]
               },
               "help": {
-                "text": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext."
+                "text": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n\nInsecure pattern:\n// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);\n\nSecure pattern:\n// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n\nNote: Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time.",
+                "markdown": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n\n**Insecure pattern:**\n\n```java\n// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);\n```\n\n**Secure pattern:**\n\n```java\n// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n```\n\n_Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time._"
               },
               "relationships": [
                 {

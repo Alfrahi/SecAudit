@@ -81,7 +81,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
-                "text": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps."
+                "text": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.\n\nInsecure pattern:\n// A live secret key in the client grants full merchant-account access.\npaymentClient = new PaymentClient(bundledSecretKey);\n\nSecure pattern:\n// Publishable key in the app; the PaymentIntent is created server-side.\nPaymentSheet sheet = new PaymentSheet(activity, publishableKey);\nsheet.present(checkoutSession.getClientSecret());\n\nNote: Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server.",
+                "markdown": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.\n\n**Insecure pattern:**\n\n```java\n// A live secret key in the client grants full merchant-account access.\npaymentClient = new PaymentClient(bundledSecretKey);\n```\n\n**Secure pattern:**\n\n```java\n// Publishable key in the app; the PaymentIntent is created server-side.\nPaymentSheet sheet = new PaymentSheet(activity, publishableKey);\nsheet.present(checkoutSession.getClientSecret());\n```\n\n_Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server._"
               },
               "relationships": [
                 {
@@ -351,7 +352,8 @@
                 ]
               },
               "help": {
-                "text": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors."
+                "text": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.\n\nInsecure pattern:\n<network-security-config>\n    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"true\">example.net</domain>\n        <trust-anchors>\n            <certificates src=\"user\" />\n        </trust-anchors>\n    </domain-config>\n</network-security-config>\n\nSecure pattern:\n<network-security-config>\n    <base-config cleartextTrafficPermitted=\"false\">\n        <trust-anchors>\n            <certificates src=\"system\" />\n        </trust-anchors>\n    </base-config>\n</network-security-config>\n\nNote: Cleartext domains and user-installed trust anchors keep traffic interceptable despite TLS; forbid cleartext globally, trust system anchors only, and pin critical hosts where pinning is required.",
+                "markdown": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.\n\n**Insecure pattern:**\n\n```xml\n<network-security-config>\n    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"true\">example.net</domain>\n        <trust-anchors>\n            <certificates src=\"user\" />\n        </trust-anchors>\n    </domain-config>\n</network-security-config>\n```\n\n**Secure pattern:**\n\n```xml\n<network-security-config>\n    <base-config cleartextTrafficPermitted=\"false\">\n        <trust-anchors>\n            <certificates src=\"system\" />\n        </trust-anchors>\n    </base-config>\n</network-security-config>\n```\n\n_Cleartext domains and user-installed trust anchors keep traffic interceptable despite TLS; forbid cleartext globally, trust system anchors only, and pin critical hosts where pinning is required._"
               },
               "relationships": [
                 {
@@ -440,7 +442,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
-                "text": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK."
+                "text": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.\n\nInsecure pattern:\n// Code downloaded at runtime cannot be statically audited.\nDexClassLoader loader = new DexClassLoader(downloadedDexPath, optimizedDir, null, getClassLoader());\nClass<?> plugin = loader.loadClass(\"com.example.Plugin\");\n\nSecure pattern:\n// Ship reviewed code in the APK and reference it directly.\nClass<?> plugin = com.example.Plugin.class;\n\nNote: Runtime-loaded DEX code hides behaviour from static analysis and is a common hiding place for malicious payloads; remove dynamic loading unless there is a reviewed, integrity-checked reason.",
+                "markdown": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.\n\n**Insecure pattern:**\n\n```java\n// Code downloaded at runtime cannot be statically audited.\nDexClassLoader loader = new DexClassLoader(downloadedDexPath, optimizedDir, null, getClassLoader());\nClass<?> plugin = loader.loadClass(\"com.example.Plugin\");\n```\n\n**Secure pattern:**\n\n```java\n// Ship reviewed code in the APK and reference it directly.\nClass<?> plugin = com.example.Plugin.class;\n```\n\n_Runtime-loaded DEX code hides behaviour from static analysis and is a common hiding place for malicious payloads; remove dynamic loading unless there is a reviewed, integrity-checked reason._"
               },
               "relationships": [
                 {
@@ -531,7 +534,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server."
+                "text": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.\n\nInsecure pattern:\n// A baked-in session token keeps working for every install of this build.\nString bundledSession = \"header.payload.signature\";\n\nSecure pattern:\n// Fresh token from the OAuth/OIDC authorization server for this session.\nString sessionToken = authServer.exchangeCodeForToken(authorizationCode);\n\nNote: Hardcoded JWTs grant persistent session privileges to anyone extracting the APK; obtain short-lived tokens from your authorization server at runtime and rotate anything exposed.",
+                "markdown": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.\n\n**Insecure pattern:**\n\n```java\n// A baked-in session token keeps working for every install of this build.\nString bundledSession = \"header.payload.signature\";\n```\n\n**Secure pattern:**\n\n```java\n// Fresh token from the OAuth/OIDC authorization server for this session.\nString sessionToken = authServer.exchangeCodeForToken(authorizationCode);\n```\n\n_Hardcoded JWTs grant persistent session privileges to anyone extracting the APK; obtain short-lived tokens from your authorization server at runtime and rotate anything exposed._"
               },
               "relationships": [
                 {
@@ -665,7 +669,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N"
               },
               "help": {
-                "text": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https."
+                "text": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.\n\nInsecure pattern:\n// file:// content may then request any origin, exposing local files to injected script.\nwebSettings.setAllowUniversalAccessFromFileURLs(true);\n\nSecure pattern:\nwebSettings.setAllowUniversalAccessFromFileURLs(false);\n\nNote: Keep universal access from file URLs off (the default) and serve page assets over https:// (for example via WebViewAssetLoader) instead of file URLs.",
+                "markdown": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.\n\n**Insecure pattern:**\n\n```java\n// file:// content may then request any origin, exposing local files to injected script.\nwebSettings.setAllowUniversalAccessFromFileURLs(true);\n```\n\n**Secure pattern:**\n\n```java\nwebSettings.setAllowUniversalAccessFromFileURLs(false);\n```\n\n_Keep universal access from file URLs off (the default) and serve page assets over https:// (for example via WebViewAssetLoader) instead of file URLs._"
               },
               "relationships": [
                 {
@@ -848,7 +853,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage."
+                "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.\n\nInsecure pattern:\n// World-readable legacy external path: peer apps and USB hosts can read it.\nFile exported = new File(Environment.getExternalStorageDirectory(), \"exports/session.json\");\n\nSecure pattern:\n// App-scoped external directory: no permission needed, other apps cannot reach it.\nFile exported = new File(getExternalFilesDir(null), \"exports/session.json\");\n\nNote: Legacy public external storage is readable by other apps and desktop hosts; use app-private storage (or app-scoped directories for shareable files) and encrypt sensitive payloads regardless of location.",
+                "markdown": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.\n\n**Insecure pattern:**\n\n```java\n// World-readable legacy external path: peer apps and USB hosts can read it.\nFile exported = new File(Environment.getExternalStorageDirectory(), \"exports/session.json\");\n```\n\n**Secure pattern:**\n\n```java\n// App-scoped external directory: no permission needed, other apps cannot reach it.\nFile exported = new File(getExternalFilesDir(null), \"exports/session.json\");\n```\n\n_Legacy public external storage is readable by other apps and desktop hosts; use app-private storage (or app-scoped directories for shareable files) and encrypt sensitive payloads regardless of location._"
               },
               "relationships": [
                 {
@@ -939,7 +945,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N"
               },
               "help": {
-                "text": "Raise targetSdk to a current level and retire support for legacy Android versions."
+                "text": "Raise targetSdk to a current level and retire support for legacy Android versions.\n\nInsecure pattern:\n<uses-sdk android:minSdkVersion=\"21\" android:targetSdkVersion=\"28\" />\n\nSecure pattern:\n<uses-sdk android:minSdkVersion=\"24\" android:targetSdkVersion=\"35\" />\n\nNote: Legacy min/target SDK levels leave the app on old platform hardening (legacy permissions, cleartext defaults, unpatched behaviours); raise targetSdk to a current level and retire unsupported Android versions.",
+                "markdown": "Raise targetSdk to a current level and retire support for legacy Android versions.\n\n**Insecure pattern:**\n\n```xml\n<uses-sdk android:minSdkVersion=\"21\" android:targetSdkVersion=\"28\" />\n```\n\n**Secure pattern:**\n\n```xml\n<uses-sdk android:minSdkVersion=\"24\" android:targetSdkVersion=\"35\" />\n```\n\n_Legacy min/target SDK levels leave the app on old platform hardening (legacy permissions, cleartext defaults, unpatched behaviours); raise targetSdk to a current level and retire unsupported Android versions._"
               },
               "relationships": [
                 {
@@ -1024,7 +1031,8 @@
                 ]
               },
               "help": {
-                "text": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value."
+                "text": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.\n\nInsecure pattern:\n// Any credential shipped in source or the APK is public after extraction.\nstatic final String SERVICE_VALUE = \"bundled-dev-value\";\n\nSecure pattern:\n// Short-lived, user-scoped credential issued by the authenticated backend.\nString serviceValue = authenticatedSession.getServiceCredential();\n\nNote: Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.",
+                "markdown": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.\n\n**Insecure pattern:**\n\n```java\n// Any credential shipped in source or the APK is public after extraction.\nstatic final String SERVICE_VALUE = \"bundled-dev-value\";\n```\n\n**Secure pattern:**\n\n```java\n// Short-lived, user-scoped credential issued by the authenticated backend.\nString serviceValue = authenticatedSession.getServiceCredential();\n```\n\n_Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime._"
               },
               "relationships": [
                 {
@@ -1158,7 +1166,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
               },
               "help": {
-                "text": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input."
+                "text": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.\n\nInsecure pattern:\n// Caller-controlled text is interpreted by a shell.\nRuntime.getRuntime().exec(\"sh -c \" + userCommand);\n\nSecure pattern:\n// No shell: a fixed binary with an argv array and validated arguments only.\nProcess process = new ProcessBuilder(\"/system/bin/ping\", \"-c\", \"1\", validatedHost).start();\n\nNote: Command execution through Runtime.exec/ProcessBuilder with concatenated input is shell injection; avoid processes where possible, and otherwise use a fixed argv array with allow-listed arguments and no shell.",
+                "markdown": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.\n\n**Insecure pattern:**\n\n```java\n// Caller-controlled text is interpreted by a shell.\nRuntime.getRuntime().exec(\"sh -c \" + userCommand);\n```\n\n**Secure pattern:**\n\n```java\n// No shell: a fixed binary with an argv array and validated arguments only.\nProcess process = new ProcessBuilder(\"/system/bin/ping\", \"-c\", \"1\", validatedHost).start();\n```\n\n_Command execution through Runtime.exec/ProcessBuilder with concatenated input is shell injection; avoid processes where possible, and otherwise use a fixed argv array with allow-listed arguments and no shell._"
               },
               "relationships": [
                 {
@@ -1202,7 +1211,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N"
               },
               "help": {
-                "text": "Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components."
+                "text": "Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.\n\nInsecure pattern:\nString target = intent.getStringExtra(\"next_url\");\nwebView.loadUrl(target);\n\nSecure pattern:\nString target = intent.getStringExtra(\"next_url\");\nif (!trustedHosts.contains(Uri.parse(target).getHost())) {\n    return;\n}\nwebView.loadUrl(target);\n\nNote: Extras of exported components are attacker-controlled; validate the type, action, package, and every value (here the host allow-list) before acting on them.",
+                "markdown": "Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.\n\n**Insecure pattern:**\n\n```java\nString target = intent.getStringExtra(\"next_url\");\nwebView.loadUrl(target);\n```\n\n**Secure pattern:**\n\n```java\nString target = intent.getStringExtra(\"next_url\");\nif (!trustedHosts.contains(Uri.parse(target).getHost())) {\n    return;\n}\nwebView.loadUrl(target);\n```\n\n_Extras of exported components are attacker-controlled; validate the type, action, package, and every value (here the host allow-list) before acting on them._"
               },
               "relationships": [
                 {
@@ -1292,7 +1302,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Remove the custom taskAffinity (or set android:taskAffinity=\"\"), drop allowTaskReparenting and singleTask/singleInstance launch modes on sensitive activities, and set FLAG_SECURE on credential screens."
+                "text": "Remove the custom taskAffinity (or set android:taskAffinity=\"\"), drop allowTaskReparenting and singleTask/singleInstance launch modes on sensitive activities, and set FLAG_SECURE on credential screens.\n\nInsecure pattern:\n<activity\n    android:name=\".LoginActivity\"\n    android:taskAffinity=\"com.example.task\"\n    android:launchMode=\"singleTask\"\n    android:allowTaskReparenting=\"true\" />\n\nSecure pattern:\n<activity\n    android:name=\".LoginActivity\"\n    android:taskAffinity=\"\" />\n\nNote: A custom taskAffinity with singleTask/singleInstance or reparenting lets a foreign task adopt and overlay the activity (StrandHogg-style hijack); drop the custom affinity and reparenting on sensitive activities and keep FLAG_SECURE on credential screens.",
+                "markdown": "Remove the custom taskAffinity (or set android:taskAffinity=\"\"), drop allowTaskReparenting and singleTask/singleInstance launch modes on sensitive activities, and set FLAG_SECURE on credential screens.\n\n**Insecure pattern:**\n\n```xml\n<activity\n    android:name=\".LoginActivity\"\n    android:taskAffinity=\"com.example.task\"\n    android:launchMode=\"singleTask\"\n    android:allowTaskReparenting=\"true\" />\n```\n\n**Secure pattern:**\n\n```xml\n<activity\n    android:name=\".LoginActivity\"\n    android:taskAffinity=\"\" />\n```\n\n_A custom taskAffinity with singleTask/singleInstance or reparenting lets a foreign task adopt and overlay the activity (StrandHogg-style hijack); drop the custom affinity and reparenting on sensitive activities and keep FLAG_SECURE on credential screens._"
               },
               "relationships": [
                 {
@@ -1337,7 +1348,8 @@
                 "cvss-vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
               },
               "help": {
-                "text": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data."
+                "text": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.\n\nInsecure pattern:\n// Session data is broadcast to every receiver-declaring app on the device.\nIntent update = new Intent(\"com.example.SESSION\");\nupdate.putExtra(\"session_blob\", sealedSession);\nsendBroadcast(update);\n\nSecure pattern:\n// Package-scoped and permission-guarded: only this app's own receivers.\nIntent update = new Intent(\"com.example.SESSION\").setPackage(getPackageName());\nsendBroadcast(update, \"com.example.permission.INTERNAL_ONLY\");\n\nNote: Broadcasts carrying data are visible to any listening app; restrict them to this package behind a signature permission, or use an in-process flow when only this app needs the event (no-payload notifications are informational).",
+                "markdown": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.\n\n**Insecure pattern:**\n\n```java\n// Session data is broadcast to every receiver-declaring app on the device.\nIntent update = new Intent(\"com.example.SESSION\");\nupdate.putExtra(\"session_blob\", sealedSession);\nsendBroadcast(update);\n```\n\n**Secure pattern:**\n\n```java\n// Package-scoped and permission-guarded: only this app's own receivers.\nIntent update = new Intent(\"com.example.SESSION\").setPackage(getPackageName());\nsendBroadcast(update, \"com.example.permission.INTERNAL_ONLY\");\n```\n\n_Broadcasts carrying data are visible to any listening app; restrict them to this package behind a signature permission, or use an in-process flow when only this app needs the event (no-payload notifications are informational)._"
               },
               "relationships": [
                 {
@@ -1381,7 +1393,8 @@
                 "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
               },
               "help": {
-                "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations."
+                "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n\nInsecure pattern:\n// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);\n\nSecure pattern:\n// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);\n\nNote: JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.",
+                "markdown": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n\n**Insecure pattern:**\n\n```java\n// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);\n```\n\n**Secure pattern:**\n\n```java\n// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);\n```\n\n_JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation._"
               },
               "relationships": [
                 {
@@ -1423,7 +1436,8 @@
                 ]
               },
               "help": {
-                "text": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext."
+                "text": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n\nInsecure pattern:\n// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);\n\nSecure pattern:\n// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n\nNote: Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time.",
+                "markdown": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n\n**Insecure pattern:**\n\n```java\n// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);\n```\n\n**Secure pattern:**\n\n```java\n// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n```\n\n_Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time._"
               },
               "relationships": [
                 {
@@ -1466,7 +1480,8 @@
                 ]
               },
               "help": {
-                "text": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data."
+                "text": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.\n\nInsecure pattern:\nprotected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    setContentView(R.layout.payment);\n}\n\nSecure pattern:\nprotected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,\n            WindowManager.LayoutParams.FLAG_SECURE);\n    setContentView(R.layout.payment);\n}\n\nNote: Sensitive screens without FLAG_SECURE can be captured by screenshots, screen recording, and recents snapshots; set the flag on activities rendering credentials or financial data.",
+                "markdown": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.\n\n**Insecure pattern:**\n\n```java\nprotected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    setContentView(R.layout.payment);\n}\n```\n\n**Secure pattern:**\n\n```java\nprotected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,\n            WindowManager.LayoutParams.FLAG_SECURE);\n    setContentView(R.layout.payment);\n}\n```\n\n_Sensitive screens without FLAG_SECURE can be captured by screenshots, screen recording, and recents snapshots; set the flag on activities rendering credentials or financial data._"
               },
               "relationships": [
                 {
@@ -1508,7 +1523,8 @@
                 ]
               },
               "help": {
-                "text": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set."
+                "text": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.\n\nInsecure pattern:\n<network-security-config>\n    <domain-config>\n        <domain includeSubdomains=\"true\">example.net</domain>\n    </domain-config>\n</network-security-config>\n\nSecure pattern:\n<network-security-config>\n    <domain-config>\n        <domain includeSubdomains=\"true\">example.net</domain>\n        <pin-set expiration=\"2030-01-01\">\n            <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n            <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n        </pin-set>\n    </domain-config>\n</network-security-config>\n\nNote: For high-value hosts, pin public keys (with a backup pin and a maintained expiration) via a network security config pin-set or an OkHttp CertificatePinner; replace the illustrated digests with the real SPKI hashes before shipping.",
+                "markdown": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.\n\n**Insecure pattern:**\n\n```xml\n<network-security-config>\n    <domain-config>\n        <domain includeSubdomains=\"true\">example.net</domain>\n    </domain-config>\n</network-security-config>\n```\n\n**Secure pattern:**\n\n```xml\n<network-security-config>\n    <domain-config>\n        <domain includeSubdomains=\"true\">example.net</domain>\n        <pin-set expiration=\"2030-01-01\">\n            <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n            <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n        </pin-set>\n    </domain-config>\n</network-security-config>\n```\n\n_For high-value hosts, pin public keys (with a backup pin and a maintained expiration) via a network security config pin-set or an OkHttp CertificatePinner; replace the illustrated digests with the real SPKI hashes before shipping._"
               },
               "relationships": [
                 {

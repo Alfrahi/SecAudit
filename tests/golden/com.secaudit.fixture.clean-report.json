@@ -93,7 +93,7 @@
     "arbitration_section": "",
     "sbom_section": "\n## Software Bill of Materials (SBOM)\n\nSCA stage was not run; bundled library inventory not assessed.\n",
     "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression).",
-    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._\n\n### B1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Kind:** `weakness`\n- **Verification:** `static_observed`\n- **Evidence Quality:** `single_engine_static` \u2014 single static engine (static)\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n"
+    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._\n\n### B1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Kind:** `weakness`\n- **Verification:** `static_observed`\n- **Evidence Quality:** `single_engine_static` \u2014 single static engine (static)\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n\n**Remediation example (Java):** insecure vs. secure pattern. \u2014 Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time.\n\nInsecure pattern:\n```java\n// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);\n```\n\nSecure pattern:\n```java\n// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n```\n"
   },
   "findings": [
     {
@@ -712,6 +712,14 @@
       "display_path": "sec-fixture-clean.apk",
       "derivation": "original",
       "derived": []
+    }
+  },
+  "remediation_examples": {
+    "CRYPTO-NOIV": {
+      "language": "java",
+      "insecure": "// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);",
+      "secure": "// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));",
+      "note": "Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time."
     }
   }
 }

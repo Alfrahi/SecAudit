@@ -648,6 +648,15 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <li><strong>Remediation:</strong> Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.</li>
 <li><strong>Verification:</strong> Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.
+cipher.init(Cipher.ENCRYPT_MODE, key);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Fresh random IV per record, generated here and stored with the ciphertext.
+byte[] iv = new byte[16];
+new SecureRandom().nextBytes(iv);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></details>
 </div>
 </details>
 </article>

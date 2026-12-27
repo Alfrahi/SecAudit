@@ -683,6 +683,14 @@ SecretKey key = generator.generateKey();</code></pre></details>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// A live secret key in the client grants full merchant-account access.
+paymentClient = new PaymentClient(bundledSecretKey);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Publishable key in the app; the PaymentIntent is created server-side.
+PaymentSheet sheet = new PaymentSheet(activity, publishableKey);
+sheet.present(checkoutSession.getClientSecret());</code></pre></details>
 </div>
 </details>
 </article>
@@ -714,6 +722,14 @@ SecretKey key = generator.generateKey();</code></pre></details>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// A live secret key in the client grants full merchant-account access.
+paymentClient = new PaymentClient(bundledSecretKey);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Publishable key in the app; the PaymentIntent is created server-side.
+PaymentSheet sheet = new PaymentSheet(activity, publishableKey);
+sheet.present(checkoutSession.getClientSecret());</code></pre></details>
 </div>
 </details>
 </article>
@@ -975,6 +991,24 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 <li><strong>Remediation:</strong> cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.</li>
 <li><strong>Verification:</strong> decoded res/xml/network_security_config*.xml</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Cleartext domains and user-installed trust anchors keep traffic interceptable despite TLS; forbid cleartext globally, trust system anchors only, and pin critical hosts where pinning is required.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;network-security-config&gt;
+    &lt;domain-config cleartextTrafficPermitted=&quot;true&quot;&gt;
+        &lt;domain includeSubdomains=&quot;true&quot;&gt;example.net&lt;/domain&gt;
+        &lt;trust-anchors&gt;
+            &lt;certificates src=&quot;user&quot; /&gt;
+        &lt;/trust-anchors&gt;
+    &lt;/domain-config&gt;
+&lt;/network-security-config&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;network-security-config&gt;
+    &lt;base-config cleartextTrafficPermitted=&quot;false&quot;&gt;
+        &lt;trust-anchors&gt;
+            &lt;certificates src=&quot;system&quot; /&gt;
+        &lt;/trust-anchors&gt;
+    &lt;/base-config&gt;
+&lt;/network-security-config&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1043,6 +1077,14 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code><
 <li><strong>Remediation:</strong> Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.</li>
 <li><strong>Verification:</strong> List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Runtime-loaded DEX code hides behaviour from static analysis and is a common hiding place for malicious payloads; remove dynamic loading unless there is a reviewed, integrity-checked reason.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Code downloaded at runtime cannot be statically audited.
+DexClassLoader loader = new DexClassLoader(downloadedDexPath, optimizedDir, null, getClassLoader());
+Class&lt;?&gt; plugin = loader.loadClass(&quot;com.example.Plugin&quot;);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Ship reviewed code in the APK and reference it directly.
+Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1110,6 +1152,13 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code><
 <li><strong>Remediation:</strong> Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.</li>
 <li><strong>Verification:</strong> Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Hardcoded JWTs grant persistent session privileges to anyone extracting the APK; obtain short-lived tokens from your authorization server at runtime and rotate anything exposed.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// A baked-in session token keeps working for every install of this build.
+String bundledSession = &quot;header.payload.signature&quot;;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Fresh token from the OAuth/OIDC authorization server for this session.
+String sessionToken = authServer.exchangeCodeForToken(authorizationCode);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1236,6 +1285,12 @@ webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code><
 <li><strong>Remediation:</strong> Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.</li>
 <li><strong>Verification:</strong> Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Keep universal access from file URLs off (the default) and serve page assets over https:// (for example via WebViewAssetLoader) instead of file URLs.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// file:// content may then request any origin, exposing local files to injected script.
+webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>webSettings.setAllowUniversalAccessFromFileURLs(false);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1449,6 +1504,13 @@ webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code><
 <li><strong>Remediation:</strong> Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.</li>
 <li><strong>Verification:</strong> Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Legacy public external storage is readable by other apps and desktop hosts; use app-private storage (or app-scoped directories for shareable files) and encrypt sensitive payloads regardless of location.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// World-readable legacy external path: peer apps and USB hosts can read it.
+File exported = new File(Environment.getExternalStorageDirectory(), &quot;exports/session.json&quot;);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// App-scoped external directory: no permission needed, other apps cannot reach it.
+File exported = new File(getExternalFilesDir(null), &quot;exports/session.json&quot;);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1521,6 +1583,11 @@ prefs.edit().putString(KEY_SESSION_STATE,
 <li><strong>Remediation:</strong> Raise targetSdk to a current level and retire support for legacy Android versions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml uses-sdk.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">Legacy min/target SDK levels leave the app on old platform hardening (legacy permissions, cleartext defaults, unpatched behaviours); raise targetSdk to a current level and retire unsupported Android versions.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;uses-sdk android:minSdkVersion=&quot;21&quot; android:targetSdkVersion=&quot;28&quot; /&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;uses-sdk android:minSdkVersion=&quot;24&quot; android:targetSdkVersion=&quot;35&quot; /&gt;</code></pre></details>
 </div>
 </details>
 </article>
@@ -1551,6 +1618,14 @@ prefs.edit().putString(KEY_SESSION_STATE,
 <li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
 <li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Scripting enabled for arbitrary remote content, with no compensating controls.
+webSettings.setJavaScriptEnabled(true);
+webView.loadUrl(remotePageUrl);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// JavaScript stays off unless bundled first-party content truly requires it.
+webSettings.setJavaScriptEnabled(false);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1730,6 +1805,13 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 <li><strong>Remediation:</strong> Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.</li>
 <li><strong>Verification:</strong> Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Command execution through Runtime.exec/ProcessBuilder with concatenated input is shell injection; avoid processes where possible, and otherwise use a fixed argv array with allow-listed arguments and no shell.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Caller-controlled text is interpreted by a shell.
+Runtime.getRuntime().exec(&quot;sh -c &quot; + userCommand);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// No shell: a fixed binary with an argv array and validated arguments only.
+Process process = new ProcessBuilder(&quot;/system/bin/ping&quot;, &quot;-c&quot;, &quot;1&quot;, validatedHost).start();</code></pre></details>
 </div>
 </details>
 </article>
@@ -1763,6 +1845,13 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 <li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Any credential shipped in source or the APK is public after extraction.
+static final String SERVICE_VALUE = &quot;bundled-dev-value&quot;;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Short-lived, user-scoped credential issued by the authenticated backend.
+String serviceValue = authenticatedSession.getServiceCredential();</code></pre></details>
 </div>
 </details>
 </article>
@@ -1794,6 +1883,16 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 <li><strong>Remediation:</strong> Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.</li>
 <li><strong>Verification:</strong> Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Extras of exported components are attacker-controlled; validate the type, action, package, and every value (here the host allow-list) before acting on them.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>String target = intent.getStringExtra(&quot;next_url&quot;);
+webView.loadUrl(target);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>String target = intent.getStringExtra(&quot;next_url&quot;);
+if (!trustedHosts.contains(Uri.parse(target).getHost())) {
+    return;
+}
+webView.loadUrl(target);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1865,6 +1964,16 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 <li><strong>Remediation:</strong> Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.</li>
 <li><strong>Verification:</strong> List sendBroadcast* call sites and confirm receiver permissions/scope.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Broadcasts carrying data are visible to any listening app; restrict them to this package behind a signature permission, or use an in-process flow when only this app needs the event (no-payload notifications are informational).</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Session data is broadcast to every receiver-declaring app on the device.
+Intent update = new Intent(&quot;com.example.SESSION&quot;);
+update.putExtra(&quot;session_blob&quot;, sealedSession);
+sendBroadcast(update);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// Package-scoped and permission-guarded: only this app&#x27;s own receivers.
+Intent update = new Intent(&quot;com.example.SESSION&quot;).setPackage(getPackageName());
+sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code></pre></details>
 </div>
 </details>
 </article>
@@ -1891,6 +2000,19 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 <li><strong>Remediation:</strong> Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.</li>
 <li><strong>Verification:</strong> Absence of FLAG_SECURE in decompiled sources.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">Sensitive screens without FLAG_SECURE can be captured by screenshots, screen recording, and recents snapshots; set the flag on activities rendering credentials or financial data.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    setContentView(R.layout.payment);
+}</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE);
+    setContentView(R.layout.payment);
+}</code></pre></details>
 </div>
 </details>
 </article>
@@ -1917,6 +2039,23 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 <li><strong>Remediation:</strong> Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.</li>
 <li><strong>Verification:</strong> Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.</li>
 </ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (XML)</summary><p class="remex-note">For high-value hosts, pin public keys (with a backup pin and a maintained expiration) via a network security config pin-set or an OkHttp CertificatePinner; replace the illustrated digests with the real SPKI hashes before shipping.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>&lt;network-security-config&gt;
+    &lt;domain-config&gt;
+        &lt;domain includeSubdomains=&quot;true&quot;&gt;example.net&lt;/domain&gt;
+    &lt;/domain-config&gt;
+&lt;/network-security-config&gt;</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>&lt;network-security-config&gt;
+    &lt;domain-config&gt;
+        &lt;domain includeSubdomains=&quot;true&quot;&gt;example.net&lt;/domain&gt;
+        &lt;pin-set expiration=&quot;2030-01-01&quot;&gt;
+            &lt;pin digest=&quot;SHA-256&quot;&gt;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=&lt;/pin&gt;
+            &lt;pin digest=&quot;SHA-256&quot;&gt;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=&lt;/pin&gt;
+        &lt;/pin-set&gt;
+    &lt;/domain-config&gt;
+&lt;/network-security-config&gt;</code></pre></details>
 </div>
 </details>
 </article>

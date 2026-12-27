@@ -222,3 +222,19 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time.
+
+Insecure pattern:
+```java
+// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.
+cipher.init(Cipher.ENCRYPT_MODE, key);
+```
+
+Secure pattern:
+```java
+// Fresh random IV per record, generated here and stored with the ciphertext.
+byte[] iv = new byte[16];
+new SecureRandom().nextBytes(iv);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
+```
+

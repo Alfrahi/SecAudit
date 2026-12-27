@@ -253,8 +253,67 @@ class TestDefectDojoPayload(unittest.TestCase):
 
     def test_mitigation_and_impact_fallbacks(self):
         record = self._payload(_finding(remediation="", impact=""))["findings"][0]
-        self.assertEqual(record["mitigation"], "No remediation guidance recorded for this rule.")
+        # No recorded remediation: the mitigation is composed from the
+        # finding's own description and verification prose.
+        self.assertEqual(
+            record["mitigation"],
+            "Remediate the observed weakness: A symmetric cipher uses the ECB operating mode.\n\n"
+            "Verify the fix: Confirm the cipher parameters at runtime.")
         self.assertEqual(record["impact"], "See description for the observed weakness.")
+
+    def test_mitigation_composed_for_metaless_plugin_family(self):
+        record = self._payload(_finding(
+            rule_id="RIZIN-DYNAMIC-RESOLVE",
+            remediation="",
+            description="Native library resolves symbols dynamically at runtime.",
+            impact="Imported behaviour is hidden from static review.",
+            verify="Re-scan the rebuilt library and confirm the dynamic resolution is gone.",
+        ))["findings"][0]
+        self.assertNotEqual(
+            record["mitigation"], "No remediation guidance recorded for this rule.")
+        self.assertIn("Remediate the observed weakness: Native library resolves symbols dynamically at runtime.",
+                      record["mitigation"])
+        self.assertIn("Imported behaviour is hidden from static review.", record["mitigation"])
+        self.assertIn("Verify the fix: Re-scan the rebuilt library and confirm the dynamic resolution is gone.",
+                      record["mitigation"])
+
+    def test_mitigation_placeholder_only_without_any_prose(self):
+        record = self._payload(_finding(
+            rule_id="RIZIN-DYNAMIC-RESOLVE", remediation="", description="",
+            snippet="", title="", impact="", verify=""))["findings"][0]
+        self.assertEqual(record["mitigation"], "No remediation guidance recorded for this rule.")
+
+    def test_meta_bearing_rules_carry_remediation_after_loader_backfill(self):
+        """Regression pin: loader-backfilled rules never export the placeholder.
+
+        The report loader backfills directive remediation from the rule
+        tables for every meta-bearing rule id, so a DefectDojo payload
+        built from a loaded finding must carry that remediation — the
+        placeholder (and the composed fallback) is reachable only for
+        meta-less families.
+        """
+        from lib import report_load as RL
+        from lib import rules_code as RC
+        from lib import rules_manifest as RM
+        from lib import static_crossplatform as SX
+        from lib.ios import rules_ios as IR
+
+        universe = (
+            {r["id"] for r in RC.RULES}
+            | {r["id"] for r in RC.NATIVE_RULES if isinstance(r, dict) and r.get("id")}
+            | {r["id"] for r in RC.SMALI_RULES}
+            | set(RM.MANIFEST_RULES)
+            | set(IR.IOS_RULE_META)
+            | set(SX.CROSSPLATFORM_RULE_META)
+            | set(RC.RULE_META)
+        )
+        placeholder = "No remediation guidance recorded for this rule."
+        for rid in sorted(universe):
+            finding = {"rule_id": rid, "title": rid}
+            RL._backfill_metadata(finding)
+            record = defectdojo.build_payload([finding], _META)["findings"][0]
+            self.assertTrue(record["mitigation"].strip(), rid)
+            self.assertNotEqual(record["mitigation"], placeholder, rid)
 
     def test_unknown_severity_reported_as_medium_with_note(self):
         record = self._payload(_finding(severity="catastrophic"))["findings"][0]

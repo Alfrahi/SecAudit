@@ -3192,7 +3192,12 @@ markers, never silent slices. A CVSS v4 vector is kept out of DefectDojo's
 `cvssv3`-typed fields (the score stays in the description metadata instead),
 Jira priority escalates on the CVSS base score but never de-escalates the
 severity-derived priority, and an unrecognized severity is reported as Medium
-with a note rather than a quiet demotion. A payload that cannot be written
+with a note rather than a quiet demotion. A DefectDojo `mitigation` carries
+the finding's recorded remediation (the report loader backfills directive
+remediation for every meta-bearing rule); for meta-less plugin-local
+families it is composed from the finding's own description, impact, and
+verification prose, and the bare placeholder appears only when a finding
+carries no prose at all. A payload that cannot be written
 fails the run (exit 1, "tracker export incomplete") unless a strictly worse
 gate exit (3/4) already applies.
 
@@ -3215,6 +3220,16 @@ and the JSON report carries a top-level `remediation_examples` map keyed by
 rule ID covering every rule the document reports (findings, leads,
 suppressions, and the `positives`/`sdk_findings`/`refuted_findings` buckets),
 omitted entirely when no entry matches so the finding-v1 schema is untouched.
+Every registered rule is accounted for exactly once: covered by a catalog
+example, recorded as a positive control, or listed with a category and
+reason in the adjacent exclusions manifest
+(`audit/lib/catalog/remediation_exclusions.json`) — informational
+presence/inventory markers, dynamic-collector observations, native-library
+and build-pipeline properties, composite chain correlations,
+cross-platform bundle findings in languages the catalog does not carry, and
+plugin triage markers. The catalog coverage test enforces that accounting,
+so a newly registered rule cannot silently ship without either an example
+or a recorded reason.
 
 **One population, built once.** Every format (Markdown, JSON, SARIF, HTML, the
 SUMMARY row, and the compare/history consumers) is rendered from one immutable
@@ -4476,7 +4491,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3523 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3527 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

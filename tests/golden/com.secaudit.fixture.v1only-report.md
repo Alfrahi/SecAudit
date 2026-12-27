@@ -242,6 +242,21 @@ SecretKey key = generator.generateKey();
 public static final String API_SECRET_TOKEN = "[REDACTED]";
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server.
+
+Insecure pattern:
+```java
+// A live secret key in the client grants full merchant-account access.
+paymentClient = new PaymentClient(bundledSecretKey);
+```
+
+Secure pattern:
+```java
+// Publishable key in the app; the PaymentIntent is created server-side.
+PaymentSheet sheet = new PaymentSheet(activity, publishableKey);
+sheet.present(checkoutSession.getClientSecret());
+```
+
 ### 3. Hardcoded Stripe live secret key
 
 - **ID:** SECRET-STRIPE-KEY
@@ -260,6 +275,21 @@ public static final String API_SECRET_TOKEN = "[REDACTED]";
 - **Verification:** Confirm no sk_live_* tokens exist in decompiled code.
 ```text
 <string name="api_key">[REDACTED]</string>
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server.
+
+Insecure pattern:
+```java
+// A live secret key in the client grants full merchant-account access.
+paymentClient = new PaymentClient(bundledSecretKey);
+```
+
+Secure pattern:
+```java
+// Publishable key in the app; the PaymentIntent is created server-side.
+PaymentSheet sheet = new PaymentSheet(activity, publishableKey);
+sheet.present(checkoutSession.getClientSecret());
 ```
 
 ### 4. TLS trust manager accepts any certificate
@@ -497,6 +527,31 @@ Secure pattern:
 - **Remediation:** cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.
 - **Verification:** decoded res/xml/network_security_config*.xml
 
+**Remediation example (XML):** insecure vs. secure pattern. — Cleartext domains and user-installed trust anchors keep traffic interceptable despite TLS; forbid cleartext globally, trust system anchors only, and pin critical hosts where pinning is required.
+
+Insecure pattern:
+```xml
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">example.net</domain>
+        <trust-anchors>
+            <certificates src="user" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
+```
+
+Secure pattern:
+```xml
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+```
+
 ### 11. Weak cipher mode (ECB / no IV)
 
 - **ID:** CRYPTO-ECB
@@ -556,6 +611,21 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
 - **Verification:** List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.
 ```text
 import dalvik.system.DexClassLoader;
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Runtime-loaded DEX code hides behaviour from static analysis and is a common hiding place for malicious payloads; remove dynamic loading unless there is a reviewed, integrity-checked reason.
+
+Insecure pattern:
+```java
+// Code downloaded at runtime cannot be statically audited.
+DexClassLoader loader = new DexClassLoader(downloadedDexPath, optimizedDir, null, getClassLoader());
+Class<?> plugin = loader.loadClass("com.example.Plugin");
+```
+
+Secure pattern:
+```java
+// Ship reviewed code in the APK and reference it directly.
+Class<?> plugin = com.example.Plugin.class;
 ```
 
 ### 13. Cleartext HTTP endpoint in Kotlin coroutine / suspending call
@@ -652,6 +722,20 @@ HttpURLConnection conn = (HttpURLConnection) new URL(
 - **Verification:** Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.
 ```text
 public static final String AUTH_TOKEN = "[REDACTED]";
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Hardcoded JWTs grant persistent session privileges to anyone extracting the APK; obtain short-lived tokens from your authorization server at runtime and rotate anything exposed.
+
+Insecure pattern:
+```java
+// A baked-in session token keeps working for every install of this build.
+String bundledSession = "header.payload.signature";
+```
+
+Secure pattern:
+```java
+// Fresh token from the OAuth/OIDC authorization server for this session.
+String sessionToken = authServer.exchangeCodeForToken(authorizationCode);
 ```
 
 ### 16. WebView file/universal access from file URLs enabled
@@ -798,6 +882,19 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 - **Trust Boundary:** `unverified_origin` — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin
 ```text
 settings.setAllowUniversalAccessFromFileURLs(true);
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Keep universal access from file URLs off (the default) and serve page assets over https:// (for example via WebViewAssetLoader) instead of file URLs.
+
+Insecure pattern:
+```java
+// file:// content may then request any origin, exposing local files to injected script.
+webSettings.setAllowUniversalAccessFromFileURLs(true);
+```
+
+Secure pattern:
+```java
+webSettings.setAllowUniversalAccessFromFileURLs(false);
 ```
 
 ### 20. android:allowBackup=true (data extractable via backup transport)
@@ -1041,6 +1138,20 @@ http://192.168.1.50:8080/data
 new FileOutputStream("/sdcard/audit_dump.txt").write(str.getBytes());
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Legacy public external storage is readable by other apps and desktop hosts; use app-private storage (or app-scoped directories for shareable files) and encrypt sensitive payloads regardless of location.
+
+Insecure pattern:
+```java
+// World-readable legacy external path: peer apps and USB hosts can read it.
+File exported = new File(Environment.getExternalStorageDirectory(), "exports/session.json");
+```
+
+Secure pattern:
+```java
+// App-scoped external directory: no permission needed, other apps cannot reach it.
+File exported = new File(getExternalFilesDir(null), "exports/session.json");
+```
+
 ### 28. Sensitive value written to SharedPreferences, DataStore, or private file without encryption
 
 - **ID:** STORE-PLAINTEXT
@@ -1099,6 +1210,18 @@ prefs.edit().putString(KEY_SESSION_STATE,
 - **Impact:** Legacy permission model, cleartext defaults, and unpatched platform behaviors.
 - **Remediation:** Raise targetSdk to a current level and retire support for legacy Android versions.
 - **Verification:** Decoded AndroidManifest.xml uses-sdk.
+
+**Remediation example (XML):** insecure vs. secure pattern. — Legacy min/target SDK levels leave the app on old platform hardening (legacy permissions, cleartext defaults, unpatched behaviours); raise targetSdk to a current level and retire unsupported Android versions.
+
+Insecure pattern:
+```xml
+<uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28" />
+```
+
+Secure pattern:
+```xml
+<uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
+```
 
 ### 30. Exported component inventory
 
@@ -1222,6 +1345,20 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 public static final String API_SECRET_TOKEN = "[REDACTED]";
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.
+
+Insecure pattern:
+```java
+// Any credential shipped in source or the APK is public after extraction.
+static final String SERVICE_VALUE = "bundled-dev-value";
+```
+
+Secure pattern:
+```java
+// Short-lived, user-scoped credential issued by the authenticated backend.
+String serviceValue = authenticatedSession.getServiceCredential();
+```
+
 ### B2. Key material stored outside Android Keystore
 
 - **ID:** CRYPTO-KEYSTORE
@@ -1324,6 +1461,20 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
 Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Command execution through Runtime.exec/ProcessBuilder with concatenated input is shell injection; avoid processes where possible, and otherwise use a fixed argv array with allow-listed arguments and no shell.
+
+Insecure pattern:
+```java
+// Caller-controlled text is interpreted by a shell.
+Runtime.getRuntime().exec("sh -c " + userCommand);
+```
+
+Secure pattern:
+```java
+// No shell: a fixed binary with an argv array and validated arguments only.
+Process process = new ProcessBuilder("/system/bin/ping", "-c", "1", validatedHost).start();
+```
+
 ### B5. Hardcoded credential-shaped literal
 
 - **ID:** SECRET-ASSIGN
@@ -1342,6 +1493,20 @@ Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 - **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.
 ```text
 "client_secret": "[REDACTED]"
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.
+
+Insecure pattern:
+```java
+// Any credential shipped in source or the APK is public after extraction.
+static final String SERVICE_VALUE = "bundled-dev-value";
+```
+
+Secure pattern:
+```java
+// Short-lived, user-scoped credential issued by the authenticated backend.
+String serviceValue = authenticatedSession.getServiceCredential();
 ```
 
 ### B6. Hardcoded credential in Kotlin companion object
@@ -1364,6 +1529,20 @@ Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
 - **Verification:** Inspect companion objects in Kotlin source files to ensure no API keys or secrets are embedded.
 ```text
 public final class KotlinSample {
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.
+
+Insecure pattern:
+```java
+// Any credential shipped in source or the APK is public after extraction.
+static final String SERVICE_VALUE = "bundled-dev-value";
+```
+
+Secure pattern:
+```java
+// Short-lived, user-scoped credential issued by the authenticated backend.
+String serviceValue = authenticatedSession.getServiceCredential();
 ```
 
 ### B7. Hardcoded initialization vector in Kotlin (byteArrayOf)
@@ -1428,6 +1607,23 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
 - **Verification:** Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.
 ```text
 String stringExtra = intent.getStringExtra("callback");
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — Extras of exported components are attacker-controlled; validate the type, action, package, and every value (here the host allow-list) before acting on them.
+
+Insecure pattern:
+```java
+String target = intent.getStringExtra("next_url");
+webView.loadUrl(target);
+```
+
+Secure pattern:
+```java
+String target = intent.getStringExtra("next_url");
+if (!trustedHosts.contains(Uri.parse(target).getHost())) {
+    return;
+}
+webView.loadUrl(target);
 ```
 
 ### B9. Possibly sensitive data written to logcat
@@ -1574,6 +1770,23 @@ DES_ecb_encrypt
 context.sendBroadcast(intent);
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Broadcasts carrying data are visible to any listening app; restrict them to this package behind a signature permission, or use an in-process flow when only this app needs the event (no-payload notifications are informational).
+
+Insecure pattern:
+```java
+// Session data is broadcast to every receiver-declaring app on the device.
+Intent update = new Intent("com.example.SESSION");
+update.putExtra("session_blob", sealedSession);
+sendBroadcast(update);
+```
+
+Secure pattern:
+```java
+// Package-scoped and permission-guarded: only this app's own receivers.
+Intent update = new Intent("com.example.SESSION").setPackage(getPackageName());
+sendBroadcast(update, "com.example.permission.INTERNAL_ONLY");
+```
+
 ### B15. JavaScript enabled in WebView
 
 - **ID:** WEB-JS-ENABLED
@@ -1594,6 +1807,21 @@ context.sendBroadcast(intent);
 - **Trust Boundary:** `unverified_origin` — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin
 ```text
 settings.setJavaScriptEnabled(true);
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.
+
+Insecure pattern:
+```java
+// Scripting enabled for arbitrary remote content, with no compensating controls.
+webSettings.setJavaScriptEnabled(true);
+webView.loadUrl(remotePageUrl);
+```
+
+Secure pattern:
+```java
+// JavaScript stays off unless bundled first-party content truly requires it.
+webSettings.setJavaScriptEnabled(false);
 ```
 
 ### B16. Symmetric cipher used without an IV
@@ -1618,6 +1846,22 @@ settings.setJavaScriptEnabled(true);
 Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
 ```
 
+**Remediation example (Java):** insecure vs. secure pattern. — Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time.
+
+Insecure pattern:
+```java
+// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.
+cipher.init(Cipher.ENCRYPT_MODE, key);
+```
+
+Secure pattern:
+```java
+// Fresh random IV per record, generated here and stored with the ciphertext.
+byte[] iv = new byte[16];
+new SecureRandom().nextBytes(iv);
+cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));
+```
+
 ### B17. No FLAG_SECURE protection on activity
 
 - **ID:** MANIFEST-FLAG-SECURE
@@ -1636,6 +1880,26 @@ Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
 - **Remediation:** Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.
 - **Verification:** Absence of FLAG_SECURE in decompiled sources.
 
+**Remediation example (Java):** insecure vs. secure pattern. — Sensitive screens without FLAG_SECURE can be captured by screenshots, screen recording, and recents snapshots; set the flag on activities rendering credentials or financial data.
+
+Insecure pattern:
+```java
+protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    setContentView(R.layout.payment);
+}
+```
+
+Secure pattern:
+```java
+protected void onCreate(Bundle savedInstanceState) {
+    super.onCreate(savedInstanceState);
+    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE);
+    setContentView(R.layout.payment);
+}
+```
+
 ### B18. No certificate pinning declared
 
 - **ID:** MANIFEST-NO-PINNING
@@ -1653,4 +1917,28 @@ Cipher cipher = Cipher.getInstance("AES/CBC/PKCS5Padding");
 - **Impact:** TLS interception with any CA cert would succeed where the client trusts it.
 - **Remediation:** Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.
 - **Verification:** Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.
+
+**Remediation example (XML):** insecure vs. secure pattern. — For high-value hosts, pin public keys (with a backup pin and a maintained expiration) via a network security config pin-set or an OkHttp CertificatePinner; replace the illustrated digests with the real SPKI hashes before shipping.
+
+Insecure pattern:
+```xml
+<network-security-config>
+    <domain-config>
+        <domain includeSubdomains="true">example.net</domain>
+    </domain-config>
+</network-security-config>
+```
+
+Secure pattern:
+```xml
+<network-security-config>
+    <domain-config>
+        <domain includeSubdomains="true">example.net</domain>
+        <pin-set expiration="2030-01-01">
+            <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>
+            <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>
+        </pin-set>
+    </domain-config>
+</network-security-config>
+```
 

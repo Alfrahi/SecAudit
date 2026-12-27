@@ -306,6 +306,588 @@
       "insecure": "// Written verbatim to the unified system log.\nNSLog(\"Auth response: %@\", responseObject)",
       "secure": "// Logger applies privacy redaction by default; opt fields in explicitly.\nLogger(subsystem: bundleId, category: \"network\")\n    .info(\"Response received: \\(byteCount, privacy: .public) bytes\")",
       "note": "NSLog writes payloads verbatim to the unified log; os_log/Logger redact by default, so log lengths and statuses, never payload contents."
+    },
+    "CRYPTO-NOIV": {
+      "language": "java",
+      "insecure": "// No IV supplied at init time: the IV is implicit and cannot be reproduced to decrypt.\ncipher.init(Cipher.ENCRYPT_MODE, key);",
+      "secure": "// Fresh random IV per record, generated here and stored with the ciphertext.\nbyte[] iv = new byte[16];\nnew SecureRandom().nextBytes(iv);\ncipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));",
+      "note": "Every CBC/CTR/GCM encryption needs a fresh, unpredictable IV generated at encryption time and stored (publicly) with the ciphertext; an IV that is never supplied cannot be reproduced at decryption time."
+    },
+    "CRYPTO-SIGNATURE-WEAK": {
+      "language": "java",
+      "insecure": "Signature signature = Signature.getInstance(\"MD5withRSA\");\nsignature.initVerify(publicKey);\nsignature.update(data);\nboolean ignored = signature.verify(signatureBytes);",
+      "secure": "Signature signature = Signature.getInstance(\"SHA256withRSA\");\nsignature.initVerify(publicKey);\nsignature.update(data);\nif (!signature.verify(signatureBytes)) {\n    throw new SecurityException(\"signature rejected\");\n}",
+      "note": "MD5/SHA-1 signature algorithms are collision-broken, and ignoring the verify() return value accepts forged signatures; use SHA-256+ and fail closed when verify() returns false."
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "language": "java",
+      "insecure": "ECGenParameterSpec curve = new ECGenParameterSpec(\"secp192r1\");",
+      "secure": "ECGenParameterSpec curve = new ECGenParameterSpec(\"secp256r1\");",
+      "note": "Elliptic curves below 224 bits offer less than 112-bit security; secp256r1 (P-256) or stronger is the minimum for new key pairs."
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "language": "java",
+      "insecure": "KeyPairGenerator generator = KeyPairGenerator.getInstance(\"RSA\");\ngenerator.initialize(1024);",
+      "secure": "KeyPairGenerator generator = KeyPairGenerator.getInstance(\"RSA\");\ngenerator.initialize(3072);",
+      "note": "RSA keys below 2048 bits are factorable with practical resources; generate at least 2048 bits, 3072 bits preferred, or use EC P-256."
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "language": "java",
+      "insecure": "// A fixed challenge proves nothing about this session: anyone can replay it.\nKeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(\"attested_key\", purpose)\n        .setAttestationChallenge(\"fixed-challenge\".getBytes(StandardCharsets.UTF_8))\n        .build();",
+      "secure": "// Fresh nonce fetched from the server over the authenticated channel for this ceremony.\nbyte[] challenge = attestationServer.issueChallenge(authenticatedSession);\nKeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(\"attested_key\", purpose)\n        .setAttestationChallenge(challenge)\n        .build();",
+      "note": "Key attestation must bind the key to a fresh, server-generated random challenge obtained over the authenticated channel; a static, missing, or client-chosen challenge lets an attacker replay an old attestation for a different key or session."
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "language": "java",
+      "insecure": "KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(\"session_key\", purpose)\n        .setUserAuthenticationRequired(true)\n        .setInvalidatedByBiometricEnrollment(false)\n        .build();",
+      "secure": "KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(\"session_key\", purpose)\n        .setUserAuthenticationRequired(true)\n        .setInvalidatedByBiometricEnrollment(true)\n        .build();",
+      "note": "Disabling biometric-enrollment invalidation means a fingerprint enrolled later can unlock keys created before it existed; leave invalidation on (the default) so new enrollments force re-authentication setup."
+    },
+    "CRYPTO-KEY-PROTECTION": {
+      "language": "java",
+      "insecure": "// Imported key material is usable by any code running as the app.\nKeyProtection protection = new KeyProtection.Builder(\n        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT).build();",
+      "secure": "// The imported key is released only shortly after user authentication.\nKeyProtection protection = new KeyProtection.Builder(\n        KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)\n        .setUserAuthenticationRequired(true)\n        .build();",
+      "note": "An imported KeyProtection key without a user-authentication binding can be used silently by any code in the app; bind sensitive imported keys to authentication."
+    },
+    "AUTH-AUTOFILL-BLOCKED": {
+      "language": "java",
+      "insecure": "// Credential managers cannot fill this reusable username or password field.\nusernameField.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);",
+      "secure": "usernameField.setAutofillHints(View.AUTOFILL_HINT_USERNAME);\npasswordField.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);",
+      "note": "Blocking autofill on persistent credential fields pushes users toward weak, reused passwords; declare username/password autofill hints instead (transient OTP/PIN fields are the exception)."
+    },
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "language": "java",
+      "insecure": "// PIN, pattern, or password can substitute for the biometric on sensitive flows.\nBiometricPrompt.PromptInfo prompt = new BiometricPrompt.PromptInfo.Builder()\n        .setAllowedAuthenticators(\n                BiometricManager.Authenticators.BIOMETRIC_WEAK\n                        | BiometricManager.Authenticators.DEVICE_CREDENTIAL)\n        .build();",
+      "secure": "// Sensitive operations require a strong biometric, bound into a CryptoObject.\nBiometricPrompt.PromptInfo prompt = new BiometricPrompt.PromptInfo.Builder()\n        .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)\n        .build();",
+      "note": "Allowing device-credential fallback downgrades a biometric gate to whatever PIN or pattern the device has; sensitive operations should require BIOMETRIC_STRONG with a cryptographic release."
+    },
+    "NET-SSLSOCKET-NO-HOSTNAME": {
+      "language": "java",
+      "insecure": "SSLSocket socket = (SSLSocket) factory.createSocket(host, 443);\nsocket.startHandshake(); // the peer certificate identity is never checked",
+      "secure": "SSLSocket socket = (SSLSocket) factory.createSocket(host, 443);\nSSLParameters params = socket.getSSLParameters();\nparams.setEndpointIdentificationAlgorithm(\"HTTPS\");\nsocket.setSSLParameters(params);\nsocket.startHandshake();",
+      "note": "A raw SSLSocket handshake proves only that the peer holds some valid certificate, not one for this host; enable HTTPS endpoint identification (or verify the hostname explicitly) before sending data."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "language": "java",
+      "insecure": "// NULL/EXPORT/RC4/DES and anonymous suites offer no usable confidentiality.\nsocket.setEnabledCipherSuites(new String[]{\"TLS_RSA_WITH_RC4_128_SHA\"});",
+      "secure": "socket.setEnabledCipherSuites(new String[]{\"TLS_AES_256_GCM_SHA384\"});",
+      "note": "Restrict enabled suites to modern AEAD suites (TLS 1.3 suites, or TLS 1.2 ECDHE with AES-GCM/ChaCha20-Poly1305) and never enable NULL, EXPORT, RC4, DES/3DES, or anonymous suites."
+    },
+    "PLAT-ENCRYPTED-SP": {
+      "language": "java",
+      "insecure": "// androidx.security EncryptedSharedPreferences/MasterKey is deprecated upstream.\nEncryptedSharedPreferences prefs = EncryptedSharedPreferences.create(\n        context, \"state\", masterKey,\n        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,\n        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);",
+      "secure": "// Jetpack DataStore payload sealed with a Keystore-backed Tink AEAD.\nbyte[] sealed = aead.encrypt(plaintext, associatedData);\ndataStore.save(sealed);",
+      "note": "EncryptedSharedPreferences from androidx.security is deprecated and unmaintained; migrate stored values to DataStore sealed with Tink AEAD keys held in AndroidKeyStore."
+    },
+    "PLAT-KEYBOARD-CACHE": {
+      "language": "java",
+      "insecure": "// Sensitive PIN entry is learned by the IME dictionary and offered as suggestions.\npinField.setInputType(InputType.TYPE_CLASS_TEXT);",
+      "secure": "pinField.setInputType(InputType.TYPE_CLASS_NUMBER\n        | InputType.TYPE_NUMBER_VARIATION_PASSWORD\n        | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);",
+      "note": "Password/PIN fields need a password input variation or NO_SUGGESTIONS so the keyboard does not learn and suggest credential material."
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "language": "java",
+      "insecure": "// Sensitive content is fully previewed on the lock screen.\nNotification notification = new NotificationCompat.Builder(context, \"alerts\")\n        .setContentTitle(\"Balance update\")\n        .setContentText(fullAccountSummary)\n        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)\n        .build();",
+      "secure": "// Redacted lock-screen text; details are shown only after unlock, in the app.\nNotification notification = new NotificationCompat.Builder(context, \"alerts\")\n        .setContentTitle(\"Account update\")\n        .setContentText(\"Open the app to view details\")\n        .setVisibility(NotificationCompat.VISIBILITY_SECRET)\n        .build();",
+      "note": "Notifications carrying balances, OTPs, or tokens must use VISIBILITY_PRIVATE or VISIBILITY_SECRET and keep sensitive text out of the lock-screen preview."
+    },
+    "PLAT-OVERLAY-WINDOW": {
+      "language": "java",
+      "insecure": "WindowManager.LayoutParams params =\n        new WindowManager.LayoutParams(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY);\nwindowManager.addView(overlay, params);",
+      "secure": "// Draw inside the app window instead of a system overlay window.\ncontainer.addView(inAppPanel);",
+      "note": "System overlay windows require SYSTEM_ALERT_WINDOW and can obscure other apps (including credential screens); in-app UI cannot cover other apps, and any genuinely required overlay must be non-interactive with obscured-touch filtering."
+    },
+    "PLAT-SCREEN-CAPTURE-DISABLED": {
+      "language": "java",
+      "insecure": "// Sensitive screens lose screenshot and recents-snapshot protection.\ngetWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);",
+      "secure": "getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,\n        WindowManager.LayoutParams.FLAG_SECURE);",
+      "note": "Clearing FLAG_SECURE (or enabling recents screenshots / insecure surfaces) on credential or financial screens makes them capturable; keep the flag set on sensitive windows."
+    },
+    "PLAT-TAPJACKING-DISABLED": {
+      "language": "java",
+      "insecure": "sensitiveButton.setFilterTouchesWhenObscured(false);",
+      "secure": "sensitiveButton.setFilterTouchesWhenObscured(true);",
+      "note": "Disabled obscured-touch filtering lets an overlay intercept taps meant for the visible control; enable filtering on sensitive views (and reject touches while the window is obscured)."
+    },
+    "CODE-DESERIALIZE": {
+      "language": "java",
+      "insecure": "// Attacker-supplied bytes reach Java native deserialization: gadget-chain RCE.\nObject value = new ObjectInputStream(untrustedBytes).readObject();",
+      "secure": "// Parse a data-only format and validate its schema before use.\nOrder accepted = orderParser.parseAndValidate(untrustedBytes);",
+      "note": "Java native serialization of untrusted bytes enables gadget-chain remote code execution; prefer a data format such as JSON with schema validation, or an allow-listing ObjectInputFilter if serialization is unavoidable."
+    },
+    "CODE-STRICTMODE-LEAK": {
+      "language": "java",
+      "insecure": "// Diagnostics (paths, cursors, stack traces) are logged in release builds too.\nStrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder()\n        .detectAll().penaltyLog().build());",
+      "secure": "if (BuildConfig.DEBUG) {\n    StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder()\n            .detectAll().penaltyLog().build());\n}",
+      "note": "StrictMode penalty logging left active outside a debug guard leaks internal paths and stack traces into logcat on production devices; gate all policy setup on BuildConfig.DEBUG."
+    },
+    "CODE-ZIP-SLIP": {
+      "language": "java",
+      "insecure": "File destination = new File(destinationDir, entry.getName());\nFiles.copy(entryStream, destination.toPath());",
+      "secure": "Path base = destinationDir.getCanonicalFile().toPath();\nPath destination = base.resolve(entry.getName()).toFile().getCanonicalFile().toPath();\nif (!destination.startsWith(base)) {\n    throw new IOException(\"archive entry escapes destination\");\n}\nFiles.copy(entryStream, destination);",
+      "note": "Archive entry names such as ../ sequences escape the extraction directory (Zip Slip) and overwrite arbitrary files; canonicalize the target and reject anything outside the destination directory before writing."
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "language": "java",
+      "insecure": "// Session material lands on the shared clipboard, readable by foreground apps.\nClipData clip = new ClipData(description, new ClipData.Item(sessionValue));\nclipboard.setPrimaryClip(clip);",
+      "secure": "// Keep session material off the clipboard; use the authenticated channel.\nauthenticatedSession.use(sessionValue);",
+      "note": "Clipboard contents are readable by foreground applications and previewed by the OS; never copy credentials or tokens to the clipboard (when a user-initiated copy is the feature, mark the clip sensitive instead)."
+    },
+    "IPC-DYNAMIC-LOAD": {
+      "language": "java",
+      "insecure": "// Code downloaded at runtime cannot be statically audited.\nDexClassLoader loader = new DexClassLoader(downloadedDexPath, optimizedDir, null, getClassLoader());\nClass<?> plugin = loader.loadClass(\"com.example.Plugin\");",
+      "secure": "// Ship reviewed code in the APK and reference it directly.\nClass<?> plugin = com.example.Plugin.class;",
+      "note": "Runtime-loaded DEX code hides behaviour from static analysis and is a common hiding place for malicious payloads; remove dynamic loading unless there is a reviewed, integrity-checked reason."
+    },
+    "IPC-EXEC": {
+      "language": "java",
+      "insecure": "// Caller-controlled text is interpreted by a shell.\nRuntime.getRuntime().exec(\"sh -c \" + userCommand);",
+      "secure": "// No shell: a fixed binary with an argv array and validated arguments only.\nProcess process = new ProcessBuilder(\"/system/bin/ping\", \"-c\", \"1\", validatedHost).start();",
+      "note": "Command execution through Runtime.exec/ProcessBuilder with concatenated input is shell injection; avoid processes where possible, and otherwise use a fixed argv array with allow-listed arguments and no shell."
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "language": "java",
+      "insecure": "String target = intent.getStringExtra(\"next_url\");\nwebView.loadUrl(target);",
+      "secure": "String target = intent.getStringExtra(\"next_url\");\nif (!trustedHosts.contains(Uri.parse(target).getHost())) {\n    return;\n}\nwebView.loadUrl(target);",
+      "note": "Extras of exported components are attacker-controlled; validate the type, action, package, and every value (here the host allow-list) before acting on them."
+    },
+    "IPC-IMPLICIT-SERVICE-INTENT": {
+      "language": "java",
+      "insecure": "// Any app with a matching intent-filter can intercept this service start.\nstartService(new Intent(\"com.example.action.SYNC\"));",
+      "secure": "Intent sync = new Intent(\"com.example.action.SYNC\").setPackage(getPackageName());\nstartService(sync);",
+      "note": "Implicit service Intents can be claimed by malicious apps with matching filters; name the target component class or restrict the Intent to this package before startService/bindService."
+    },
+    "IPC-PENDING-BUILDER": {
+      "language": "java",
+      "insecure": "int flags = buildFlagsFrom(remoteConfig);\nPendingIntent pending = PendingIntent.getActivity(this, 0, intent, flags);",
+      "secure": "PendingIntent pending = PendingIntent.getActivity(this, 0, intent,\n        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);",
+      "note": "Variable PendingIntent flags may omit FLAG_IMMUTABLE, leaving the wrapped Intent modifiable by other apps; declare mutability explicitly at every creation site."
+    },
+    "IPC-PENDING-UNSAFE-IMPLICIT": {
+      "language": "java",
+      "insecure": "PendingIntent pending = PendingIntent.getBroadcast(this, 0, intent,\n        PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT);",
+      "secure": "Intent explicit = new Intent(this, AlarmReceiver.class);\nPendingIntent pending = PendingIntent.getBroadcast(this, 0, explicit,\n        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);",
+      "note": "FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT re-exposes a mutable implicit PendingIntent to hijacking on Android 14+; use an explicit target with FLAG_IMMUTABLE, or an explicit package/component when mutability is genuinely required."
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "language": "java",
+      "insecure": "public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {\n    return ParcelFileDescriptor.open(new File(filesDir, uri.getLastPathSegment()),\n            ParcelFileDescriptor.MODE_READ_ONLY);\n}",
+      "secure": "public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {\n    Path base = filesDir.getCanonicalFile().toPath();\n    Path target = base.resolve(uri.getLastPathSegment()).toFile().getCanonicalFile().toPath();\n    if (!target.startsWith(base)) {\n        throw new SecurityException(\"path escapes provider root\");\n    }\n    return ParcelFileDescriptor.open(target.toFile(), ParcelFileDescriptor.MODE_READ_ONLY);\n}",
+      "note": "Provider openFile() paths built from caller URIs allow directory traversal outside the intended subtree; canonicalize and require the result to stay under the base directory."
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "language": "java",
+      "insecure": "// No delivery flag: crashes on targetSdk 34+ and accepts other apps' broadcasts.\nregisterReceiver(receiver, new IntentFilter(ACTION_REFRESH));",
+      "secure": "registerReceiver(receiver, new IntentFilter(ACTION_REFRESH),\n        Context.RECEIVER_NOT_EXPORTED);",
+      "note": "Context-registered receivers must declare their delivery scope; RECEIVER_NOT_EXPORTED keeps the receiver app-private (use RECEIVER_EXPORTED only when external broadcasts are genuinely required)."
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+      "language": "java",
+      "insecure": "MyPayload payload = (MyPayload) intent.getParcelableExtra(\"payload\");",
+      "secure": "MyPayload payload;\nif (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n    payload = intent.getParcelableExtra(\"payload\", MyPayload.class);\n} else {\n    payload = IntentCompat.getParcelableExtra(intent, \"payload\", MyPayload.class);\n}",
+      "note": "The untyped getParcelableExtra variants are deprecated on Android 13+ and push unsafe casts onto callers; use the typed overload or IntentCompat with the expected class."
+    },
+    "KT-COMPANION-SECRET": {
+      "language": "kotlin",
+      "insecure": "class SessionClient {\n    companion object {\n        private const val CLIENT_CREDENTIAL = \"bundled-dev-credential\"\n    }\n}",
+      "secure": "class SessionClient(private val tokenProvider: TokenProvider) {\n    // Short-lived credential obtained from the authenticated backend at runtime.\n    val currentToken: String = tokenProvider.currentToken()\n}",
+      "note": "Credentials in companion-object constants ship inside the APK and are recoverable by decompilation; obtain short-lived, server-issued credentials at runtime instead."
+    },
+    "PRIV-APP-VISIBILITY": {
+      "language": "java",
+      "insecure": "// Enumerating every installed package fingerprints the device and other vendors' software.\nfor (PackageInfo info : packageManager.getInstalledPackages(0)) {\n    inventory.add(info.packageName);\n}",
+      "secure": "// Resolve only the specific integration the feature needs.\nIntent partnerLaunch = packageManager.getLaunchIntentForPackage(\"com.example.partner\");",
+      "note": "Installed-app enumeration is a device fingerprint; declare a scoped <queries> element and resolve only the packages or intent handlers the feature requires."
+    },
+    "PRIV-BROADCAST": {
+      "language": "java",
+      "insecure": "// Session data is broadcast to every receiver-declaring app on the device.\nIntent update = new Intent(\"com.example.SESSION\");\nupdate.putExtra(\"session_blob\", sealedSession);\nsendBroadcast(update);",
+      "secure": "// Package-scoped and permission-guarded: only this app's own receivers.\nIntent update = new Intent(\"com.example.SESSION\").setPackage(getPackageName());\nsendBroadcast(update, \"com.example.permission.INTERNAL_ONLY\");",
+      "note": "Broadcasts carrying data are visible to any listening app; restrict them to this package behind a signature permission, or use an in-process flow when only this app needs the event (no-payload notifications are informational)."
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "language": "java",
+      "insecure": "// The one-time code is previewed by the OS clipboard editor and readable by foreground apps.\nClipData clip = new ClipData(description, new ClipData.Item(oneTimeCode));\nclipboard.setPrimaryClip(clip);",
+      "secure": "ClipData clip = new ClipData(description, new ClipData.Item(oneTimeCode));\nPersistableBundle extras = new PersistableBundle();\nextras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);\nclip.getDescription().setExtras(extras);\nclipboard.setPrimaryClip(clip);",
+      "note": "On Android 13+, mark sensitive clips with ClipDescription.EXTRA_IS_SENSITIVE so the system clipboard editor redacts them; better still, do not copy codes or credentials to the clipboard at all."
+    },
+    "PRIV-DEVICE-ID": {
+      "language": "java",
+      "insecure": "// Persistent, non-resettable hardware identifier.\nString deviceId = telephonyManager.getImei();",
+      "secure": "// Resettable, app-scoped identifier issued for this install.\nString installId = installIdentityStore.getOrCreateInstallId();",
+      "note": "IMEI/phone-number identifiers are persistent, restricted on modern Android, and require a Play policy justification; use a resettable app-scoped or Advertising ID (with consent) instead."
+    },
+    "PRIV-LOCATION": {
+      "language": "java",
+      "insecure": "// Precise GPS updates requested continuously, with no duration bound.\nlocationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, listener);",
+      "secure": "// Coarsest adequate fix, on demand and only while the feature is in use.\nlocationManager.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, executor, consumer);",
+      "note": "Request the coarsest location the feature needs, only while in use, and never background location without the separate ACCESS_BACKGROUND_LOCATION grant and user consent."
+    },
+    "PRIV-SMS": {
+      "language": "java",
+      "insecure": "// Silent SMS sends can exfiltrate OTPs or trigger premium-rate charges.\nSmsManager.getDefault().sendTextMessage(destination, null, message, null, null);",
+      "secure": "// Delegate composition to the user's messaging app; never send or read SMS.\nIntent compose = new Intent(Intent.ACTION_SENDTO, Uri.parse(\"smsto:\" + encodedDestination));\nstartActivity(compose);",
+      "note": "SMS send/inbox access enables OTP theft and premium-rate abuse; use the SMS Retriever API for OTP autofill and hand composition to the user's SMS app instead of declaring SMS permissions."
+    },
+    "SECRET-ASSIGN": {
+      "language": "java",
+      "insecure": "// Any credential shipped in source or the APK is public after extraction.\nstatic final String SERVICE_VALUE = \"bundled-dev-value\";",
+      "secure": "// Short-lived, user-scoped credential issued by the authenticated backend.\nString serviceValue = authenticatedSession.getServiceCredential();",
+      "note": "Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime."
+    },
+    "SECRET-AWS-KEY": {
+      "language": "java",
+      "insecure": "// A long-lived access key id embedded in the client can be extracted and abused.\nprivate static final String AWS_KEY_ID = \"your-access-key-id\";",
+      "secure": "// Temporary, caller-scoped credentials issued by the backend identity broker.\nAwsSessionToken credentials = identityBroker.issueMobileSession(authenticatedUser);",
+      "note": "Long-lived AWS keys must never ship in a mobile app; revoke the exposed key and issue short-lived session credentials from your backend (for example via Cognito Identity Pools) instead."
+    },
+    "SECRET-FIREBASE-URL": {
+      "language": "java",
+      "insecure": "FirebaseDatabase database = FirebaseDatabase.getInstance(\n        \"https://demo-project-default-rtdb.firebaseio.com\");",
+      "secure": "// Project configuration comes from google-services.json; access is governed by rules.\nFirebaseDatabase database = FirebaseDatabase.getInstance();",
+      "note": "A Firebase Realtime Database URL is project configuration, not a credential. Store it in google-services.json and enforce authentication and authorization in the database security rules."
+    },
+    "SECRET-JWT-TOKEN": {
+      "language": "java",
+      "insecure": "// A baked-in session token keeps working for every install of this build.\nString bundledSession = \"header.payload.signature\";",
+      "secure": "// Fresh token from the OAuth/OIDC authorization server for this session.\nString sessionToken = authServer.exchangeCodeForToken(authorizationCode);",
+      "note": "Hardcoded JWTs grant persistent session privileges to anyone extracting the APK; obtain short-lived tokens from your authorization server at runtime and rotate anything exposed."
+    },
+    "SECRET-PRIVATEKEY": {
+      "language": "java",
+      "insecure": "// A private key bundled as an app resource is fully compromised on extraction.\nbyte[] keyMaterial = readBundledResource(\"signing_key.pem\");",
+      "secure": "// Generate the key inside AndroidKeyStore; raw private material never ships.\nKeyPair keyPair = KeyPairGenerator.getInstance(\n        KeyProperties.KEY_ALGORITHM_EC, \"AndroidKeyStore\")\n        .generateKeyPair();",
+      "note": "A PEM private key shipped in the APK must be treated as compromised: remove and reissue it immediately, ship only public certificates, and generate private keys in AndroidKeyStore."
+    },
+    "SECRET-SLACK-WEBHOOK": {
+      "language": "java",
+      "insecure": "// Anyone extracting this URL can post arbitrary messages to the channel.\nString webhook = \"https://hooks.slack.com/services/\" + bundledPath;",
+      "secure": "// The client calls your authenticated server; only the server holds the webhook.\nserverClient.postNotification(notification);",
+      "note": "A Slack incoming-webhook URL in the app lets anyone post to the internal channel; revoke it and relay notifications through an authenticated app server."
+    },
+    "SECRET-STRIPE-KEY": {
+      "language": "java",
+      "insecure": "// A live secret key in the client grants full merchant-account access.\npaymentClient = new PaymentClient(bundledSecretKey);",
+      "secure": "// Publishable key in the app; the PaymentIntent is created server-side.\nPaymentSheet sheet = new PaymentSheet(activity, publishableKey);\nsheet.present(checkoutSession.getClientSecret());",
+      "note": "Stripe secret keys must never ship in a mobile app: revoke the exposed live key, use only the publishable key on the client, and create PaymentIntents on your server."
+    },
+    "STORE-EXTERNAL": {
+      "language": "java",
+      "insecure": "// World-readable legacy external path: peer apps and USB hosts can read it.\nFile exported = new File(Environment.getExternalStorageDirectory(), \"exports/session.json\");",
+      "secure": "// App-scoped external directory: no permission needed, other apps cannot reach it.\nFile exported = new File(getExternalFilesDir(null), \"exports/session.json\");",
+      "note": "Legacy public external storage is readable by other apps and desktop hosts; use app-private storage (or app-scoped directories for shareable files) and encrypt sensitive payloads regardless of location."
+    },
+    "STORE-PLAINTEXT-DB": {
+      "language": "java",
+      "insecure": "// Credential/session tables sit in a plaintext SQLite database file.\nSQLiteDatabase db = context.openOrCreateDatabase(\"vault.db\", Context.MODE_PRIVATE, null);",
+      "secure": "// SQLCipher database opened with a Keystore-protected passphrase.\nSQLiteDatabase db = sqlCipherHelper.getWritableDatabase(passphrase);",
+      "note": "Plaintext SQLite files expose credential tables to backup extraction and rooted devices; use SQLCipher (or encrypt sensitive columns with a Keystore-backed key) for sensitive databases."
+    },
+    "STORE-TEMP-FILE": {
+      "language": "java",
+      "insecure": "// Default temp directory is shared; other processes can read the file.\nFile temp = File.createTempFile(\"export\", \".tmp\");",
+      "secure": "// App-private cache directory, excluded from other apps by the sandbox.\nFile temp = File.createTempFile(\"export\", \".tmp\", getCacheDir());",
+      "note": "createTempFile without a directory argument uses the shared temp location; pass the app-private cache directory explicitly."
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "language": "java",
+      "insecure": "// MMKV stores plaintext mmap files unless a cryptKey is supplied.\nMMKV kv = MMKV.defaultMMKV();",
+      "secure": "// Key material derived and held via AndroidKeyStore, never committed to source.\nMMKV kv = MMKV.defaultMMKV(MMKV.SINGLE_PROCESS_MODE, cryptKey);",
+      "note": "MMKV is plaintext by default; initialize it with a non-null cryptKey obtained from AndroidKeyStore-backed material."
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "language": "java",
+      "insecure": "RealmConfiguration config = new RealmConfiguration.Builder()\n        .name(\"vault.realm\")\n        .build();",
+      "secure": "// 64-byte encryption key generated and held via AndroidKeyStore.\nRealmConfiguration config = new RealmConfiguration.Builder()\n        .name(\"vault.realm\")\n        .encryptionKey(encryptionKey)\n        .build();",
+      "note": "Realm databases are unencrypted unless .encryptionKey(...) is configured; supply a Keystore-protected 64-byte key."
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "language": "java",
+      "insecure": "RoomDatabase db = Room.databaseBuilder(context, VaultDatabase.class, \"vault.db\").build();",
+      "secure": "// SQLCipher SupportSQLiteOpenHelper factory configured before build().\nRoomDatabase db = Room.databaseBuilder(context, VaultDatabase.class, \"vault.db\")\n        .openHelperFactory(sqlCipherFactory)\n        .build();",
+      "note": "Room persists plaintext SQLite unless an encrypted SupportSQLiteOpenHelper.Factory (for example SQLCipher) is supplied via .openHelperFactory(...) before .build()."
+    },
+    "WEB-CONTENT-ACCESS": {
+      "language": "java",
+      "insecure": "// Untrusted pages can fetch content:// URIs through this WebView.\nwebSettings.setAllowContentAccess(true);",
+      "secure": "webSettings.setAllowContentAccess(false);",
+      "note": "AllowContentAccess defaults to true; disable it on WebViews that load remote or dynamic content unless content:// fetching is strictly required."
+    },
+    "WEB-EVALUATE-JS": {
+      "language": "java",
+      "insecure": "// Untrusted input is concatenated into the evaluated script text.\nwebView.evaluateJavascript(\"setToken('\" + token + \"')\", null);",
+      "secure": "// The argument is encoded as a JSON string literal, never interpolated raw.\nwebView.evaluateJavascript(\"setToken(\" + JSONObject.quote(token) + \")\", null);",
+      "note": "Dynamic strings passed to evaluateJavascript are DOM/script injection sinks; pass fixed function calls with JSON-quoted arguments (or use postWebMessage) and never interpolate untrusted input."
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "language": "java",
+      "insecure": "public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler,\n        String host, String realm) {\n    handler.proceed(username, credential);\n}",
+      "secure": "public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler,\n        String host, String realm) {\n    handler.cancel(); // authenticate outside the WebView instead\n}",
+      "note": "Answering HTTP auth inside a WebView sends credentials to whatever realm the page claims; cancel the handler and complete authentication outside the WebView over validated TLS."
+    },
+    "WEB-INTENT-REDIRECT": {
+      "language": "java",
+      "insecure": "public boolean shouldOverrideUrlLoading(WebView view, String url) {\n    view.loadUrl(url); // any scheme or host the current page chooses\n    return true;\n}",
+      "secure": "public boolean shouldOverrideUrlLoading(WebView view, String url) {\n    if (!\"app.example.net\".equals(Uri.parse(url).getHost())) {\n        return true; // swallow navigations outside the allow-list\n    }\n    view.loadUrl(url);\n    return true;\n}",
+      "note": "shouldOverrideUrlLoading that loads or launches whatever the page supplies enables arbitrary intent redirection and origin bypass; validate scheme and host against an allow-list first."
+    },
+    "WEB-JS-ENABLED": {
+      "language": "java",
+      "insecure": "// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);",
+      "secure": "// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);",
+      "note": "JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation."
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+      "language": "java",
+      "insecure": "webSettings.setSafeBrowsingEnabled(false);",
+      "secure": "webSettings.setSafeBrowsingEnabled(true); // also the platform default if omitted",
+      "note": "Disabling Safe Browsing removes built-in protection against known phishing and malware URLs; leave it enabled (the default)."
+    },
+    "WEB-SAVE-PASSWORD": {
+      "language": "java",
+      "insecure": "webSettings.setSavePassword(true);",
+      "secure": "webSettings.setSavePassword(false);",
+      "note": "WebView password saving can cache credentials in recoverable form; disable it and let a credential manager handle autofill."
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+      "language": "java",
+      "insecure": "// file:// content may then request any origin, exposing local files to injected script.\nwebSettings.setAllowUniversalAccessFromFileURLs(true);",
+      "secure": "webSettings.setAllowUniversalAccessFromFileURLs(false);",
+      "note": "Keep universal access from file URLs off (the default) and serve page assets over https:// (for example via WebViewAssetLoader) instead of file URLs."
+    },
+    "MANIFEST-WEAK-PERM-GUARD": {
+      "language": "xml",
+      "insecure": "<service\n    android:name=\".SyncService\"\n    android:exported=\"true\"\n    android:permission=\"android.permission.INTERNET\" />",
+      "secure": "<permission\n    android:name=\"com.example.permission.INTERNAL\"\n    android:protectionLevel=\"signature\" />\n<service\n    android:name=\".SyncService\"\n    android:exported=\"true\"\n    android:permission=\"com.example.permission.INTERNAL\" />",
+      "note": "Normal protectionLevel permissions are granted automatically to every requesting app, so the guard restricts nobody; guard exported components with a signature-level custom permission (or set exported=false)."
+    },
+    "MANIFEST-NETSEC-CFG": {
+      "language": "xml",
+      "insecure": "<network-security-config>\n    <domain-config cleartextTrafficPermitted=\"true\">\n        <domain includeSubdomains=\"true\">example.net</domain>\n        <trust-anchors>\n            <certificates src=\"user\" />\n        </trust-anchors>\n    </domain-config>\n</network-security-config>",
+      "secure": "<network-security-config>\n    <base-config cleartextTrafficPermitted=\"false\">\n        <trust-anchors>\n            <certificates src=\"system\" />\n        </trust-anchors>\n    </base-config>\n</network-security-config>",
+      "note": "Cleartext domains and user-installed trust anchors keep traffic interceptable despite TLS; forbid cleartext globally, trust system anchors only, and pin critical hosts where pinning is required."
+    },
+    "MANIFEST-EXPORTED-PROVIDER-PATH": {
+      "language": "xml",
+      "insecure": "<provider\n    android:name=\".RecordsProvider\"\n    android:exported=\"true\"\n    android:grantUriPermissions=\"true\" />",
+      "secure": "<provider\n    android:name=\".RecordsProvider\"\n    android:exported=\"false\"\n    android:grantUriPermissions=\"true\" />",
+      "note": "An exported provider with grantUriPermissions and no permission guard lets arbitrary apps read or write provider content; keep it unexported, or guard it with a signature-level permission when export is required."
+    },
+    "MANIFEST-FILEPROVIDER-PATHS": {
+      "language": "xml",
+      "insecure": "<paths>\n    <root-path name=\"root\" path=\"\" />\n</paths>",
+      "secure": "<paths>\n    <files-path name=\"shared\" path=\"shared/\" />\n</paths>",
+      "note": "broad roots such as <root-path> (or escaping ../ paths) expose the whole filesystem to anyone holding a granted URI; map only the narrow subtree actually shared, such as a dedicated files-path directory."
+    },
+    "MANIFEST-TASKAFFINITY": {
+      "language": "xml",
+      "insecure": "<activity\n    android:name=\".LoginActivity\"\n    android:taskAffinity=\"com.example.task\"\n    android:launchMode=\"singleTask\"\n    android:allowTaskReparenting=\"true\" />",
+      "secure": "<activity\n    android:name=\".LoginActivity\"\n    android:taskAffinity=\"\" />",
+      "note": "A custom taskAffinity with singleTask/singleInstance or reparenting lets a foreign task adopt and overlay the activity (StrandHogg-style hijack); drop the custom affinity and reparenting on sensitive activities and keep FLAG_SECURE on credential screens."
+    },
+    "MANIFEST-CUSTOM-PERM": {
+      "language": "xml",
+      "insecure": "<permission\n    android:name=\"com.example.permission.ACCESS_RECORDS\"\n    android:protectionLevel=\"normal\" />",
+      "secure": "<permission\n    android:name=\"com.example.permission.ACCESS_RECORDS\"\n    android:protectionLevel=\"signature\" />",
+      "note": "A custom permission at normal protectionLevel is auto-granted to any app, silently turning a signature control into a public one; use signature (or signatureOrSystem where appropriate) for sensitive components."
+    },
+    "MANIFEST-DANGEROUS-PERMS": {
+      "language": "xml",
+      "insecure": "<uses-permission android:name=\"android.permission.READ_SMS\" />",
+      "secure": "<!-- Permission removed: use SMS Retriever / system pickers instead of broad dangerous permissions. -->",
+      "note": "Broad dangerous permissions (SMS, call log, overlay, package install) enable invasive capabilities; remove what the feature does not need and prefer scoped system flows such as the Photo Picker or SMS Retriever API."
+    },
+    "MANIFEST-LEGACY-STORAGE": {
+      "language": "xml",
+      "insecure": "<application\n    android:name=\".App\"\n    android:requestLegacyExternalStorage=\"true\" ... >",
+      "secure": "<application\n    android:name=\".App\" ... >",
+      "note": "requestLegacyExternalStorage opts out of scoped storage on Android 10 (and is ignored on Android 11+); migrate to scoped storage, MediaStore, or the Storage Access Framework and delete the attribute."
+    },
+    "MANIFEST-SDK": {
+      "language": "xml",
+      "insecure": "<uses-sdk android:minSdkVersion=\"21\" android:targetSdkVersion=\"28\" />",
+      "secure": "<uses-sdk android:minSdkVersion=\"24\" android:targetSdkVersion=\"35\" />",
+      "note": "Legacy min/target SDK levels leave the app on old platform hardening (legacy permissions, cleartext defaults, unpatched behaviours); raise targetSdk to a current level and retire unsupported Android versions."
+    },
+    "MANIFEST-USER-CA-LEGACY-SDK": {
+      "language": "xml",
+      "insecure": "<uses-sdk android:targetSdkVersion=\"23\" />",
+      "secure": "<uses-sdk android:targetSdkVersion=\"34\" />\n<!-- plus a network_security_config trusting system anchors only -->",
+      "note": "Below targetSdk 24 the platform trusts user-installed CAs by default, easing TLS interception; raise targetSdk to 24+ (current levels preferred) and configure system-only trust anchors."
+    },
+    "MANIFEST-SHARED-USER-ID": {
+      "language": "xml",
+      "insecure": "<manifest android:sharedUserId=\"com.example.shared\" ... >",
+      "secure": "<!-- No sharedUserId: separate UIDs, with explicit IPC guarded by signature permissions. -->\n<manifest ... >",
+      "note": "android:sharedUserId (deprecated since Android 10) merges apps into one Linux UID and bypasses process isolation; use separate apps with explicit IPC behind signature-level permissions."
+    },
+    "MANIFEST-PRIVILEGED-SERVICE": {
+      "language": "xml",
+      "insecure": "<service\n    android:name=\".NotificationListener\"\n    android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\" />",
+      "secure": "<!-- Binding removed unless the product genuinely requires this system integration. -->",
+      "note": "Privileged BIND_* services (notification listener, input method, device admin, VPN, autofill, print) grant device-wide visibility and are the standard stalkerware/fraud toolkit; ship one only for a documented core feature with explicit user enablement, and never combine several without review."
+    },
+    "MANIFEST-INSTALL-PACKAGES": {
+      "language": "xml",
+      "insecure": "<uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\" />",
+      "secure": "<!-- Permission removed: distribute updates through the store or a managed enterprise channel. -->",
+      "note": "REQUEST_INSTALL_PACKAGES lets the app sideload arbitrary APKs outside store review; remove it unless the app is an approved app store, and distribute updates through official or managed channels."
+    },
+    "MANIFEST-ACCESSIBILITY-SERVICE": {
+      "language": "xml",
+      "insecure": "<service\n    android:name=\".EventService\"\n    android:permission=\"android.permission.BIND_ACCESSIBILITY_SERVICE\" />",
+      "secure": "<!-- Service removed unless the product genuinely requires accessibility automation. -->",
+      "note": "An AccessibilityService sees screen content and events device-wide and is a prime malware pattern; do not ship one unless accessibility is the core product function, and then keep it minimal with prominent user disclosure."
+    },
+    "PRIV-USAGE-STATS": {
+      "language": "xml",
+      "insecure": "<uses-permission android:name=\"android.permission.PACKAGE_USAGE_STATS\" />",
+      "secure": "<!-- Permission removed: query only this app's own usage where a feature requires it. -->",
+      "note": "Usage-access reveals which apps the user opens and when - a behavioural profile that is hard to revoke; remove PACKAGE_USAGE_STATS/GET_TASKS unless a documented feature requires usage history, with disclosure."
+    },
+    "MANIFEST-APP-VISIBILITY": {
+      "language": "xml",
+      "insecure": "<uses-permission android:name=\"android.permission.QUERY_ALL_PACKAGES\" />",
+      "secure": "<queries>\n    <package android:name=\"com.example.partner\" />\n</queries>",
+      "note": "QUERY_ALL_PACKAGES grants visibility of every installed app (a fingerprinting primitive Play restricts to narrow cases); declare a scoped <queries> element naming only the packages and intent filters the feature needs."
+    },
+    "MANIFEST-APPLINK-MISMATCH": {
+      "language": "xml",
+      "insecure": "<intent-filter android:autoVerify=\"true\">\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"http\" android:host=\"*.example.net\" />\n</intent-filter>",
+      "secure": "<!-- autoVerify binds the host through the assetlinks statement at the domain. -->\n<intent-filter android:autoVerify=\"true\">\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"https\" android:host=\"app.example.net\" />\n</intent-filter>",
+      "note": "autoVerify over cleartext, wildcard, or non-web schemes (or with a mismatched assetlinks statement) breaks domain verification and invites hijack; restrict autoVerify to https:// with explicit owned hosts whose /.well-known/assetlinks.json matches this package."
+    },
+    "MANIFEST-AUTOVERIFY": {
+      "language": "xml",
+      "insecure": "<intent-filter>\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"https\" android:host=\"app.example.net\" />\n</intent-filter>",
+      "secure": "<!-- autoVerify verifies the host through its published assetlinks statement. -->\n<intent-filter android:autoVerify=\"true\">\n    <action android:name=\"android.intent.action.VIEW\" />\n    <category android:name=\"android.intent.category.DEFAULT\" />\n    <category android:name=\"android.intent.category.BROWSABLE\" />\n    <data android:scheme=\"https\" android:host=\"app.example.net\" />\n</intent-filter>",
+      "note": "Without autoVerify the system shows a disambiguation dialog instead of verifying the Digital Asset Links association, leaving the deep link interceptable; add android:autoVerify=true and publish a valid assetlinks.json for owned domains."
+    },
+    "MANIFEST-EXPLICIT-EXPORT": {
+      "language": "xml",
+      "insecure": "<activity android:name=\".ShareActivity\">\n    <intent-filter>\n        <action android:name=\"android.intent.action.SEND\" />\n    </intent-filter>\n</activity>",
+      "secure": "<activity\n    android:name=\".ShareActivity\"\n    android:exported=\"false\">\n    <intent-filter>\n        <action android:name=\"android.intent.action.SEND\" />\n    </intent-filter>\n</activity>",
+      "note": "On Android 12+ every intent-filter component must declare android:exported explicitly; set false unless the component must be reachable by other apps (then true, guarded and validated)."
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "language": "java",
+      "insecure": "protected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    setContentView(R.layout.payment);\n}",
+      "secure": "protected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE,\n            WindowManager.LayoutParams.FLAG_SECURE);\n    setContentView(R.layout.payment);\n}",
+      "note": "Sensitive screens without FLAG_SECURE can be captured by screenshots, screen recording, and recents snapshots; set the flag on activities rendering credentials or financial data."
+    },
+    "MANIFEST-NO-PINNING": {
+      "language": "xml",
+      "insecure": "<network-security-config>\n    <domain-config>\n        <domain includeSubdomains=\"true\">example.net</domain>\n    </domain-config>\n</network-security-config>",
+      "secure": "<network-security-config>\n    <domain-config>\n        <domain includeSubdomains=\"true\">example.net</domain>\n        <pin-set expiration=\"2030-01-01\">\n            <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n            <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n        </pin-set>\n    </domain-config>\n</network-security-config>",
+      "note": "For high-value hosts, pin public keys (with a backup pin and a maintained expiration) via a network security config pin-set or an OkHttp CertificatePinner; replace the illustrated digests with the real SPKI hashes before shipping."
+    },
+    "NET-PIN-STRENGTH": {
+      "language": "xml",
+      "insecure": "<pin-set>\n    <pin digest=\"SHA-1\">example-pin-digest</pin>\n</pin-set>",
+      "secure": "<pin-set expiration=\"2030-01-01\">\n    <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n    <pin digest=\"SHA-256\">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n</pin-set>",
+      "note": "Weak (SHA-1) pin digests, a single pin with no backup, and a missing expiration invite collision attacks and rotation outages; use SHA-256 digests, at least two pins per domain, and a maintained expiration date (illustrated digests must be replaced with real SPKI hashes)."
+    },
+    "PLAT-MEDIA-PROJECTION": {
+      "language": "xml",
+      "insecure": "<service\n    android:name=\".CaptureService\"\n    android:foregroundServiceType=\"mediaProjection\" />",
+      "secure": "<!-- No media-projection service unless screen capture is a user-initiated core feature. -->",
+      "note": "Screen capture can record credentials and content from other apps; declare mediaProjection only for an explicit user-initiated capture feature, show a persistent capture indicator, stop the projection when the feature ends, and never capture unrelated or sensitive screens."
+    },
+    "IOS-PLIST-ATS-WEAK-TLS": {
+      "language": "xml",
+      "insecure": "<key>NSAppTransportSecurity</key>\n<dict>\n    <key>NSExceptionDomains</key>\n    <dict>\n        <key>sync.example.net</key>\n        <dict>\n            <key>NSExceptionMinimumTLSVersion</key>\n            <string>TLSv1.0</string>\n            <key>NSExceptionRequiresForwardSecrecy</key>\n            <false/>\n        </dict>\n    </dict>\n</dict>",
+      "secure": "<key>NSAppTransportSecurity</key>\n<dict>\n    <key>NSExceptionDomains</key>\n    <dict>\n        <key>sync.example.net</key>\n        <dict>\n            <key>NSExceptionMinimumTLSVersion</key>\n            <string>TLSv1.2</string>\n            <key>NSExceptionRequiresForwardSecrecy</key>\n            <true/>\n        </dict>\n    </dict>\n</dict>",
+      "note": "Per-domain ATS exceptions that lower the minimum TLS version below 1.2 or disable forward secrecy re-open downgrade attacks; require TLSv1.2+ with forward secrecy everywhere and keep exceptions minimal and documented."
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+      "language": "swift",
+      "insecure": "func sceneWillResignActive(_ scene: UIScene) {\n    // The sensitive window stays visible: iOS snapshots it for the app switcher.\n}",
+      "secure": "func sceneWillResignActive(_ scene: UIScene) {\n    sensitiveView.isHidden = true // obscured before the snapshot is taken\n}\n\nfunc sceneDidBecomeActive(_ scene: UIScene) {\n    sensitiveView.isHidden = false\n}",
+      "note": "iOS snapshots the active screen on backgrounding unless it is obscured during sceneWillResignActive (and restored on activation); Info.plist alone cannot disable this for sensitive content."
+    },
+    "IOS-PLIST-FILE-SHARING": {
+      "language": "xml",
+      "insecure": "<key>UIFileSharingEnabled</key>\n<true/>\n<key>LSSupportsOpeningDocumentsInPlace</key>\n<true/>",
+      "secure": "<key>UIFileSharingEnabled</key>\n<false/>",
+      "note": "UIFileSharingEnabled/LSSupportsOpeningDocumentsInPlace expose the Documents directory via Finder, iTunes, and Files; keep sharing off unless user file export is intentional, and keep internal state in Application Support with Data Protection."
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+      "language": "xml",
+      "insecure": "<key>NSExtensionAttributes</key>\n<dict>\n    <key>RequestsOpenAccess</key>\n    <true/>\n</dict>",
+      "secure": "<key>NSExtensionAttributes</key>\n<dict>\n    <key>RequestsOpenAccess</key>\n    <false/>\n</dict>",
+      "note": "RequestsOpenAccess grants a custom keyboard network and shared-container access alongside full keystroke visibility; keep it false unless network features are strictly required, and never transmit or persist sensitive typed input."
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+      "language": "swift",
+      "insecure": "func application(_ app: UIApplication, open url: URL,\n                 options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {\n    importDocument(from: url) // external type, size, and path are unvalidated\n    return true\n}",
+      "secure": "func application(_ app: UIApplication, open url: URL,\n                 options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {\n    guard allowedExtensions.contains(url.pathExtension.lowercased()),\n          isWithinSizeLimit(url) else { return false }\n    return importDocument(from: url)\n}",
+      "note": "Declared document types let other apps and Files hand the app attacker-chosen files; validate type and size bounds and sanitize filenames (canonical destination inside the sandbox) before parsing imported security-scoped URLs."
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+      "language": "xml",
+      "insecure": "<!-- Payload/<App>.app/PrivacyInfo.xcprivacy is absent from the bundle. -->",
+      "secure": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n    <key>NSPrivacyTracking</key>\n    <false/>\n    <key>NSPrivacyCollectedDataTypes</key>\n    <array/>\n    <key>NSPrivacyAccessedAPITypes</key>\n    <array/>\n</dict>\n</plist>",
+      "note": "Apps and embedded SDKs using Required Reasons APIs or collecting data must bundle a PrivacyInfo.xcprivacy manifest; add one documenting collected data types and Required Reasons API usage (illustrated with empty declarations to be completed truthfully)."
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+      "language": "xml",
+      "insecure": "<key>NSPrivacyTracking</key>\n<true/>\n<key>NSPrivacyTrackingDomains</key>\n<array>\n    <string>http://tracking.example.net</string>\n</array>",
+      "secure": "<key>NSPrivacyTracking</key>\n<false/>\n<key>NSPrivacyTrackingDomains</key>\n<array/>",
+      "note": "Declared tracking and cleartext tracking domains expand cross-app profiling and require App Tracking Transparency consent; minimise linked/tracking collection, enforce HTTPS on any remaining domains, and gate tracking on ATTrackingManager authorization."
+    },
+    "IOS-ENT-DEV-APS": {
+      "language": "xml",
+      "insecure": "<key>aps-environment</key>\n<string>development</string>",
+      "secure": "<key>aps-environment</key>\n<string>production</string>",
+      "note": "aps-environment=development marks a non-production signing profile reaching release channels; re-sign release distributions with production provisioning profiles (aps-environment=production)."
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+      "language": "xml",
+      "insecure": "<key>com.apple.security.cs.disable-library-validation</key>\n<true/>\n<key>com.apple.security.cs.allow-dyld-environment-variables</key>\n<true/>",
+      "secure": "<!-- Privileged sandbox / library-validation bypass entitlements removed. -->\n<key>com.apple.security.cs.disable-library-validation</key>\n<false/>",
+      "note": "Sandbox-weakening entitlements (no-sandbox, task_for_pid-allow, disable-library-validation, allow-dyld-environment-variables) permit dylib injection and unsigned code execution; remove them from production binaries and provisioning profiles."
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+      "language": "swift",
+      "insecure": "// Deprecated private selector disables TLS validation for the host.\nrequest.setAllowsAnyHTTPSCertificate(true, forHost: \"api.example.net\")",
+      "secure": "// No trust bypass: URLSession default validation (or explicit pinning) applies.\nlet configuration = URLSessionConfiguration.default",
+      "note": "The allowsAnyHTTPSCertificate selector accepts any certificate for a host, enabling silent interception; remove every private trust-bypass selector and enforce strict platform validation or explicit pinning."
+    },
+    "IOS-MACHO-BANNED-STRING-IMPORT": {
+      "language": "swift",
+      "insecure": "strcpy(destination, source) // unbounded copy into a fixed buffer",
+      "secure": "strlcpy(destination, source, destinationCapacity) // bounded copy",
+      "note": "Unbounded C string functions (strcpy/strcat/sprintf/gets) overflow fixed buffers; replace them with bounded variants such as strlcpy/snprintf or Swift/Foundation string APIs."
+    },
+    "IOS-MACHO-COMMAND-EXEC-IMPORT": {
+      "language": "swift",
+      "insecure": "system(\"ping -c 1 \\(userSuppliedHost)\") // shell interpretation of input",
+      "secure": "// No subprocess exists on iOS: use an in-process Foundation API such as URLSession.\nURLSession.shared.dataTask(with: healthCheckURL) { _, _, _ in }",
+      "note": "Shell APIs (system/popen) interpret attacker-influenced text as commands, and iOS apps cannot spawn subprocesses at all; remove system()/popen() and implement the operation in-process with Foundation APIs (for example URLSession for an HTTPS reachability probe)."
+    },
+    "IOS-MACHO-DYNAMIC-LOADER-IMPORT": {
+      "language": "swift",
+      "insecure": "let handle = dlopen(expandedUserPath, RTLD_NOW) // unvalidated load path",
+      "secure": "// Only signed, bundled frameworks resolved by full bundle path may be loaded.\nlet bundledPath = Bundle.main.path(\n    forResource: \"Helper\", ofType: \"dylib\", inDirectory: \"Frameworks\")!\nlet handle = dlopen(bundledPath, RTLD_NOW)",
+      "note": "dlopen/dlopen-style loading of unvalidated paths bypasses static allow-lists and can load untrusted frameworks; restrict dynamic loading to signed system or bundled frameworks verified by full bundle path."
+    },
+    "IOS-MACHO-PASTEBOARD": {
+      "language": "swift",
+      "insecure": "UIPasteboard.general.string = sessionToken",
+      "secure": "// Local-only, expiring clip; prefer not placing secrets on the pasteboard at all.\nUIPasteboard.general.setItems(\n    [[\"public.utf8-plain-text\": sessionToken]],\n    options: [UIPasteboardOptionLocalOnly: true,\n              UIPasteboardOptionExpirationDate: Date().addingTimeInterval(60)])",
+      "note": "General pasteboard content is readable by other foreground apps and via Universal Clipboard; avoid copying secrets, and when a copy is required use local-only items with a short expiration."
+    },
+    "IOS-MACHO-SECRET": {
+      "language": "swift",
+      "insecure": "// Credential literal compiled into Mach-O strings: recoverable with strings/otool.\nlet embeddedValue = \"bundled-dev-value\"",
+      "secure": "// Short-lived, server-issued credential fetched for this session at runtime.\nlet credential = sessionProvider.currentCredential()",
+      "note": "Secrets embedded in Mach-O binaries are trivially extracted; remove the literal, rotate the exposed credential, and issue short-lived tokens server-side (Keychain for material that must persist on device)."
+    },
+    "XPLAT-CORDOVA-CONFIG": {
+      "language": "xml",
+      "insecure": "<access origin=\"*\" />\n<allow-navigation href=\"http://*\" />\n<preference name=\"AllowUntrustedCerts\" value=\"true\" />",
+      "secure": "<access origin=\"https://app.example.net\" />\n<allow-navigation href=\"https://app.example.net/*\" />\n<preference name=\"AllowUntrustedCerts\" value=\"false\" />",
+      "note": "Wildcard or cleartext Cordova origins and navigations expose the WebView and its native plugin bridge to untrusted pages; restrict <access> and <allow-navigation> to explicit https origins, scope allow-intent tightly, and disable insecure file-mode and untrusted-cert preferences."
     }
   }
 }

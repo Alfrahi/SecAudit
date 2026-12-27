@@ -17,7 +17,27 @@ from lib import report as R
 from lib import report_render as RR
 from lib import rules_code as RC
 from lib import rules_manifest as RM
+from lib import static_crossplatform as SX
 from lib.ios import rules_ios as IR
+
+
+def _registered_rule_universe() -> set[str]:
+    """Every rule id any first-party registry can emit, in one union.
+
+    The Android code/native/smali tables and the manifest table, the iOS
+    static+dynamic rule metadata, the cross-platform extractor metadata,
+    and the rule-metadata table (which additionally carries the Android
+    dynamic-collector and packer/tracker ids that have no code-rule row).
+    """
+    return (
+        {r["id"] for r in RC.RULES}
+        | {r["id"] for r in RC.NATIVE_RULES if isinstance(r, dict) and r.get("id")}
+        | {r["id"] for r in RC.SMALI_RULES}
+        | set(RM.MANIFEST_RULES)
+        | set(IR.IOS_RULE_META)
+        | set(SX.CROSSPLATFORM_RULE_META)
+        | set(RC.RULE_META)
+    )
 
 
 def _finding(rid: str, **extra) -> dict:
@@ -42,7 +62,9 @@ class TestRemediationCatalogValidity(unittest.TestCase):
         self.examples = REMEX.load()
 
     def test_catalog_is_non_empty_and_validated(self):
-        self.assertGreaterEqual(len(self.examples), 40)
+        # Coverage floor: raised to the measured catalog size so coverage
+        # cannot silently regress below the completed corpus.
+        self.assertGreaterEqual(len(self.examples), 148)
         self.assertEqual(set(REMEX.known_example_ids()), set(self.examples))
         for rid, entry in self.examples.items():
             self.assertIn(entry["language"], REMEX.LANGUAGES, rid)
@@ -63,8 +85,45 @@ class TestRemediationCatalogValidity(unittest.TestCase):
             | set(RM.MANIFEST_RULES)
         )
         ios = set(IR.IOS_RULE_META)
-        unknown = sorted(set(self.examples) - android - ios)
+        xplat = set(SX.CROSSPLATFORM_RULE_META) | set(RC.RULE_META)
+        unknown = sorted(set(self.examples) - android - ios - xplat)
         self.assertEqual(unknown, [], "catalog IDs missing from every rule registry")
+
+    def test_every_registered_rule_is_covered_excluded_or_positive(self):
+        """No registered rule is silently without an example.
+
+        Every id in the registry universe is accounted for exactly once:
+        covered by a catalog example, recorded as a positive control in a
+        rule-table positive set, or listed in the adjacent exclusions
+        manifest with a category and a reason.  A newly registered rule
+        that lands in none of the three fails here until it is covered or
+        deliberately excluded.
+        """
+        exclusions_path = REMEX.CATALOG_PATH.parent / "remediation_exclusions.json"
+        doc = json.loads(exclusions_path.read_text(encoding="utf-8"))
+        self.assertEqual(set(doc), {"schema_version", "excluded"})
+        self.assertEqual(doc["schema_version"], 1)
+        excluded = doc["excluded"]
+        self.assertIsInstance(excluded, dict)
+        self.assertTrue(excluded, "exclusions manifest must not be empty")
+        categories = {
+            "informational", "dynamic-collector", "native-library",
+            "build-pipeline", "chain-correlation", "crossplatform-bundle",
+            "plugin-triage",
+        }
+        for rid, entry in excluded.items():
+            self.assertEqual(set(entry), {"category", "reason"}, rid)
+            self.assertIn(entry["category"], categories, rid)
+            self.assertTrue(str(entry["reason"]).strip(), rid)
+        covered = set(self.examples)
+        positives = set(RC.POSITIVE) | set(IR.IOS_POSITIVE_IDS)
+        excluded_ids = set(excluded)
+        self.assertEqual(covered & positives, set(), "covered/positive overlap")
+        self.assertEqual(covered & excluded_ids, set(), "covered/excluded overlap")
+        self.assertEqual(positives & excluded_ids, set(), "positive/excluded overlap")
+        self.assertEqual(
+            covered | excluded_ids | positives, _registered_rule_universe(),
+            "registered rules missing from coverage accounting")
 
     def test_no_positive_control_rule_is_covered(self):
         positives = set(RC.POSITIVE) | set(IR.IOS_POSITIVE_IDS)
@@ -146,7 +205,7 @@ class TestRemediationExampleRendering(unittest.TestCase):
         self.assertIn('Cipher.getInstance("AES/GCM/NoPadding")', md)
 
     def test_markdown_omits_block_for_uncovered_rule(self):
-        md = R.render_markdown([_finding("CRYPTO-NOIV")])
+        md = R.render_markdown([_finding("MANIFEST-FRAMEWORK")])
         self.assertNotIn("Remediation example", md)
         self.assertNotIn("Insecure pattern:", md)
 
@@ -223,7 +282,7 @@ class TestRemediationExampleRendering(unittest.TestCase):
         self.assertIn("Use an authenticated cipher mode.", rule["help"]["markdown"])
 
     def test_sarif_without_example_keeps_plain_help(self):
-        f = _finding("CRYPTO-NOIV", remediation="Generate a fresh IV per record.")
+        f = _finding("MANIFEST-FRAMEWORK", remediation="Generate a fresh IV per record.")
         sarif = R.render_sarif([f], context={"pkg": "com.example.probe"})
         self.assertEqual(RR._validate_sarif(json.loads(sarif)), [])
         rule = json.loads(sarif)["runs"][0]["tool"]["driver"]["rules"][0]
