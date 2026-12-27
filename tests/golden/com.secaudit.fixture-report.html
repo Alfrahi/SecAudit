@@ -57,6 +57,14 @@ h1, h2, h3, h4, h5 {
   margin-bottom: 14px;
   overflow-wrap: anywhere;
 }
+.report-logo {
+  margin: 0 0 16px;
+}
+.report-logo img {
+  max-height: 96px;
+  max-width: 280px;
+  height: auto;
+}
 nav.toc {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -421,7 +429,6 @@ li { overflow-wrap: anywhere; }
 <strong>Toolkit:</strong> 0.1.0<br>
 <strong>Assessed:</strong> 2026-01-01T00:00:00+0000<br>
 <strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
-<p><strong>Engagement:</strong> Local Services Android App Audit</p>
 <p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 13 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="executive-summary">Executive summary</h2>
 <p><strong>Risk posture:</strong> risk score 5/100 — critical (posture grade E). Highest CVSS base score among the reported findings: 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>).</p>

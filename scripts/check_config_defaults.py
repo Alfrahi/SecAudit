@@ -58,10 +58,6 @@ DEFAULT_CONFIG_PATH = ROOT / "audit" / "config.json"
 # allowed to. Anything absent from this table must match exactly, so adding a
 # divergence is always a conscious, reviewed act.
 INTENTIONAL_DIVERGENCES: dict[tuple[str, ...], str] = {
-    ("project", "name"): (
-        "engagement metadata: config.json names the assessed app, the code "
-        "default leaves the report header line empty"
-    ),
     ("mobsf", "enabled"): (
         "the shipped file turns the local container on for the out-of-the-box "
         "flow; the code default keeps the offline-first posture when no config "

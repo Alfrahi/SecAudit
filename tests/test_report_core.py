@@ -19,6 +19,8 @@ sys.path.insert(0, str(ROOT / "audit"))
 from lib import common as C
 from lib import coverage as COV
 from lib import report as R
+from lib import report_render_common as RRC
+from lib import report_render_md as RMD
 from lib import report_render_pdf as P
 from lib import report_view as RV
 from lib import rules_code as RC
@@ -2800,6 +2802,256 @@ class TestAnalystReviewSchema(unittest.TestCase):
         self.assertEqual(sorted(enum), sorted(R.AR.VERDICTS))
         self.assertEqual(schema["definitions"]["review"]["properties"]["status"]["enum"],
                          list(R.AR.REVIEW_STATUSES))
+
+
+class TestReportBranding(unittest.TestCase):
+    """Opt-in report branding and the neutral default identity.
+
+    Every `report.branding` field ships empty, so the default render carries
+    no engagement line, no byline, and no footer — a report delivered to a
+    client never names someone else's engagement.  When fields are set the
+    byline/footer ride the rendered Markdown (MD, HTML, and the offline PDF
+    conversion) and the logo is embedded as a data URI; a refused logo never
+    fails the report.
+    """
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = C.Config({"project": {"name": "", "engagement": "", "authorization_ref": ""}})
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+        self.findings = [{"rule_id": "TEST-1", "title": "t", "severity": "high",
+                          "confidence": "likely", "evidence": "e", "location": "A.java:1"}]
+        self.context = {
+            "pkg": "com.example.app", "sev_table": "| High | 1 |",
+            "engagement": R._engagement_block(),
+            "findings": "None.", "positives": "None.",
+        }
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _png(self, name="logo.png", payload=b"rest"):
+        path = self.p / name
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + payload)
+        return path
+
+    def _branded_cfg(self, **fields):
+        branding = {"organization_name": "", "footer_text": "", "logo_path": ""}
+        branding.update(fields)
+        return {"report": {"branding": branding}}
+
+    @staticmethod
+    def _body(html_out: str) -> str:
+        """Everything after the inline stylesheet, so CSS class names cannot
+        satisfy (or defeat) a substring assertion about rendered elements."""
+        return html_out.split("</style>", 1)[1]
+
+    # -- the neutral default ------------------------------------------------
+
+    def test_default_render_is_neutral_in_every_format(self):
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context))
+        self.assertNotIn("Engagement", md)
+        self.assertNotIn("Prepared by", md)
+        self.assertNotIn("\n> ", md)
+        # The header keeps its single blank line between the Method line and
+        # the honesty note — no dangling engagement label, no extra gap.
+        self.assertIn("client-side only)\n\n_", md)
+        self.assertNotIn("client-side only)\n\n\n", md)
+
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context))
+        body = self._body(html_out)
+        self.assertNotIn("Engagement", body)
+        self.assertNotIn("Prepared by", body)
+        self.assertNotIn("report-logo", body)
+        self.assertNotIn("<blockquote>", body)
+
+        doc = json.loads(R.render(self.findings, fmt="json", context=dict(self.context)))
+        self.assertEqual(doc["metadata"].get("engagement"), "")
+        self.assertNotIn("engagement_info", doc["metadata"])
+
+    def test_empty_engagement_fields_render_no_dangling_labels(self):
+        # The header omits each line whose value is blank rather than
+        # rendering a dangling label — including a blank-only value.
+        C.CONFIG = C.Config({"project": {"name": "  ", "engagement": "", "authorization_ref": None}})
+        self.assertEqual(R._engagement_block(), "")
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context))
+        self.assertNotIn("Engagement:", md)
+        self.assertNotIn("Reference:", md)
+        self.assertNotIn("Authorization:", md)
+
+    # -- the byline and footer ----------------------------------------------
+
+    def test_organization_name_renders_as_a_byline_in_markdown_and_html(self):
+        cfg = self._branded_cfg(organization_name="Acme Security Ltd")
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context), cfg=cfg)
+        self.assertIn("**Prepared by:** Acme Security Ltd", md)
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context), cfg=cfg)
+        self.assertIn("<strong>Prepared by:</strong> Acme Security Ltd", html_out)
+
+    def test_byline_applies_to_the_ios_template_too(self):
+        cfg = self._branded_cfg(organization_name="Acme Security Ltd")
+        ctx = dict(self.context, platform="ios")
+        md = R.render(self.findings, fmt="markdown", context=ctx, cfg=cfg)
+        self.assertIn("**Prepared by:** Acme Security Ltd", md)
+
+    def test_footer_text_renders_at_the_end_of_markdown_and_html(self):
+        cfg = self._branded_cfg(footer_text="Confidential - Client X")
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context), cfg=cfg)
+        self.assertTrue(md.rstrip().endswith("> Confidential - Client X"), md[-120:])
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context), cfg=cfg)
+        self.assertIn("<blockquote>Confidential - Client X</blockquote>", html_out)
+
+    def test_branding_text_cannot_mint_markdown_structure(self):
+        cfg = self._branded_cfg(organization_name="Evil\n## minted heading\n---",
+                                footer_text="foot\n# note")
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context), cfg=cfg)
+        self.assertIn("Evil\\n## minted heading\\n---", md)
+        self.assertIn("foot\\n# note", md)
+        self.assertNotIn("\n## minted heading", md)
+
+    def test_branding_values_are_redacted_before_rendering(self):
+        # A secret-shaped branding value reaches the report only as its
+        # provider-prefixed mask: the prefix says which kind of credential
+        # was pasted, the value itself never renders, in any format.
+        raw = "Acme ghp_" + "A" * 39
+        cfg = self._branded_cfg(organization_name=raw, footer_text="Footer " + raw)
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context), cfg=cfg)
+        self.assertNotIn("A" * 39, md)
+        self.assertIn("ghp_[REDACTED]", md)
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context), cfg=cfg)
+        self.assertNotIn("A" * 39, html_out)
+        self.assertIn("ghp_[REDACTED]", self._body(html_out))
+
+    # -- the logo -------------------------------------------------------------
+
+    def test_logo_embeds_as_a_data_uri_in_html(self):
+        png = self._png()
+        cfg = self._branded_cfg(logo_path=str(png), organization_name="Acme Security Ltd")
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context), cfg=cfg)
+        self.assertIn('<div class="report-logo"><img src="data:image/png;base64,', html_out)
+        self.assertIn('alt="Acme Security Ltd"', html_out)
+        self.assertNotIn("report-logo", R.render(self.findings, fmt="markdown",
+                                                 context=dict(self.context), cfg=cfg))
+        # The CSP is untouched: data: stays the only permitted image source.
+        self.assertIn("default-src 'none'", html_out)
+        self.assertIn("img-src data:", html_out)
+
+    def test_logo_formats_are_sniffed_not_trusted(self):
+        png = self._png()
+        jpeg = self.p / "logo.dat"
+        jpeg.write_bytes(b"\xff\xd8\xff\xe0rest")
+        self.assertTrue(RRC._logo_data_uri(self._branded_cfg(logo_path=str(png)))
+                        .startswith("data:image/png;base64,"))
+        self.assertTrue(RRC._logo_data_uri(self._branded_cfg(logo_path=str(jpeg)))
+                        .startswith("data:image/jpeg;base64,"))
+        # A GIF (or any other magic) is refused regardless of its extension.
+        gif = self.p / "logo.png"
+        gif.write_bytes(b"GIF89a" + b"rest")
+        self.assertEqual(RRC._logo_data_uri(self._branded_cfg(logo_path=str(gif))), "")
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context),
+                            cfg=self._branded_cfg(logo_path=str(gif)))
+        self.assertNotIn("report-logo", self._body(html_out))
+
+    def test_unusable_logo_warns_and_renders_unbranded(self):
+        missing = self._branded_cfg(logo_path=str(self.p / "no-such-logo.png"))
+        directory = self._branded_cfg(logo_path=str(self.p))
+        oversized = self._branded_cfg(logo_path=str(self._png(payload=b"x" * (512 * 1024))))
+        for label, cfg in (("missing", missing), ("directory", directory),
+                           ("oversized", oversized)):
+            with self.subTest(case=label):
+                with mock.patch.object(C, "warn") as warn:
+                    self.assertEqual(RRC._logo_data_uri(cfg), "")
+                    self.assertTrue(warn.called, label)
+                html_out = R.render(self.findings, fmt="html",
+                                    context=dict(self.context), cfg=cfg)
+                self.assertNotIn("report-logo", self._body(html_out))
+
+    def test_logo_at_the_byte_cap_still_embeds(self):
+        png = self._png(payload=b"x" * (512 * 1024 - 8))
+        with mock.patch.object(C, "warn") as warn:
+            uri = RRC._logo_data_uri(self._branded_cfg(logo_path=str(png)))
+        self.assertTrue(uri.startswith("data:image/png;base64,"))
+        self.assertFalse(warn.called)
+
+    def test_logo_refused_when_it_grows_past_the_cap_before_the_read(self):
+        # The size gate runs on the directory entry, so a file that grows
+        # between the check and the read must still be refused — the read
+        # bytes are re-measured before anything is embedded.
+        png = self._png(payload=b"x" * (512 * 1024 - 8))
+        real_read = Path.read_bytes
+
+        def growing_read(self, *args, **kwargs):
+            data = real_read(self, *args, **kwargs)
+            if self == png:
+                return data + b"x"
+            return data
+
+        with mock.patch.object(Path, "read_bytes", growing_read), \
+                mock.patch.object(C, "warn") as warn:
+            self.assertEqual(RRC._logo_data_uri(self._branded_cfg(logo_path=str(png))), "")
+        self.assertTrue(any("exceeds the 512 KiB cap" in str(c) for c in warn.call_args_list))
+
+    def test_misconfigured_branding_block_renders_unbranded(self):
+        # One render reads the block for the byline, the footer, and the
+        # logo; the shape warning fires once per process, not once per read.
+        RRC._WARNED_BRANDING_SHAPES.clear()
+        with mock.patch.object(C, "warn") as warn:
+            self.assertEqual(RRC._branding_fields({"report": {"branding": "oops"}}), {})
+            self.assertEqual(RRC._logo_data_uri({"report": {"branding": "oops"}}), "")
+            self.assertEqual(warn.call_count, 1)
+            self.assertIn("must be an object", warn.call_args[0][0])
+
+    def test_whitespace_only_branding_fields_render_nothing(self):
+        # A blank-looking value is dropped before escaping (an escaped
+        # newline would survive as visible text), so neither a dangling
+        # byline label nor an empty footer blockquote can render.
+        cfg = self._branded_cfg(organization_name="   ", footer_text="\n\t")
+        self.assertEqual(RRC._branding_fields(cfg), {})
+        self.assertEqual(RMD._branding_header(cfg), "")
+        self.assertEqual(RMD._branding_footer(cfg), "")
+        md = R.render(self.findings, fmt="markdown", context=dict(self.context), cfg=cfg)
+        self.assertNotIn("Prepared by", md)
+        self.assertNotIn("\n> ", md)
+        html_out = R.render(self.findings, fmt="html", context=dict(self.context), cfg=cfg)
+        self.assertNotIn("Prepared by", self._body(html_out))
+        self.assertNotIn("<blockquote>", self._body(html_out))
+
+    # -- the PDF passthrough ---------------------------------------------------
+
+    def test_pdf_receives_the_branded_html_unchanged(self):
+        png = self._png()
+        cfg = self._branded_cfg(organization_name="Acme Security Ltd",
+                                footer_text="Confidential",
+                                logo_path=str(png))
+        captured: list[str] = []
+
+        def fake_backend(html_text: str) -> bytes:
+            captured.append(html_text)
+            return b"%PDF-1.7 mocked"
+
+        R.render_pdf(self.findings, context=dict(self.context), cfg=cfg,
+                     backends=[fake_backend])
+        self.assertEqual(len(captured), 1)
+        html_out = captured[0]
+        self.assertIn("data:image/png;base64,", html_out)
+        self.assertIn("<strong>Prepared by:</strong> Acme Security Ltd", html_out)
+        self.assertIn("<blockquote>Confidential</blockquote>", html_out)
+        self.assertIn("img-src data:", html_out)
+
+    def test_unbranded_pdf_html_carries_no_branding(self):
+        captured: list[str] = []
+
+        def fake_backend(html_text: str) -> bytes:
+            captured.append(html_text)
+            return b"%PDF-1.7 mocked"
+
+        R.render_pdf(self.findings, context=dict(self.context),
+                     backends=[fake_backend])
+        self.assertEqual(len(captured), 1)
+        self.assertNotIn("report-logo", self._body(captured[0]))
+        self.assertNotIn("Prepared by", captured[0])
 
 
 if __name__ == "__main__":

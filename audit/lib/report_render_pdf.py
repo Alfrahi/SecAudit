@@ -17,6 +17,11 @@ behind a fetcher that rejects every non-``data:`` URL, and the headless
 browser starts with networking and background fetches disabled (the HTML's own
 ``Content-Security-Policy`` ``default-src 'none'`` is additionally enforced by
 the renderer itself).
+
+Opt-in branding passes through unchanged: the rendered HTML already carries
+the organization byline and footer text, and a configured logo is embedded as
+a ``data:`` URI — the one scheme both backends accept — so a branded PDF
+needs no separate header/footer plumbing here and stays fully offline.
 """
 from __future__ import annotations
 

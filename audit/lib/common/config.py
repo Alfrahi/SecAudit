@@ -317,6 +317,10 @@ KNOWN_CONFIG_SCHEMA = {
         "bundle_max_artefact_bytes": (int,),
         "deterministic": (bool,),
         "source_date_epoch": (int,),
+        # Opt-in assessor branding; the block's inner keys are string fields
+        # validated where they are consumed (the renderers), so the schema
+        # keeps the subtree opaque like scan.secrets / sca.osv.
+        "branding": (dict,),
     },
     # Assessment profiles for --coverage-profile: name -> profile definition.
     # The per-profile shape is validated below (required stage list, optional
@@ -1271,6 +1275,18 @@ def default_config() -> dict:
             # Pinned UTC POSIX timestamp for deterministic mode; 0 = unset
             # (SOURCE_DATE_EPOCH wins when both are given).
             "source_date_epoch": 0,
+            # Client-safe report identity and opt-in branding: every field
+            # defaults to empty, so the shipped report is neutral — no
+            # engagement line, no byline, no footer, no logo — and a third
+            # party adopting the toolkit ships none of its engagement naming
+            # into their clients' reports.  The logo embeds as a data URI
+            # (PNG/JPEG only, byte-capped) so the strict-CSP HTML and the
+            # offline PDF pipeline stay self-contained.
+            "branding": {
+                "organization_name": "",
+                "footer_text": "",
+                "logo_path": "",
+            },
         },
         # Assessment profiles: the shipped surface mirrors the code's built-ins
         # (lib/coverage.py BUILTIN_PROFILES) so an operator can copy and narrow

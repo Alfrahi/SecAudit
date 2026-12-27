@@ -17,6 +17,8 @@ from .report_render_common import (
     _REMEX_INSECURE_LABEL,
     _REMEX_INTRO_PREFIX,
     _REMEX_SECURE_LABEL,
+    _branding_fields,
+    _logo_data_uri,
 )
 from .report_render_md import render_markdown
 
@@ -228,6 +230,14 @@ h1, h2, h3, h4, h5 {
   margin-top: 24px;
   margin-bottom: 14px;
   overflow-wrap: anywhere;
+}
+.report-logo {
+  margin: 0 0 16px;
+}
+.report-logo img {
+  max-height: 96px;
+  max-width: 280px;
+  height: auto;
 }
 nav.toc {
   background: var(--surface);
@@ -1141,6 +1151,28 @@ def _inject_filter_controls(body_html: str) -> str:
     return controls + "\n" + body_html
 
 
+def _inject_logo(body_html: str, cfg: C.Config | dict | None) -> str:
+    """Prepend the configured organization logo above the report body.
+
+    The logo travels as a base64 ``data:`` URI — the only image source the
+    document's CSP allows (``img-src data:``) and the only scheme the PDF
+    backends' fetchers accept — so a branded report stays self-contained and
+    offline exactly like the unbranded one.  The byline and footer need no
+    injection here: they ride the rendered Markdown this document converts.
+    """
+    data_uri = _logo_data_uri(cfg)
+    if not data_uri:
+        return body_html
+    alt = _branding_fields(cfg).get("organization_name") or "Organization logo"
+    logo = (
+        '<div class="report-logo">'
+        f'<img src="{html.escape(data_uri, quote=True)}" '
+        f'alt="{html.escape(alt, quote=True)}">'
+        "</div>"
+    )
+    return f"{logo}\n{body_html}"
+
+
 def render_html(
     findings: list[dict],
     context: dict | None = None,
@@ -1153,6 +1185,7 @@ def render_html(
     md_text = md_renderer(findings, context=context, cfg=cfg)
     title = C.redact(str((context or {}).get("pkg", "SecAudit Report")))
     body_html = _inject_filter_controls(_markdown_to_html(md_text))
+    body_html = _inject_logo(body_html, cfg)
     return (
         "<!DOCTYPE html>\n"
         "<html lang=\"en\">\n"

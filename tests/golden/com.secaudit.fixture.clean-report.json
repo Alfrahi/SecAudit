@@ -9,7 +9,7 @@
     "generated_at": "2026-01-01T00:00:00+0000",
     "include_potential": false,
     "sev_table": "| Critical | 0 |\n| High | 0 |\n| Medium | 0 |\n| Low | 0 |\n| Informational | 1 |\n| Heuristic leads (Appendix B) | 1 |",
-    "engagement": "\n**Engagement:** Local Services Android App Audit\n",
+    "engagement": "",
     "identity_lines": "\n**Run:** `run-goldenfixed0000`\n**Toolkit:** 0.1.0\n",
     "target_identity": {
       "canonical_path": "apks/sec-fixture-clean.apk",
@@ -30,9 +30,6 @@
       "rules_sha256": "run-goldenfixed0000",
       "catalog_sha256": "run-goldenfixed0000",
       "source_dirty": false
-    },
-    "engagement_info": {
-      "name": "Local Services Android App Audit"
     },
     "masvs_table": "| Control | Findings | Worst severity | Result | Examples |\n|---|---|---|---|---|\n| MASVS-NETWORK-2 | 0 | Informational | positive | \u2014 |\n| MASVS-PLATFORM-2 | 1 | Informational | info | Exported component inventory |\n| MASVS-PRIVACY-1 | 0 | Informational | positive | \u2014 |\n| MASVS-RESILIENCE-1 | 0 | Informational | positive | \u2014 |\n| MASVS-STORAGE-2 | 0 | Informational | positive | \u2014 |",
     "masvs_population_note": "\n_Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._\n",

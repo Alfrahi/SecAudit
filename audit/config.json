@@ -1,6 +1,6 @@
 {
   "project": {
-    "name": "Local Services Android App Audit",
+    "name": "",
     "engagement": "",
     "authorization_ref": ""
   },
@@ -342,7 +342,12 @@
     "analyst_review": false,
     "bundle_max_artefact_bytes": 67108864,
     "deterministic": false,
-    "source_date_epoch": 0
+    "source_date_epoch": 0,
+    "branding": {
+      "organization_name": "",
+      "footer_text": "",
+      "logo_path": ""
+    }
   },
   "coverage_profiles": {
     "android_static": {

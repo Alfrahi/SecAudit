@@ -29,6 +29,7 @@ from .report_render_common import (
     _REMEX_INTRO_PREFIX,
     _REMEX_SECURE_LABEL,
     _prose_code,
+    _branding_fields,
     redact_finding,
 )
 from .report_score import SCORE_LEGEND, _sdk_findings_cap, _thirdparty_weight, posture_grade
@@ -40,7 +41,7 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 **SHA-256:** `{sha}`
 {identity_lines}**Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
-{framework}{engagement}
+{framework}{engagement}{branding_header}
 _{honesty_note}_
 
 {executive_summary}## 1. Summary
@@ -100,7 +101,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{analyst_review_section}{appendix_b}
+{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{analyst_review_section}{appendix_b}{branding_footer}
 """
 
 IOS_TEMPLATE = """# Security Assessment Report — {pkg}
@@ -110,7 +111,7 @@ IOS_TEMPLATE = """# Security Assessment Report — {pkg}
 **SHA-256:** `{sha}`
 {identity_lines}**Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
-{framework}{engagement}
+{framework}{engagement}{branding_header}
 _{honesty_note}_
 
 {executive_summary}## 1. Summary
@@ -166,7 +167,7 @@ the app (for example encrypted Mach-O binary or biometric Keychain ACLs in use).
 - Mach-O static inspection covers binary hardening, load commands, and string/symbol imports; full ARM64 decompilation is outside the core static stage.
 - Non-native frameworks (Flutter/React Native/Unity) yield partial coverage over extracted bundles/metadata.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{analyst_review_section}{appendix_b}
+{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{analyst_review_section}{appendix_b}{branding_footer}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -188,6 +189,28 @@ def _engagement_block(cfg: C.Config | dict | None = None) -> str:
     lines = [f"**{label}:** {str(value).strip()}"
              for label, value in rows if value and str(value).strip()]
     return ("\n" + "\n".join(lines) + "\n") if lines else ""
+
+
+def _branding_header(cfg: C.Config | dict | None = None) -> str:
+    """Byline block naming the configured organization ("" when unbranded).
+
+    Rendered in the header, after the engagement lines, so a report carries
+    the assessor's identity only when `report.branding.organization_name` is
+    set — the default stays client-safe with no byline at all.
+    """
+    org = _branding_fields(cfg).get("organization_name")
+    return f"\n**Prepared by:** {org}\n" if org else ""
+
+
+def _branding_footer(cfg: C.Config | dict | None = None) -> str:
+    """Footer block for the configured footer text ("" when unbranded).
+
+    Rendered as a blockquote at the very end of the document, which both the
+    Markdown report and the HTML/PDF conversion (muted, bordered quote)
+    present as a footer.
+    """
+    text = _branding_fields(cfg).get("footer_text")
+    return f"\n> {text}\n" if text else ""
 
 
 _DERIVATION_LABELS = {
@@ -1520,6 +1543,8 @@ class _SafeDict(dict):
         "masvs_population_note",
         "identity_lines",
         "executive_summary",
+        "branding_header",
+        "branding_footer",
     })
 
     def __missing__(self, key: str) -> str:
@@ -1572,6 +1597,11 @@ def render_markdown(findings: list[dict], context: dict | None = None,
         safe_ctx["posture_grade_suffix"] = f" — posture grade {grade_val}" if grade_val else ""
         if "score_legend" not in safe_ctx:
             safe_ctx["score_legend"] = SCORE_LEGEND
+        # Opt-in branding: the byline and footer come from `report.branding`,
+        # never from the caller's context, so a caller cannot inject branding
+        # a run's configuration did not ask for.  Unset fields render nothing.
+        safe_ctx["branding_header"] = _branding_header(cfg)
+        safe_ctx["branding_footer"] = _branding_footer(cfg)
         tmpl = IOS_TEMPLATE if str(safe_ctx.get("platform") or "").strip().lower() == "ios" else TEMPLATE
         return tmpl.format_map(_SafeDict(safe_ctx))
     lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]

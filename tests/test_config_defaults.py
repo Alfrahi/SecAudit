@@ -260,6 +260,39 @@ class TestConfigDefaultsDrift(unittest.TestCase):
         self.assertRegex(digest, re.compile(r"^sha256:[0-9a-f]{64}$"))
         self.assertEqual(self.defaults["mobsf"]["image_digest"], digest)
 
+    def test_report_identity_defaults_are_neutral_and_mirrored(self):
+        # Client-safe identity: the shipped file names no engagement, so a
+        # fresh adoption renders no engagement header line, and the branding
+        # block starts fully unset on both surfaces.  `project.name` agreeing
+        # here is also what makes its former divergence exemption removable —
+        # re-adding that exemption would fail the drift gate as stale.
+        for section, keys in (
+            ("project", ("name", "engagement", "authorization_ref")),
+            ("report.branding", ("organization_name", "footer_text", "logo_path")),
+        ):
+            node_cfg, node_def = self.committed, self.defaults
+            for part in section.split("."):
+                node_cfg, node_def = node_cfg[part], node_def[part]
+            for key in keys:
+                self.assertIn(key, node_cfg, f"{section}.{key}")
+                self.assertIn(key, node_def, f"{section}.{key}")
+                self.assertEqual(node_cfg[key], "", f"{section}.{key} ships non-empty")
+                self.assertEqual(node_def[key], node_cfg[key], f"{section}.{key}")
+        self.assertNotIn(("project", "name"), CCD.INTENTIONAL_DIVERGENCES)
+
+    def test_branding_block_is_declared_and_type_checked_as_a_subtree(self):
+        # The runtime validator is two-level, so the branding subtree is
+        # declared opaque (like scan.secrets): the block itself is
+        # type-checked, its inner keys are read defensively by the renderers,
+        # and the drift gate keeps the leaf values mirrored.
+        from lib.common.config import KNOWN_CONFIG_SCHEMA, validate_config
+
+        self.assertEqual(KNOWN_CONFIG_SCHEMA["report"]["branding"], (dict,))
+        self.assertEqual(validate_config({"report": {"branding": {}}}), [])
+        warnings = validate_config({"report": {"branding": "oops"}})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("'report.branding' expected dict", warnings[0])
+
     def test_loading_a_missing_file_keeps_every_file_key(self):
         # The F5 hazard from the other side: with no config file, no key the
         # shipped file sets may silently disappear.

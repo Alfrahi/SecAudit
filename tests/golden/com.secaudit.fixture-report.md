@@ -9,8 +9,6 @@
 **Assessed:** 2026-01-01T00:00:00+0000
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
 
-**Engagement:** Local Services Android App Audit
-
 _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 13 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._
 
 ## Executive summary

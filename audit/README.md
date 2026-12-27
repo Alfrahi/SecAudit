@@ -633,7 +633,7 @@ machine-specific absolute paths.
 
 ```jsonc
 {
-  "project": { "name": "...", "engagement": "", "authorization_ref": "" },
+  "project": { "name": "", "engagement": "", "authorization_ref": "" },  // identity is opt-in: an empty name renders no engagement line at all
 
   "paths": { "apks": "apks", "work": "work", "reports": "reports" },
 
@@ -859,7 +859,12 @@ machine-specific absolute paths.
     "analyst_review": false,          // opt-in: render work/<slug>/analyst_review.json verdicts (additive, never scored)
     "bundle_max_artefact_bytes": 67108864, // per-artefact evidence-bundle cap (oversized artefacts are skipped and named)
     "deterministic": false,           // opt-in: pin the report's own timestamps (SOURCE_DATE_EPOCH / source_date_epoch)
-    "source_date_epoch": 0            // pinned UTC POSIX timestamp for deterministic mode; 0 = unset
+    "source_date_epoch": 0,           // pinned UTC POSIX timestamp for deterministic mode; 0 = unset
+    "branding": {                     // opt-in assessor branding; every field empty = a neutral, client-safe report
+      "organization_name": "",        // byline ("Prepared by:") in the MD/HTML/PDF header
+      "footer_text": "",              // footer at the end of MD/HTML/PDF
+      "logo_path": ""                 // PNG/JPEG file ≤512 KiB, embedded as a data: URI in HTML/PDF; relative paths resolve against the project root
+    }
   },
 
   "coverage_profiles": {
@@ -875,6 +880,21 @@ machine-specific absolute paths.
   }
 }
 ```
+
+Report identity is **opt-in by default**: `project.name`, `project.engagement`
+and `project.authorization_ref` ship empty, and every report header line they
+feed (`Engagement:`, `Reference:`, `Authorization:`) is omitted when its value
+is empty — a fresh adoption renders no engagement metadata at all instead of
+someone else's engagement name. The optional `report.branding` block lets an
+assessor put their own identity on reports without touching the renderers:
+`organization_name` renders as a `Prepared by:` byline in the MD/HTML/PDF
+header, `footer_text` renders as a footer at the end of MD/HTML/PDF, and
+`logo_path` points at a local PNG or JPEG (sniffed from the file's magic
+bytes, at most 512 KiB) that is embedded as a `data:` URI in the HTML report
+— the only image source the report's strict CSP allows — and flows through
+the offline PDF conversion unchanged. A missing, unreadable, oversized, or
+non-PNG/JPEG logo is refused with a warning and the report renders unbranded;
+branding never fails a report and never relaxes the CSP.
 
 Five additional keys are accepted by the config validator but are
 deliberately inert: `tools.jadx_gui`, `tools.sdkmanager`,
@@ -912,13 +932,11 @@ setting surface: the file is the documented one, the defaults are what a
 * every key in the file is declared by `KNOWN_CONFIG_SCHEMA` (which
   `validate_config` only *warns* about).
 
-Three divergences are deliberate and recorded: `project.name` (engagement
-metadata lives in the file; the default leaves the report header line empty),
-`mobsf.enabled` (the shipped file turns the local container on, the default
-keeps the offline-first posture when no file exists) and
-`scan.skip_thirdparty_paths` (the shipped file carries the curated suppression
-list; the default suppresses nothing). `_secrets` is documentation, not a
-setting, so it is exempt from having a default.
+Two divergences are deliberate and recorded: `mobsf.enabled` (the shipped file
+turns the local container on, the default keeps the offline-first posture when
+no file exists) and `scan.skip_thirdparty_paths` (the shipped file carries the
+curated suppression list; the default suppresses nothing). `_secrets` is
+documentation, not a setting, so it is exempt from having a default.
 
 `zap.mode` is clamped: anything other than a real ZAP mode falls back to
 `safe`, and a mode that permits active actions is refused — the toolkit is
@@ -3255,7 +3273,7 @@ Per-app report anatomy:
 
 | § | Section | Content |
 |---|---|---|
-| — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
+| — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata (each line omitted when its config value is empty), optional organization byline and footer from `report.branding` |
 | — | Executive summary | non-technical opening section: risk posture (score/rating + highest CVSS), top priority actions, MASVS domain readiness, plain-language coverage caveat — derived only from the populations below |
 | 1 | Summary | severity counts, **risk score/100** + rating with the A–E posture grade and scale legend (the score is penalty-based: low = high risk), §1.1 stage coverage (per-stage *Raw items* counts entries in each stage's result file before cross-engine dedupe and §1 partitioning — they can legitimately exceed §1's totals), §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
@@ -4458,7 +4476,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3505 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3523 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

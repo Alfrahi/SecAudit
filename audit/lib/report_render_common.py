@@ -6,6 +6,7 @@ facade so cross-format rendering stays strictly acyclic.
 """
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -86,3 +87,111 @@ def _prose_code(val) -> str:
     the ``Files:`` entries and ``_clean_cell`` handle it.
     """
     return _clean_prose(val).replace("`", "'")
+
+
+# --- Opt-in report branding (``report.branding``) -------------------------
+#
+# Branding is presentation-only and entirely opt-in: every field defaults to
+# empty, so the shipped report is neutral (no byline, no footer, no logo) and
+# a third party adopting the toolkit ships none of its naming into their
+# clients' reports.  The helpers here are the single read surface both the
+# Markdown and HTML renderers share.
+
+#: Upper bound on an embedded logo's file size.  The logo lands inline in
+#: every rendered HTML/PDF document as a base64 ``data:`` URI, so a path
+#: pointed at something huge must be refused, not embedded.
+_BRANDING_LOGO_MAX_BYTES = 512 * 1024
+
+#: Accepted logo formats as ``(magic bytes, MIME type)`` pairs.  The format is
+#: sniffed from the file's leading bytes — never trusted from the extension —
+#: and anything else is refused.
+_LOGO_SIGNATURES: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+)
+
+
+#: Misconfigured-block warnings already emitted this process, so one render
+#: (which reads the block for the byline, the footer, and the logo) reports a
+#: shape problem once instead of once per read.
+_WARNED_BRANDING_SHAPES: set[str] = set()
+
+
+def _branding_section(cfg: C.Config | dict | None = None) -> dict:
+    """The ``report.branding`` block, or ``{}`` (warned once) when malformed."""
+    branding = C.as_config(cfg).get("report.branding") or {}
+    if not isinstance(branding, dict):
+        if "not-an-object" not in _WARNED_BRANDING_SHAPES:
+            _WARNED_BRANDING_SHAPES.add("not-an-object")
+            C.warn("report.branding must be an object; rendering unbranded")
+        return {}
+    return branding
+
+
+def _branding_fields(cfg: C.Config | dict | None = None) -> dict[str, str]:
+    """The non-empty, prose-safe ``report.branding`` presentation fields.
+
+    Values are redacted and newline-flattened so a configured organization
+    name or footer can never mint markdown structure in the middle of a
+    report, and backticks are swapped so no code span is left open.  An
+    unset, blank, or misconfigured field is simply absent from the result —
+    a blank-looking value is checked before escaping, because an escaped
+    newline would survive as visible text — which every renderer treats as
+    "render unbranded".
+    """
+    branding = _branding_section(cfg)
+    out: dict[str, str] = {}
+    for key in ("organization_name", "footer_text"):
+        raw = branding.get(key)
+        if raw is None or not str(raw).strip():
+            continue
+        val = _prose_code(raw)
+        if val:
+            out[key] = val
+    return out
+
+
+def _logo_data_uri(cfg: C.Config | dict | None = None) -> str:
+    """A ``data:`` URI for the configured logo, or "" when refused.
+
+    ``report.branding.logo_path`` must point at an existing regular file of at
+    most :data:`_BRANDING_LOGO_MAX_BYTES` bytes whose content sniffs as PNG or
+    JPEG; anything else — missing, unreadable, oversized, or an unrecognised
+    magic — is refused with a warning and the report renders unbranded rather
+    than failing.  Relative paths resolve against the project root like every
+    other configured path.  The base64 body is generated here from the file's
+    bytes and deliberately never passed through ``C.redact()``: a secret-shape
+    pattern matching inside the encoded body would silently corrupt the image.
+    """
+    raw = str(_branding_section(cfg).get("logo_path") or "").strip()
+    if not raw:
+        return ""
+    path = C.P(raw)
+    try:
+        if not path.is_file():
+            C.warn(f"branding logo not found, rendering without it: {C.redact(raw)}")
+            return ""
+        if path.stat().st_size > _BRANDING_LOGO_MAX_BYTES:
+            C.warn(
+                f"branding logo exceeds the {_BRANDING_LOGO_MAX_BYTES // 1024} KiB cap "
+                f"({path.stat().st_size} bytes), rendering without it: {C.redact(raw)}"
+            )
+            return ""
+        data = path.read_bytes()
+    except OSError as exc:
+        C.warn(f"branding logo unreadable, rendering without it: {C.redact(raw)} ({exc})")
+        return ""
+    if len(data) > _BRANDING_LOGO_MAX_BYTES:
+        # The file grew between the size check and the read (or the platform
+        # reports directory sizes oddly): refuse rather than embed oversize.
+        C.warn(
+            f"branding logo exceeds the {_BRANDING_LOGO_MAX_BYTES // 1024} KiB cap "
+            f"({len(data)} bytes), rendering without it: {C.redact(raw)}"
+        )
+        return ""
+    for magic, mime in _LOGO_SIGNATURES:
+        if data.startswith(magic):
+            encoded = base64.b64encode(data).decode("ascii")
+            return f"data:{mime};base64,{encoded}"
+    C.warn(f"branding logo must be a PNG or JPEG file, rendering without it: {C.redact(raw)}")
+    return ""
