@@ -911,9 +911,13 @@ Two mirror-relationships must be kept in sync when editing:
 
 * `frida.hooks` above and `DEFAULT_HOOKS` inside `dynamic/hooks.py`, re-exported by
   the `dynamic/__init__.py` facade (there is exactly one such list).
-* A new rule id in `rules_code.py` / `rules_manifest.py` and its `RULE_META`
-  entry with `remediation` + `verify` (a test fails otherwise), plus
-  `REDACT_RULES` when matches can contain a secret.
+* A new code rule id in a domain module under `audit/lib/rules/` (assembled
+  by `audit/lib/rules/__init__.py`; `rules_code.py` is the re-export facade)
+  with its `_RULE_ORDER` and `RULE_META` entries (remediation + `verify`; a
+  test fails otherwise), or a new manifest/resource id in `rules_manifest.py`
+  (remediation inline, no `RULE_META` entry); both kinds need taxonomy and
+  corpus registrations, plus `REDACT_RULES` when matches can contain a
+  secret. See [`docs/RULE-AUTHORING.md`](../docs/RULE-AUTHORING.md).
 
 ### Defaults and the file must not drift
 
@@ -977,7 +981,9 @@ assignment-style secrets, key specs, Stripe/AWS/Google/GitHub/Slack tokens and
 JWTs. Prefix-bearing token shapes keep their prefix so the reader can tell
 *which* kind of credential leaked, never the secret itself — so a new
 detection rule whose matches can carry a secret must add its shape there
-**and** list the rule id in `rules_code.REDACT_RULES`. Unit tests keep
+**and** list the rule id in `REDACT_RULES`
+(`audit/lib/rules/secrets_rules.py`, re-exported by the `rules_code`
+facade). Unit tests keep
 `*SECRET*`-named rules registered in `REDACT_RULES` and verify
 rule-representative value masking across rendered finding fields for every
 entry in `REDACT_RULES`. Reports and `work/` JSON artefacts generated before a
@@ -1128,8 +1134,9 @@ whose entire match lies inside `//` or `/* ... */` comments are marked with
 `_has_flag_secure()` strip comments before matching so comments cannot suppress
 negative-control findings.
 
-Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
-(22 known library package prefixes ending in `/`), `THIRDPARTY_PREFIXES`, and
+Library noise is suppressed at segment boundaries: `SKIP_PACKAGES`
+(`audit/lib/rules/metadata.py`, re-exported by the `rules_code` facade; 22
+known library package prefixes ending in `/`), `THIRDPARTY_PREFIXES`, and
 `config.json: scan.skip_thirdparty_paths`. By default third-party sources are skipped;
 `--include-sdk-sources` (or `scan.include_sdk_scan: true`) enables scanning of SDK sources
 with findings partitioned into a dedicated report section, weighted (`scan.thirdparty_weight`,
@@ -1375,7 +1382,9 @@ smali-only findings keep the smali value.
 
 ### Code rules — Java/Kotlin (110)
 
-`RULES` in `audit/lib/rules_code.py`. Informational rows describing defensive
+`RULES` assembled from the domain modules under `audit/lib/rules/` (see
+`docs/RULE-AUTHORING.md`; `audit/lib/rules_code.py` re-exports the assembled
+list). Informational rows describing defensive
 controls or public configuration (such as certificate pinning, encrypted storage,
 modern signature schemes, or tapjacking protection) are marked positive (`POSITIVE`)
 and do not reduce the score.
@@ -4491,7 +4500,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3540 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3543 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4711,27 +4720,60 @@ time, never hand-maintained).
 
 ## Adding a rule
 
-1. Code rules: append a dict to `RULES` in `rules_code.py`
-   (`id, title, severity, masvs, cwe, glob, confidence, regex, note`). Regexes
-   compile into `COMPILED` automatically; `min_target_sdk=N` gates a rule
-   against the decoded manifest's `targetSdkVersion` (unknown SDK ⇒ applies).
-   Binary-only surfaces use `NATIVE_RULES` or `SMALI_RULES` (canonical ids so
-   they dedupe with jadx findings).
-2. Add the id to `RULE_META` with `remediation` + `verify` — a test fails
-   otherwise — and make sure it carries `impact` or `note`.
-3. If the match snippet can contain a secret value, add the id to
-   `REDACT_RULES` (and the shape to `common._redact_patterns`, never a report
-   template change); if the rule reports a *strength*, add it to `POSITIVE`
-   (severity forced to `info`).
-4. Manifest/resource rules: edit both `MANIFEST_RULES` in `rules_manifest.py`
-   (data) and `static_manifest.manifest_findings()` (payload + decision). `<paths>`
-   FileProvider payloads live in `static_manifest._paths_findings()`.
-5. `static.analyse_apk()` emits `MANIFEST-FRAMEWORK` from
+The full workflow — every surface a new rule id touches, the confidence
+policy, worked examples, and the validation gates — is in
+[`docs/RULE-AUTHORING.md`](../docs/RULE-AUTHORING.md). The short version:
+
+Code rules live in domain modules under `audit/lib/rules/` (`crypto.py`,
+`network.py`, `storage.py`, `webview_ipc.py`, `privacy_platform.py`,
+`secrets_rules.py`, plus `native.py`/`smali.py` for the binary surfaces);
+`audit/lib/rules/__init__.py` assembles them into `RULES` in the canonical
+`_RULE_ORDER`, and `rules_code.py` is a re-export facade over that package.
+The compiled tables (`COMPILED`, each with `regex_c` precompiled) are built
+**once at import time** and are not reactive: appending a dict to the
+facade's `RULES` after import mutates the list but never reaches `COMPILED`,
+so the rule silently never fires. Add the dict to the domain module and the
+id to `_RULE_ORDER` (an import-time integrity check fails otherwise), in a
+fresh process.
+
+1. Code rules: append a dict to the category's domain list in
+   `audit/lib/rules/` (`id, title, severity, masvs, cwe, glob, confidence,
+   regex, note`; optional `min_target_sdk=N` gates a rule against the decoded
+   manifest's `targetSdkVersion` — unknown SDK ⇒ applies). Binary-only
+   surfaces use `NATIVE_RULES` (`native.py`) or `SMALI_RULES` (`smali.py`,
+   canonical ids so they dedupe with jadx findings; same severity as the
+   Java twin). Both `.java` and `.kt` are scanned (a `*.java` glob also
+   matches `.kt`).
+2. Add the id to `_RULE_ORDER` in `audit/lib/rules/__init__.py`, to
+   `RULE_META` in `audit/lib/rules/metadata.py` with `remediation` +
+   `verify` (a test fails otherwise), and make sure the rule carries
+   `impact` or `note`. Add the taxonomy entry in
+   `audit/lib/catalog/rule_taxonomy.json` (matching `masvs`/`cwe`, bumped
+   `rule_count`) and the README rule-table row, and account for the id
+   exactly once — a remediation example in
+   `audit/lib/catalog/remediation_examples.json`, an exclusion in
+   `audit/lib/catalog/remediation_exclusions.json`, or a `POSITIVE` entry.
+3. Add positive **and** negative corpus samples (`TestRuleCorpus.CORPUS` in
+   `tests/test_rule_corpus_samples.py`): the corpus check is strict at 100%.
+4. If the match snippet can contain a secret value, add the id to
+   `REDACT_RULES` in `audit/lib/rules/secrets_rules.py` (plus a sample in
+   `test_every_redact_rule_masks_secret_values`) and any new shape to
+   `common._redact_patterns`, never a report template change; if the rule
+   reports a *strength*, add it to `POSITIVE` in
+   `audit/lib/rules/metadata.py` with severity `info`. A `confirmed` default
+   additionally needs an allowlist entry in
+   `tests/test_confidence_integrity.py`.
+5. Manifest/resource rules: edit both `MANIFEST_RULES` in `rules_manifest.py`
+   (data, remediation inline) and `static_manifest.manifest_findings()`
+   (payload + decision via `_mk()` — every id passed to `_mk()` must exist in
+   `MANIFEST_RULES`). `<paths>` FileProvider payloads live in
+   `static_manifest._paths_findings()` and are emitted from `analyse_apk`.
+6. `static.analyse_apk()` emits `MANIFEST-FRAMEWORK` from
    `static.detect_framework(ap)` — a coverage statement, not a control; keep it
    out of positive controls.
-6. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit or
-   `scan.skip_thirdparty_paths` in config. Both `.java` and `.kt` are scanned.
-7. Keep the regex free of catastrophic-backtracking shapes: the rule tables
+7. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit
+   (`audit/lib/rules/metadata.py`) or `scan.skip_thirdparty_paths` in config.
+8. Keep the regex free of catastrophic-backtracking shapes: the rule tables
    run against arbitrarily large decompiled sources, so an unbounded
    quantifier must never nest inside another unbounded quantifier, an
    alternation under unbounded repetition must not share a leading character
@@ -4745,7 +4787,9 @@ time, never hand-maintained).
    reason it is safe — prefer bounding windows over allowlisting.
 
 Run the test suite afterwards, and `./sec-audit all` against the fixture as an
-end-to-end check.
+end-to-end check. If fixture behaviour or rendered output changes, update
+the precision labels under `tests/precision/` and regenerate the golden
+reports (`scripts/regen_golden_reports.py`).
 
 ## Licensing
 

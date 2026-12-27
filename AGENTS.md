@@ -118,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3540 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3543 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -226,11 +226,18 @@ discrepancy and fix the right doc — don't silently pick one.
   independent of the work directory — regenerate the baseline after a SecAudit
   upgrade, and prefer `entity`/`rule_id` scope for anything long-lived. Config
   only — never secrets.
-- `audit/lib/rules_code.py` + `rules_manifest.py` — pure rule data; the
-  `static_*.py` modules execute them. `rules_code.py` holds three lists:
-  `RULES` (Java/Kotlin),
-  `NATIVE_RULES` (strings of `lib/<abi>/*.so`) and `SMALI_RULES` (fallback when
-  jadx yields no sources; reuses canonical rule ids so it dedupes with jadx).
+- Rule data: the Java/Kotlin rules live in domain modules under
+  `audit/lib/rules/` (`crypto.py`, `network.py`, `storage.py`,
+  `webview_ipc.py`, `privacy_platform.py`, `secrets_rules.py`, plus
+  `native.py` for `.so` strings and `smali.py` for the fallback when jadx
+  yields no sources; smali reuses canonical rule ids so it dedupes with
+  jadx), with `RULE_META`/`POSITIVE`/`SKIP_PACKAGES` in `metadata.py`.
+  `audit/lib/rules/__init__.py` assembles them via the canonical
+  `_RULE_ORDER` and precompiles `COMPILED`/`NATIVE_COMPILED`/`SMALI_COMPILED`
+  **once at import** — a dict appended to the facade's `RULES` after import
+  never fires. `audit/lib/rules_code.py` is a pure re-export facade over that
+  package; `rules_manifest.py` holds the manifest rules. The `static_*.py`
+  modules execute them. Full authoring workflow: `docs/RULE-AUTHORING.md`.
   `report.py` is the facade (`report_{common,baseline,arbitrate,load,score,diff,render}.py`
   handle loading, baseline, arbitration, scoring, diff/bundle, and rendering;
   `report_view.py` is the immutable per-app view model both report drivers
@@ -417,23 +424,50 @@ discrepancy and fix the right doc — don't silently pick one.
 
 ## Adding or changing a detection rule (the most common change)
 
-1. Code rules: append a dict to `RULES` in `rules_code.py`
-   (`id, title, severity, masvs, cwe, glob, confidence, regex, note`).
-   Regexes are compiled into `COMPILED` automatically. A rule that only
+Full workflow: `docs/RULE-AUTHORING.md`. The gotcha that matters most:
+`COMPILED` (with `regex_c` precompiled) is built **once at import** in
+`audit/lib/rules/__init__.py` and is not reactive — appending a dict to the
+`rules_code` facade's `RULES` after import mutates the shared list but the
+rule silently never fires. Always go through the domain module + order tuple
+below, in a fresh process.
+
+1. Code rules: append a dict to the category's list in its domain module
+   under `audit/lib/rules/` (`crypto.py`, `network.py`, `storage.py`,
+   `webview_ipc.py`, `privacy_platform.py`, `secrets_rules.py`)
+   (`id, title, severity, masvs, cwe, glob, confidence, regex, note`), and
+   add the id to the canonical `_RULE_ORDER` tuple in
+   `audit/lib/rules/__init__.py` (import-time integrity check: tuple must
+   match the assembled ids exactly, duplicates raise). A rule that only
    describes a defect on newer platforms sets `min_target_sdk=N`;
    `static.scan_code(src, target_sdk)` then gates it against the decoded
    manifest's `targetSdkVersion` (unknown SDK ⇒ rule applies).  Binary-only
-   surfaces use `NATIVE_RULES` (`.so` strings) or `SMALI_RULES` (smali
-   fallback, canonical ids so they dedupe with jadx findings).
-2. Also add the id to `RULE_META` with `remediation` + `verify` — a test fails
-   otherwise (`TestCodeRuleMetadata.test_every_code_rule_has_remediation_guidance`).
-   Same test suite requires every rule to carry `impact` or `note`.
+   surfaces use `NATIVE_RULES` in `audit/lib/rules/native.py` (`.so`
+   strings) or `SMALI_RULES` in `audit/lib/rules/smali.py` (smali fallback,
+   canonical ids so they dedupe with jadx findings; a smali entry keeps the
+   Java twin's severity — uncovered Java rules are derived automatically as
+   `SMALI_UNCOVERED_CODE_RULES`, nothing to register).
+2. Also add the id to `RULE_META` in `audit/lib/rules/metadata.py` with
+   `remediation` + `verify` — a test fails otherwise
+   (`TestCodeRuleMetadata.test_every_code_rule_has_remediation_guidance`).
+   Same test suite requires every rule to carry `impact` or `note`. Add the
+   `audit/lib/catalog/rule_taxonomy.json` entry (masvs/cwe must match the
+   rule; bump `rule_count`), the README rule-table row, and account for the
+   id exactly once as covered (`remediation_examples.json`), excluded
+   (`remediation_exclusions.json`), or positive (`POSITIVE` in
+   `audit/lib/rules/metadata.py`) — an exact-accounting test fails otherwise.
+   Add positive **and** negative corpus samples
+   (`TestRuleCorpus.CORPUS` in `tests/test_rule_corpus_samples.py`;
+   `./scripts/check_rule_corpus.py --strict` is 100% for new rules). A
+   `confirmed` default also needs an allowlist entry in
+   `tests/test_confidence_integrity.py` (locally-authoritative evidence only).
 3. If the match snippet can contain a secret value, add the id to
-   `REDACT_RULES`; if the rule reports a *strength*, add it to `POSITIVE`
-   (severity is forced to `info`).  A *new secret shape* also needs a pattern
-   in `common._redact_patterns` (never a report-template change) — token
-   shapes keep their prefix so the report says which credential leaked
-   (`ghp_[REDACTED]`), never the value.
+   `REDACT_RULES` in `audit/lib/rules/secrets_rules.py` (plus a sample in
+   `test_every_redact_rule_masks_secret_values`, whose map must equal
+   `REDACT_RULES` exactly); if the rule reports a *strength*, add it to
+   `POSITIVE` in `audit/lib/rules/metadata.py` with severity `info`.  A
+   *new secret shape* also needs a pattern in `common._redact_patterns`
+   (never a report-template change) — token shapes keep their prefix so the
+   report says which credential leaked (`ghp_[REDACTED]`), never the value.
 4. Manifest/resource rules: `MANIFEST_RULES` in `rules_manifest.py` is pure
    data; the payload extraction and decision live in `static_manifest.py:
    manifest_findings()`. Adding a rule means editing both.  **Every id passed
@@ -454,7 +488,8 @@ discrepancy and fix the right doc — don't silently pick one.
    survives `clean`. It is a coverage statement, not a control — do not add it
    to `report.POSITIVE_IDS`.
 6. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit
-   (`rules_code.SKIP_PACKAGES`) or `scan.skip_thirdparty_paths` in config.
+   (`audit/lib/rules/metadata.py`, re-exported as `rules_code.SKIP_PACKAGES`)
+   or `scan.skip_thirdparty_paths` in config.
    Both `.java` and `.kt` are scanned (a `*.java` glob also matches `.kt`).
 
 ## Runtime gotchas that will bite
@@ -572,8 +607,10 @@ discrepancy and fix the right doc — don't silently pick one.
 - Every text that reaches a report passes through `common.redact()` (and
   `report_render.redact_finding()` deep-redacts finding fields regardless of
   `rule_id`). New secret-shaped patterns belong in `common._redact_patterns`,
-  never in the report templates. `rules_code.REDACT_RULES` is the documented
-  convention for rules whose matches can carry secrets; unit tests keep
+  never in the report templates. `REDACT_RULES`
+  (`audit/lib/rules/secrets_rules.py`, re-exported by the `rules_code`
+  facade) is the documented convention for rules whose matches can carry
+  secrets; unit tests keep
   `*SECRET*`-named rules registered (`test_secret_shaped_rules_are_registered_for_redaction`)
   and verify rule-representative value masking across rendered finding fields
   for every `REDACT_RULES` entry (`test_every_redact_rule_masks_secret_values`).
