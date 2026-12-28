@@ -1485,5 +1485,189 @@ class TestZapPagination(unittest.TestCase):
         self.assertFalse(Z._hosts_join("notexample.com", {"example.com"}))
 
 
+class TestZapStubServerIntegration(unittest.TestCase):
+    """The ZAP client against a real loopback HTTP server.
+
+    Same principle as the MobSF stub suites: the capture lifecycle,
+    paginated alert export and error mapping run as actual
+    request/response conversations against an in-process stub of the ZAP
+    daemon API (127.0.0.1, ephemeral port, no Docker or external network),
+    with the auth-header transport asserted from the server side on every
+    captured request.
+    """
+
+    KEY_ENV = "TEST_ZAP_KEY"
+    KEY = "stub-integration-zap-key"
+
+    def setUp(self):
+        from tests import stubs
+
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.addCleanup(self.td.cleanup)
+
+        self.stub = stubs.ZapStub()
+        self.stub.start()
+        self.addCleanup(self.stub.stop)
+
+        self.cfg = {"zap": {"host": "127.0.0.1", "port": self.stub.port,
+                            "proxy_port": self.stub.port,
+                            "api_key_env": self.KEY_ENV},
+                    "paths": {"work": str(self.root / "work")}}
+        key_env = mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY})
+        key_env.start()
+        self.addCleanup(key_env.stop)
+
+    def _capture_warns(self) -> list[str]:
+        warns: list[str] = []
+        patcher = mock.patch.object(
+            C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return warns
+
+    def _assert_header_auth(self):
+        """Server-side proof: every captured request carries the key in the
+        header only — never as a query parameter or inside the path."""
+        self.assertTrue(self.stub.requests, "the scenario must issue requests")
+        for req in self.stub.requests:
+            self.assertEqual(req.headers.get("x-zap-api-key"), self.KEY, req.path)
+            self.assertNotIn("apikey", req.query)
+            self.assertNotIn(self.KEY, req.path)
+
+    def test_paginated_export_traverses_every_page(self):
+        from tests import stubs
+
+        total = 700
+        self.stub.sites = ["https://app.example.com"]
+        self.stub.alerts = stubs.zap_alerts(total)
+        outdir = self.root / "zap_out"
+
+        self.assertTrue(Z.export(outdir, cfg=self.cfg))
+
+        doc = C.read_json(outdir / "zap_passive.json")
+        self.assertEqual([a["alert"] for a in doc["alerts"]],
+                         [f"Alert-{i}" for i in range(total)])
+        # Server side: the client walked every page and stopped on the short one.
+        alert_reqs = self.stub.requests_to("/JSON/core/view/alerts/")
+        self.assertEqual([r.query.get("start") for r in alert_reqs], ["0", "500"])
+        for req in alert_reqs:
+            self.assertEqual(req.query.get("count"), "500")
+            self.assertEqual(req.query.get("baseurl"), "https://app.example.com")
+        self._assert_header_auth()
+
+    def test_capture_lifecycle_authenticates_every_request_server_side(self):
+        self.stub.alerts = [{"alert": "Foreign", "risk": "Low",
+                             "url": "https://elsewhere.example/x",
+                             "hostname": "elsewhere.example"}]
+        cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app"})
+        self.assertEqual(cap["isolation"]["mode"], "quarantined")
+        self.assertEqual(cap["isolation"]["pre_existing_alerts"], 1)
+
+        self.stub.alerts = [{"alert": "A", "risk": "Low",
+                             "url": "https://app.example.com/x",
+                             "hostname": "app.example.com"}]
+        self.stub.sites = ["https://app.example.com"]
+        base = self.root / "work" / "com.example.app"
+        (base / "dynamic").mkdir(parents=True)
+        C.write_json(base / "inventory.json",
+                     {"package": "com.example.app", "sha256": "cafe" * 16})
+        C.write_json(base / "dynamic" / "events.json",
+                     [{"hook": "network", "ts": 1,
+                       "data": {"event": "request", "host": "app.example.com"}}])
+        outdir = base / "dynamic" / "zap"
+        self.assertTrue(Z.export_capture(cap, outdir, cfg=self.cfg, base=base))
+        doc = C.read_json(outdir / "zap_passive.json")
+        self.assertEqual(doc["capture"]["counts"]["attributed_alerts"], 1)
+        self.assertEqual(doc["capture"]["counts"]["unattributed_alerts"], 0)
+        self._assert_header_auth()
+        # The full lifecycle crossed the wire: alert-count probe, snapshot,
+        # session reset, passive-scan config, pscan state, sites, alert page.
+        paths = {req.path for req in self.stub.requests}
+        for expected in ("/JSON/core/view/numberOfAlerts/",
+                         "/JSON/core/action/snapshotSession/",
+                         "/JSON/core/action/newSession/",
+                         "/JSON/core/action/setMode/",
+                         "/JSON/pscan/view/recordsToScan/",
+                         "/JSON/core/view/sites/",
+                         "/JSON/core/view/alerts/"):
+            self.assertIn(expected, paths)
+
+    def test_sites_abort_reasons_map_to_the_documented_vocabulary(self):
+        cases = (
+            ({"sites_payload": b"<html>not json</html>"},
+             "sites response was not JSON"),
+            ({"sites_payload": b"[1, 2, 3]"},
+             "sites response was not an object"),
+            ({"sites_status": 500},
+             "sites request failed: HTTP 500"),
+        )
+        for idx, (overrides, reason) in enumerate(cases):
+            with self.subTest(reason=reason):
+                self.stub.sites_payload = None
+                self.stub.sites_status = 200
+                self.stub.sites = ["https://app.example.com"]
+                for key, value in overrides.items():
+                    setattr(self.stub, key, value)
+                ok, got_reason, _scanners, _sites, _alerts = \
+                    Z._fetch_passive_session(cfg=self.cfg)
+                self.assertFalse(ok)
+                self.assertEqual(got_reason, reason)
+                outdir = self.root / f"out-{idx}"
+                self.assertFalse(Z.export(outdir, cfg=self.cfg))
+                self.assertFalse((outdir / "zap_passive.json").exists())
+
+    def test_alerts_page_failure_stops_pagination_keeping_earlier_pages(self):
+        from tests import stubs
+
+        self.stub.sites = ["https://app.example.com"]
+        self.stub.alerts = stubs.zap_alerts(600)
+        self.stub.alerts_error_from = 500  # first page serves, second fails
+        warns = self._capture_warns()
+        outdir = self.root / "partial_out"
+        self.assertTrue(Z.export(outdir, cfg=self.cfg))
+        doc = C.read_json(outdir / "zap_passive.json")
+        self.assertEqual(len(doc["alerts"]), 500)
+        self.assertTrue(any("alerts request returned HTTP 500" in w for w in warns),
+                        warns)
+        self._assert_header_auth()
+
+    def test_non_json_records_to_scan_records_empty_scanners(self):
+        self.stub.sites = []
+        self.stub.records_payload = b"<html>not json</html>"
+        warns = self._capture_warns()
+        outdir = self.root / "scanners_out"
+        self.assertTrue(Z.export(outdir, cfg=self.cfg))
+        doc = C.read_json(outdir / "zap_passive.json")
+        self.assertEqual(doc["scanners"], {})
+        self.assertTrue(any("recordsToScan response was not JSON" in w for w in warns),
+                        warns)
+
+    def test_proxy_port_reachability_and_listener_ensure(self):
+        import socket
+
+        # Positive reachability against the live stub port.
+        self.assertTrue(Z.is_proxy_reachable("127.0.0.1", self.stub.port, timeout=2))
+        # A closed loopback port is unreachable.
+        probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        probe.bind(("127.0.0.1", 0))
+        closed_port = probe.getsockname()[1]
+        probe.close()
+        self.assertFalse(Z.is_proxy_reachable("127.0.0.1", closed_port, timeout=1))
+
+        # A distinct proxy port is created through the network API when missing.
+        proxy_port = 18123
+        cfg = {"zap": {"host": "127.0.0.1", "port": self.stub.port,
+                       "proxy_port": proxy_port, "api_key_env": self.KEY_ENV}}
+        self.stub.local_servers = []
+        self.assertTrue(Z.ensure_proxy_listener(cfg))
+        add = self.stub.requests_to("/JSON/network/action/addLocalServer/")
+        self.assertEqual(len(add), 1)
+        self.assertEqual(add[0].query,
+                         {"address": "127.0.0.1", "port": str(proxy_port),
+                          "api": "false", "proxy": "true"})
+        self._assert_header_auth()
+
+
 if __name__ == "__main__":
     unittest.main()

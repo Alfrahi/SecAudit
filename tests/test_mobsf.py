@@ -1085,3 +1085,169 @@ class TestMobsfLogRedactionAndDeadline(unittest.TestCase):
         self.assertEqual(doc2.get("apk_sha256"), C.sha256_file(apk2))
         self.assertEqual(doc2.get("assessment", {}).get("target", {}).get("sha256"),
                          C.sha256_file(apk2))
+
+
+class TestMobsfStubServerIntegration(unittest.TestCase):
+    """The MobSF client against a real loopback HTTP server.
+
+    The mock-based suites verify the client *calls* the right things; these
+    drive the real request/response conversation against an in-process stub
+    of the MobSF API (127.0.0.1, ephemeral port, no Docker or external
+    network): auth header transport on every request, the multipart upload
+    encoding, the scan/report form payloads, and the error-mapping paths
+    (401 probe, non-JSON 200 bodies, server errors) as they behave over
+    actual HTTP.
+    """
+
+    KEY_ENV = "TEST_MOBSF_KEY"
+    KEY = "stub-integration-key"
+    TOKEN = "sk_live_" + "D" * 20 + "1111"
+
+    def setUp(self):
+        from tests import stubs
+
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.addCleanup(self.td.cleanup)
+        self.addCleanup(setattr, C, "CONFIG", self.old_config)
+
+        self.stub = stubs.MobsfStub()
+        self.stub.start()
+        self.addCleanup(self.stub.stop)
+
+        # The module config is the injection surface the client reads for its
+        # API URL and key environment; point it at the stub.
+        C.CONFIG = {"mobsf": {"api_url": self.stub.url,
+                              "api_key_env": self.KEY_ENV,
+                              "data_dir": str(self.root / ".mobsf"),
+                              "enabled": True}}
+        key_env = mock.patch.dict(os.environ, {self.KEY_ENV: self.KEY})
+        key_env.start()
+        self.addCleanup(key_env.stop)
+
+    def _apk(self, name: str = "app.apk") -> Path:
+        """A synthetic APK with a resolved work-directory mapping."""
+        apk = self.root / name
+        apk.write_bytes(b"PK\x03\x04stub")
+        wd = self.work / C.slugify(apk.stem)
+        wd.mkdir(parents=True, exist_ok=True)
+        (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.update_work_index(apk, wd, cfg=C.Config({"paths": {"work": str(self.work)}}))
+        return apk
+
+    def _cfg(self) -> C.Config:
+        return C.Config({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "mobsf": {"enabled": True},
+        })
+
+    def _capture_warns(self) -> list[str]:
+        warns: list[str] = []
+        patcher = mock.patch.object(
+            C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg)))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return warns
+
+    def test_scan_round_trip_uploads_scans_and_fetches_the_report(self):
+        upload_hash = "c0" * 16
+        self.stub.upload_payload = {"hash": upload_hash}
+        self.stub.report_payload = {
+            "code_analysis": {"findings": {
+                "insecure_logging": {
+                    "metadata": {"severity": "high",
+                                 "description": "Session token written to logcat.",
+                                 "cwe": "200"},
+                    "files": {"Logger.java": "12"},
+                }}}}
+        apk = self._apk()
+
+        self.assertEqual(M.run([apk], cfg=self._cfg()), 0)
+
+        # Server side: the whole conversation, in order, authenticated.
+        self.assertEqual([r.path for r in self.stub.requests],
+                         ["/api/v1/scans", "/api/v1/upload",
+                          "/api/v1/scan", "/api/v1/report_json"])
+        for req in self.stub.requests:
+            self.assertEqual(req.headers.get("authorization"), self.KEY)
+        self.assertEqual(self.stub.requests[0].query,
+                         {"page": "1", "page_size": "1"})
+
+        upload = self.stub.requests[1]
+        self.assertTrue(
+            upload.headers.get("content-type", "").startswith("multipart/form-data"),
+            upload.headers)
+        self.assertIn(b"PK\x03\x04stub", upload.body)
+        self.assertIn(b'name="file"', upload.body)
+        self.assertIn(b"app.apk", upload.body)
+
+        scan = self.stub.requests[2]
+        self.assertEqual(scan.form(),
+                         {"scan_type": "apk", "hash": upload_hash, "file_name": ""})
+        self.assertEqual(self.stub.requests[3].form(), {"hash": upload_hash})
+
+        # Client side: the artefacts the round trip must persist.
+        doc = C.read_json(self.work / "app" / "mobsf.json")
+        self.assertEqual(doc["hash"], upload_hash)
+        self.assertEqual(doc["apk_sha256"], C.sha256_file(apk))
+        rule_ids = [f["rule_id"] for f in doc["findings"]]
+        self.assertIn("MOBSF-insecure_logging", rule_ids)
+        raw = C.read_json(self.work / "app" / "mobsf_raw.json")
+        self.assertIn("code_analysis", raw)
+
+    def test_api_401_maps_to_the_actionable_recreate_hint(self):
+        self.stub.api_status = 401
+        warns = self._capture_warns()
+        apk = self._apk()
+        self.assertEqual(M.run([apk], cfg=self._cfg()), 1)
+        self.assertEqual(M._api_status(), 401)
+        self.assertTrue(any("401" in w and "recreate the" in w for w in warns), warns)
+        # The probe is all that reached the stub: no upload was attempted.
+        self.assertEqual([r.path for r in self.stub.requests],
+                         ["/api/v1/scans", "/api/v1/scans"])
+
+    def test_non_json_200_upload_fails_with_a_non_json_warning(self):
+        self.stub.upload_payload = b"<html>proxy error page</html>"
+        warns = self._capture_warns()
+        apk = self._apk()
+        url, headers = M._api()
+        self.assertEqual(url, self.stub.url)
+        self.assertIsNone(M._upload(apk, url, headers))
+        self.assertTrue(any("non-JSON 200 body" in w for w in warns), warns)
+
+    def test_non_json_200_report_fails_the_stage_naming_the_target(self):
+        self.stub.report_payload = b"<html>not the report</html>"
+        warns = self._capture_warns()
+        apk = self._apk()
+        with self.assertRaises(C.StageFailure) as ctx:
+            M.run([apk], cfg=self._cfg())
+        self.assertEqual(ctx.exception.rc, 1)
+        self.assertEqual(set(ctx.exception.failures), {str(apk)})
+        self.assertIn("MobSF report returned no data", ctx.exception.failures[str(apk)])
+        self.assertTrue(any("non-JSON 200 body" in w for w in warns), warns)
+        # The round trip reached the report phase over real HTTP.
+        self.assertEqual([r.path for r in self.stub.requests],
+                         ["/api/v1/scans", "/api/v1/upload",
+                          "/api/v1/scan", "/api/v1/report_json"])
+
+    def test_upload_error_surfaces_the_servers_message_redacted(self):
+        self.stub.upload_status = 403
+        self.stub.upload_payload = f"forbidden: credential {self.TOKEN}"
+        warns = self._capture_warns()
+        apk = self._apk()
+        url, headers = M._api()
+        self.assertIsNone(M._upload(apk, url, headers))
+        self.assertEqual(len(warns), 1)
+        self.assertIn("403", warns[0])
+        self.assertIn("[REDACTED]", warns[0])
+        self.assertNotIn(self.TOKEN, warns[0])
+
+    def test_scan_non_200_returns_false_and_names_the_status(self):
+        self.stub.scan_status = 500
+        warns = self._capture_warns()
+        url, headers = M._api()
+        self.assertFalse(M._scan("a" * 32, url, headers))
+        self.assertTrue(any("MobSF scan failed: 500" in w for w in warns), warns)
