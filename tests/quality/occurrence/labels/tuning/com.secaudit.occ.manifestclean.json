@@ -1,0 +1,250 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.manifestclean",
+  "app_family": "com.secaudit.occ.manifestclean",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Clean-manifest counterpart to the manifest case: the same file-level rules are labelled as absence expectations against a manifest that declares the hardened values, with the same informational indicators still firing.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.manifestclean",
+    "sha256": "077d1eeb56decfb6a27a93c3a13954083c6279089386801b21bf4419f6ac1ffd"
+  },
+  "occurrences": [
+    {
+      "id": "manifestclean-exported-inventory",
+      "rule": "MANIFEST-EXPORTED-COMPONENTS",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest component declarations",
+      "sink": "exported components inventory",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational exported-component inventory, not a defect."
+    },
+    {
+      "id": "manifestclean-flag-secure-absent",
+      "rule": "MANIFEST-FLAG-SECURE",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "absence in code",
+      "sink": "no FLAG_SECURE usage found",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational missing FLAG_SECURE signal, not a defect."
+    },
+    {
+      "id": "manifestclean-no-pinning",
+      "rule": "MANIFEST-NO-PINNING",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "absence in config and code",
+      "sink": "no pin-set or CertificatePinner evidence",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational missing pinning signal, not a defect."
+    },
+    {
+      "id": "manifestclean-allow-backup-off",
+      "rule": "MANIFEST-ALLOWBACKUP",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:allowBackup=false",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: backup is disabled."
+    },
+    {
+      "id": "manifestclean-cleartext-off",
+      "rule": "MANIFEST-CLEARTEXT",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:usesCleartextTraffic=false",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: cleartext traffic is disabled."
+    },
+    {
+      "id": "manifestclean-signature-perm",
+      "rule": "MANIFEST-CUSTOM-PERM",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest permission declaration",
+      "sink": "custom permission with signature protectionLevel",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: the only custom permission is signer-equivalent."
+    },
+    {
+      "id": "manifestclean-no-dangerous-perms",
+      "rule": "MANIFEST-DANGEROUS-PERMS",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest permission requests",
+      "sink": "INTERNET uses-permission only",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: no dangerous permission is requested."
+    },
+    {
+      "id": "manifestclean-debuggable-off",
+      "rule": "MANIFEST-DEBUGGABLE",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:debuggable=false",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: the debuggable flag is explicitly false."
+    },
+    {
+      "id": "manifestclean-no-legacy-storage",
+      "rule": "MANIFEST-LEGACY-STORAGE",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attributes",
+      "sink": "no requestLegacyExternalStorage opt-out",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: scoped storage is not opted out of."
+    },
+    {
+      "id": "manifestclean-modern-sdk",
+      "rule": "MANIFEST-SDK",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest uses-sdk",
+      "sink": "minSdkVersion 26 / targetSdkVersion 34",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: modern SDK levels."
+    },
+    {
+      "id": "manifestclean-guarded-service",
+      "rule": "MANIFEST-EXPORTED-NO-PERM",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.manifestclean.GuardedService"
+      },
+      "source": "exported component",
+      "sink": "exported service with a signature permission guard",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: the exported component carries a permission guard."
+    },
+    {
+      "id": "manifestclean-strong-perm-guard",
+      "rule": "MANIFEST-WEAK-PERM-GUARD",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.manifestclean.GuardedService"
+      },
+      "source": "exported component guard",
+      "sink": "android:permission naming a signature custom permission",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Clean surface: the guard is signer-equivalent, not a normal platform permission."
+    }
+  ]
+}

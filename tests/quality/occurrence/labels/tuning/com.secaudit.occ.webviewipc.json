@@ -1,0 +1,506 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.webviewipc",
+  "app_family": "com.secaudit.occ.webviewipc",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Occurrence ground truth is fixed by the case sources: each labelled entity is a distinct method written to exhibit (or avoid) exactly one webview/IPC rule behaviour. The broad clipboard-write indicator rule is deliberately unlabelled here: its pattern matches both clipboard calls in one combined expression, so a single logical write yields two observations and cannot be attributed as independent occurrences; the sensitive-content clipboard rule carries the clipboard labels instead.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.webviewipc",
+    "sha256": "5c6d6db857faa8df9db9922dde155c6d82787ec6436e39365999dce2b0c0c7f4"
+  },
+  "occurrences": [
+    {
+      "id": "webviewipc-pendingintent-hijack",
+      "rule": "CHAIN-PENDINGINTENT-HIJACK",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "mutablePending"
+      },
+      "source": "caller-supplied target intent",
+      "sink": "PendingIntent.getActivity with FLAG_MUTABLE",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Mutable PendingIntent lets third parties fill in the target."
+    },
+    {
+      "id": "webviewipc-clipboard-leak",
+      "rule": "IPC-CLIPBOARD-LEAK",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "copyToClipboard"
+      },
+      "source": "auth token supplied by caller",
+      "sink": "ClipboardManager.setPrimaryClip",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Sensitive material copied to the system clipboard."
+    },
+    {
+      "id": "webviewipc-dynamic-load",
+      "rule": "IPC-DYNAMIC-LOAD",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "loadPlugin"
+      },
+      "source": "caller-supplied dex path",
+      "sink": "DexClassLoader construction",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Runtime-loaded code cannot be statically audited."
+    },
+    {
+      "id": "webviewipc-exec-diagnostic",
+      "rule": "IPC-EXEC",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "runDiagnostic"
+      },
+      "source": "caller-supplied command",
+      "sink": "Runtime.exec",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Runtime command execution."
+    },
+    {
+      "id": "webviewipc-explicit-intent-extra",
+      "rule": "IPC-EXPLICIT-INTENT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "consumeTarget"
+      },
+      "source": "untrusted intent extra",
+      "sink": "getStringExtra(target)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Untrusted Intent extra consumed without validation."
+    },
+    {
+      "id": "webviewipc-explicit-intent-redirect",
+      "rule": "IPC-EXPLICIT-INTENT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "redirect"
+      },
+      "source": "untrusted intent extra",
+      "sink": "startActivity with a parcelable extra",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Intent extra consumed on the redirect path; same rule, distinct method."
+    },
+    {
+      "id": "webviewipc-intent-redirect",
+      "rule": "IPC-INTENT-REDIRECT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "redirect"
+      },
+      "source": "untrusted parcelable extra",
+      "sink": "startActivity((Intent) getParcelableExtra(next))",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Intent extra forwarded straight into startActivity."
+    },
+    {
+      "id": "webviewipc-untyped-parcelable",
+      "rule": "IPC-UNTYPED-PARCELABLE",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "redirect"
+      },
+      "source": "untrusted parcelable extra",
+      "sink": "getParcelableExtra without a type argument",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Untyped parcelable read on the redirect path."
+    },
+    {
+      "id": "webviewipc-content-access-load",
+      "rule": "WEB-CONTENT-ACCESS",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "shouldOverrideUrlLoading"
+      },
+      "source": "request URL from the loaded page",
+      "sink": "WebView.loadUrl inside the URL-override callback",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "The override in redirectingClient loads the requested URL without validation; the scanner attributes the hit to the override method name."
+    },
+    {
+      "id": "webviewipc-evaluate-js",
+      "rule": "WEB-EVALUATE-JS",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "evalDynamic"
+      },
+      "source": "caller-supplied script input",
+      "sink": "evaluateJavascript with a concatenated expression",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Dynamic script expression into evaluateJavascript."
+    },
+    {
+      "id": "webviewipc-file-access",
+      "rule": "WEB-FILE-ACCESS",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "allowFileAccess"
+      },
+      "source": "loaded page origin",
+      "sink": "setAllowFileAccess(true)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "File access enabled for file:// pages."
+    },
+    {
+      "id": "webviewipc-file-access-universal-site",
+      "rule": "WEB-FILE-ACCESS",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "allowUniversalAccess"
+      },
+      "source": "loaded page origin",
+      "sink": "setAllowUniversalAccessFromFileURLs(true)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Universal file access site under the file-access rule."
+    },
+    {
+      "id": "webviewipc-universal-file-access",
+      "rule": "WEB-UNIVERSAL-FILE-ACCESS",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "allowUniversalAccess"
+      },
+      "source": "loaded page origin",
+      "sink": "setAllowUniversalAccessFromFileURLs(true)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Universal file access lets local content read any origin."
+    },
+    {
+      "id": "webviewipc-intent-scheme-redirect",
+      "rule": "WEB-INTENT-REDIRECT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "redirectingClient"
+      },
+      "source": "request URL from the loaded page",
+      "sink": "WebView.loadUrl inside the URL-override callback",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "URL override loads the requested URL without validation."
+    },
+    {
+      "id": "webviewipc-js-bridge",
+      "rule": "WEB-JS-BRIDGE",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "exposeBridge"
+      },
+      "source": "loaded page",
+      "sink": "addJavascriptInterface",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "JavaScript interface reachable by loaded pages."
+    },
+    {
+      "id": "webviewipc-js-enabled",
+      "rule": "WEB-JS-ENABLED",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "enableJavaScript"
+      },
+      "source": "loaded page",
+      "sink": "setJavaScriptEnabled(true)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "low",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "JavaScript enabled without a stated need."
+    },
+    {
+      "id": "webviewipc-ssl-error-proceed",
+      "rule": "WEB-SSL-ERROR",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "insecureSslClient"
+      },
+      "source": "TLS error presented by the peer",
+      "sink": "SslErrorHandler.proceed",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "critical",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "SSL-error callback proceeds through the error."
+    },
+    {
+      "id": "webviewipc-clean-immutable-pending",
+      "rule": "CHAIN-PENDINGINTENT-HIJACK",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "immutablePending"
+      },
+      "source": "caller-supplied target intent",
+      "sink": "PendingIntent.getActivity with FLAG_IMMUTABLE",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: FLAG_IMMUTABLE keeps the PendingIntent immutable."
+    },
+    {
+      "id": "webviewipc-clean-clipboard-reference",
+      "rule": "IPC-CLIPBOARD-LEAK",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.IpcSites",
+        "method": "copyReference"
+      },
+      "source": "non-sensitive reference supplied by caller",
+      "sink": "ClipboardManager.setPrimaryClip",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: a non-sensitive reference copy stays silent for the sensitive-leak rule."
+    },
+    {
+      "id": "webviewipc-clean-js-disabled",
+      "rule": "WEB-JS-ENABLED",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "disableJavaScript"
+      },
+      "source": "loaded page",
+      "sink": "setJavaScriptEnabled(false)",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: JavaScript explicitly disabled."
+    },
+    {
+      "id": "webviewipc-clean-ssl-cancel",
+      "rule": "WEB-SSL-ERROR",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "strictSslClient"
+      },
+      "source": "TLS error presented by the peer",
+      "sink": "SslErrorHandler.cancel",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: the SSL-error callback cancels the load."
+    },
+    {
+      "id": "webviewipc-clean-url-filter",
+      "rule": "WEB-INTENT-REDIRECT",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.webviewipc.WebViewSites",
+        "method": "filteringClient"
+      },
+      "source": "request URL from the loaded page",
+      "sink": "host comparison in the URL-override callback",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: the override only compares the host, it never loads."
+    }
+  ]
+}

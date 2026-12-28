@@ -643,7 +643,7 @@ class TestCommittedOccurrenceCorpus(unittest.TestCase):
     def test_tuning_corpus_evaluates_clean(self):
         self.assertEqual(
             {k: self.tuning[k] for k in ("tp", "fp", "tn", "fn", "unreviewed")},
-            {"tp": 13, "fp": 0, "tn": 4, "fn": 0, "unreviewed": 0},
+            {"tp": 75, "fp": 0, "tn": 34, "fn": 0, "unreviewed": 0},
         )
         self.assertEqual(self.tuning["extra_hits"], 0)
 
@@ -662,18 +662,18 @@ class TestCommittedOccurrenceCorpus(unittest.TestCase):
 
     def test_buckets_and_positive_controls_reported_separately(self):
         buckets = self.tuning["by_bucket"]
-        self.assertEqual(buckets["defect"]["tp"], 10)
-        self.assertEqual(buckets["indicator"]["tp"], 2)
-        self.assertEqual(buckets["positive_control"]["tp"], 1)
-        self.assertEqual(buckets["clean_surface"]["tn"], 4)
+        self.assertEqual(buckets["defect"]["tp"], 61)
+        self.assertEqual(buckets["indicator"]["tp"], 9)
+        self.assertEqual(buckets["positive_control"]["tp"], 5)
+        self.assertEqual(buckets["clean_surface"]["tn"], 34)
         control = [
             o
             for c in self.tuning_cases
             for o in c["occurrences"]
             if o["bucket"] == "positive_control"
         ]
-        self.assertEqual(len(control), 1)
-        self.assertEqual(control[0]["matched_findings"][0]["positive"], True)
+        self.assertEqual(len(control), 5)
+        self.assertTrue(all(o["matched_findings"][0]["positive"] for o in control))
 
     def test_below_support_rules_report_not_estimated(self):
         low = self.tuning["by_rule"]["IOS-MACHO-CRYPTO-ECB"]
@@ -694,7 +694,7 @@ class TestCommittedOccurrenceCorpus(unittest.TestCase):
         self.assertIsNone(holdout["overall"])
         # the holdout case never leaks into tuning aggregates
         self.assertNotIn("com.secaudit.occ.holdout", rep["tuning"]["by_app"])
-        self.assertEqual(rep["tuning"]["cases"], 3)
+        self.assertEqual(rep["tuning"]["cases"], 9)
 
     def test_holdout_evaluated_only_on_explicit_request_and_advisory(self):
         rep, _ = QM.build_occurrence_report(include_holdout=True)
@@ -886,6 +886,91 @@ class TestCommittedOccurrenceCorpus(unittest.TestCase):
                 self.assertNotIn(p.suffix, {".apk", ".ipa", ".aab"}, p)
 
 
+class TestOccurrenceCorpusCountGuards(unittest.TestCase):
+    """Shrinkage guards: the tuning corpus keeps a defensible size per domain.
+
+    Domains are keyed by rule-id family, so a labelled rule whose family has
+    no domain mapping fails the guard instead of silently not counting.
+    Counts cover tuning documents only; the frozen holdout reservation is
+    pinned separately by its manifest and never inflates the tuning floors.
+    """
+
+    _DOMAINS_BY_PREFIX = (
+        ("CRYPTO-", "crypto"),
+        ("IOS-MACHO-CRYPTO-", "crypto"),
+        ("NET-", "network"),
+        ("STORE-", "storage"),
+        ("MANIFEST-", "manifest"),
+        ("SECRET-", "secrets"),
+        ("KT-", "secrets"),
+        ("WEB-", "webview_ipc"),
+        ("IPC-", "webview_ipc"),
+        ("CHAIN-", "webview_ipc"),
+        ("PRIV-", "webview_ipc"),
+    )
+    _EXPECTED_DOMAINS = {"crypto", "network", "storage", "webview_ipc", "manifest", "secrets"}
+    _TOTAL_FLOOR = 60
+    _DOMAIN_TOTAL_FLOOR = 12
+    _DOMAIN_FINDING_FLOOR = 6
+    _DOMAIN_ABSENCE_FLOOR = 3
+
+    @classmethod
+    def _domain_for_rule(cls, rule: str) -> str | None:
+        for prefix, domain in cls._DOMAINS_BY_PREFIX:
+            if rule.startswith(prefix):
+                return domain
+        return None
+
+    @classmethod
+    def _tuning_counts(cls) -> tuple[dict[str, dict[str, int]], int]:
+        docs = QM.load_occurrence_label_docs()
+        counts: dict[str, dict[str, int]] = {}
+        total = 0
+        for entry in docs.values():
+            doc = entry["doc"]
+            if doc["role"] != "tuning":
+                continue
+            for occ in doc["occurrences"]:
+                domain = cls._domain_for_rule(str(occ["rule"]))
+                if domain is None:
+                    raise AssertionError(
+                        f"labelled rule {occ['rule']!r} in {doc['package']} maps to no corpus domain"
+                    )
+                bucket = counts.setdefault(domain, {"total": 0, "finding": 0, "absence": 0})
+                bucket["total"] += 1
+                bucket["finding" if occ["expect"] == "finding" else "absence"] += 1
+                total += 1
+        return counts, total
+
+    def test_tuning_corpus_meets_total_floor_across_six_domains(self):
+        counts, total = self._tuning_counts()
+        self.assertEqual(set(counts), self._EXPECTED_DOMAINS)
+        self.assertGreaterEqual(total, self._TOTAL_FLOOR)
+        self.assertEqual(sum(c["total"] for c in counts.values()), total)
+
+    def test_each_domain_meets_per_domain_minimums(self):
+        counts, _total = self._tuning_counts()
+        for domain in sorted(self._EXPECTED_DOMAINS):
+            with self.subTest(domain=domain):
+                c = counts[domain]
+                self.assertGreaterEqual(c["total"], self._DOMAIN_TOTAL_FLOOR, domain)
+                self.assertGreaterEqual(c["finding"], self._DOMAIN_FINDING_FLOOR, domain)
+                self.assertGreaterEqual(c["absence"], self._DOMAIN_ABSENCE_FLOOR, domain)
+
+    def test_holdout_occurrences_do_not_count_toward_tuning_floors(self):
+        docs = QM.load_occurrence_label_docs()
+        tuning_total = sum(
+            len(e["doc"]["occurrences"]) for e in docs.values() if e["doc"]["role"] == "tuning"
+        )
+        holdout_total = sum(
+            len(e["doc"]["occurrences"]) for e in docs.values() if e["doc"]["role"] == "holdout"
+        )
+        _counts, counted_total = self._tuning_counts()
+        self.assertEqual(counted_total, tuning_total)
+        self.assertEqual(holdout_total, 4)
+        self.assertGreater(tuning_total + holdout_total, tuning_total)
+
+
 class TestMetricOracleMutants(unittest.TestCase):
     """Each registered mutant must move the metric in its documented direction."""
 
@@ -962,7 +1047,7 @@ class TestMetricOracleMutants(unittest.TestCase):
         counts = self._counts(labels, findings)
         self.assertGreaterEqual(counts["fn"], 1)
         # the sibling occurrence of the same rule stays a true positive
-        self.assertGreaterEqual(counts["tp"], 12)
+        self.assertEqual(counts["tp"], 74)
         passed, failures = self._gate(labels, findings)
         self.assertFalse(passed)
         self.assertTrue(any("False-negative" in f for f in failures))
@@ -970,7 +1055,7 @@ class TestMetricOracleMutants(unittest.TestCase):
     def test_extra_same_rule_hit_increments_fp_under_tp_rule(self):
         labels, findings = QM.build_mutant(self.tuning_docs, self.findings, "extra_same_rule_hit")
         counts = self._counts(labels, findings)
-        self.assertGreaterEqual(counts["tp"], 13)  # the original TP survives
+        self.assertEqual(counts["tp"], 75)  # every original TP survives
         self.assertGreaterEqual(counts["fp"], 1)
         self.assertGreaterEqual(counts["extra_hits"], 1)
         passed, failures = self._gate(labels, findings)
@@ -1023,7 +1108,7 @@ class TestOccurrenceCli(unittest.TestCase):
         self.assertTrue(occ["gate"]["passed"], occ["gate"]["failures"])
         self.assertEqual(
             {k: occ["tuning"][k] for k in ("tp", "fp", "tn", "fn", "unreviewed")},
-            {"tp": 13, "fp": 0, "tn": 4, "fn": 0, "unreviewed": 0},
+            {"tp": 75, "fp": 0, "tn": 34, "fn": 0, "unreviewed": 0},
         )
         self.assertFalse(occ["holdout"]["evaluated"])
         self.assertEqual(occ["schema"], QM.REPORT_SCHEMA_VERSION)

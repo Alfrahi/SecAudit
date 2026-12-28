@@ -1,0 +1,277 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.manifest",
+  "app_family": "com.secaudit.occ.manifest",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Occurrence ground truth is fixed by the manifest attributes: file-level rules attribute to AndroidManifest.xml, component rules attribute to the component class. Informational inventory/absence rules are labelled as indicators, not defects.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.manifest",
+    "sha256": "1a904e21b7d5ab6f681e215682e80355012d688fdb4777257d33e10e34a16bba"
+  },
+  "occurrences": [
+    {
+      "id": "manifest-allow-backup",
+      "rule": "MANIFEST-ALLOWBACKUP",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:allowBackup=true",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Backup allowed without restrictions."
+    },
+    {
+      "id": "manifest-cleartext",
+      "rule": "MANIFEST-CLEARTEXT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:usesCleartextTraffic=true",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Cleartext traffic permitted globally."
+    },
+    {
+      "id": "manifest-custom-perm",
+      "rule": "MANIFEST-CUSTOM-PERM",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest permission declaration",
+      "sink": "custom permission with normal protectionLevel",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Custom permission granted automatically to any requesting app."
+    },
+    {
+      "id": "manifest-dangerous-perms",
+      "rule": "MANIFEST-DANGEROUS-PERMS",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest permission request",
+      "sink": "READ_SMS uses-permission",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "High-risk dangerous permission requested."
+    },
+    {
+      "id": "manifest-debuggable",
+      "rule": "MANIFEST-DEBUGGABLE",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:debuggable=true",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Debuggable build flag set."
+    },
+    {
+      "id": "manifest-exported-no-perm",
+      "rule": "MANIFEST-EXPORTED-NO-PERM",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.manifest.OpenService"
+      },
+      "source": "exported component",
+      "sink": "exported service without android:permission",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Exported service reachable by any app."
+    },
+    {
+      "id": "manifest-legacy-storage",
+      "rule": "MANIFEST-LEGACY-STORAGE",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest attribute",
+      "sink": "android:requestLegacyExternalStorage=true",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Scoped-storage opt-out declared."
+    },
+    {
+      "id": "manifest-sdk-levels",
+      "rule": "MANIFEST-SDK",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest uses-sdk",
+      "sink": "minSdkVersion 21 / targetSdkVersion 28",
+      "runtime_trigger": "app code path only",
+      "severity": "low",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Weak SDK levels leave outdated platform hardening in place."
+    },
+    {
+      "id": "manifest-weak-perm-guard",
+      "rule": "MANIFEST-WEAK-PERM-GUARD",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.manifest.SyncService"
+      },
+      "source": "exported component guard",
+      "sink": "android:permission naming a normal-protection custom permission",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Exported service guarded only by a normal protectionLevel permission."
+    },
+    {
+      "id": "manifest-exported-inventory",
+      "rule": "MANIFEST-EXPORTED-COMPONENTS",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "manifest component declarations",
+      "sink": "exported components inventory",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational exported-component inventory, not a defect."
+    },
+    {
+      "id": "manifest-flag-secure-absent",
+      "rule": "MANIFEST-FLAG-SECURE",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "absence in code",
+      "sink": "no FLAG_SECURE usage found",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational missing FLAG_SECURE signal, not a defect."
+    },
+    {
+      "id": "manifest-no-pinning",
+      "rule": "MANIFEST-NO-PINNING",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml"
+      },
+      "source": "absence in config and code",
+      "sink": "no pin-set or CertificatePinner evidence",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational missing pinning signal, not a defect."
+    }
+  ]
+}

@@ -1,0 +1,342 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.network",
+  "app_family": "com.secaudit.occ.network",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Occurrence ground truth is fixed by the case sources: each labelled entity is a distinct method written to exhibit (or avoid) exactly one network rule behaviour.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.network",
+    "sha256": "e40a958bbea161b197455623c613219cb39bd2015475b2a21cf8c05e3ead3c03"
+  },
+  "occurrences": [
+    {
+      "id": "network-cleartext-report",
+      "rule": "NET-CLEARTEXT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.CleartextSites",
+        "method": "fetchLegacyReport"
+      },
+      "source": "remote report endpoint",
+      "sink": "HttpURLConnection over http",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Cleartext HTTP endpoint on a remote host."
+    },
+    {
+      "id": "network-hostname-accept-all",
+      "rule": "NET-HOSTNAME",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.HostnameSites",
+        "method": "acceptingVerifier"
+      },
+      "source": "any hostname presented by a peer",
+      "sink": "HostnameVerifier.verify returning true unconditionally",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "critical",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Hostname verifier unconditionally accepts every hostname."
+    },
+    {
+      "id": "network-raw-socket",
+      "rule": "NET-SSLSOCKET-NO-HOSTNAME",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.SocketSites",
+        "method": "rawSocket"
+      },
+      "source": "remote TLS endpoint",
+      "sink": "SSLSocketFactory.createSocket without endpoint identification",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Raw socket created without hostname verification."
+    },
+    {
+      "id": "network-tls11-protocols",
+      "rule": "NET-TLS-VERSION",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.ProtocolSites",
+        "method": "enableLegacyProtocols"
+      },
+      "source": "socket peer",
+      "sink": "setEnabledProtocols(TLSv1.1)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "TLS 1.1 left negotiable."
+    },
+    {
+      "id": "network-sslv3-context",
+      "rule": "NET-TLS-VERSION",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.ProtocolSites",
+        "method": "legacyContext"
+      },
+      "source": "socket peer",
+      "sink": "SSLContext.getInstance(SSLv3)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "SSLv3 security context."
+    },
+    {
+      "id": "network-null-cipher-suite",
+      "rule": "NET-WEAK-CIPHER-SUITE",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.ProtocolSites",
+        "method": "enableNullSuite"
+      },
+      "source": "socket peer",
+      "sink": "setEnabledCipherSuites(TLS_RSA_WITH_NULL_SHA)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "NULL-encryption cipher suite in the enabled allowlist."
+    },
+    {
+      "id": "network-trust-all-manager",
+      "rule": "NET-TRUST-ALL",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.TrustSites",
+        "method": "acceptingManager"
+      },
+      "source": "any certificate chain presented by a peer",
+      "sink": "X509TrustManager.checkServerTrusted with an empty body",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "critical",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Empty trust-manager body accepts every chain."
+    },
+    {
+      "id": "network-cert-pinning-positive",
+      "rule": "NET-CERT-PINNING",
+      "bucket": "positive_control",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.PinningSites",
+        "method": "buildPinner"
+      },
+      "source": "remote report endpoint",
+      "sink": "OkHttp CertificatePinner.Builder.add",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Positive control: certificate pinning binds connections to expected keys."
+    },
+    {
+      "id": "network-gms-provider-positive",
+      "rule": "NET-GMS-PROVIDER-UPDATED",
+      "bucket": "positive_control",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.network.PinningSites",
+        "method": "installSecurityProvider"
+      },
+      "source": "device TLS provider",
+      "sink": "ProviderInstaller.installIfNeeded",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Positive control: the GMS provider updater patches legacy TLS providers."
+    },
+    {
+      "id": "network-clean-https-report",
+      "rule": "NET-CLEARTEXT",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.network.CleartextSites",
+        "method": "fetchSecureReport"
+      },
+      "source": "remote report endpoint",
+      "sink": "HttpURLConnection over https",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: the same endpoint over HTTPS stays silent."
+    },
+    {
+      "id": "network-clean-strict-verifier",
+      "rule": "NET-HOSTNAME",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.network.HostnameSites",
+        "method": "strictVerifier"
+      },
+      "source": "hostname presented by a peer",
+      "sink": "HostnameVerifier.verify comparing the expected host",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: a verifier that compares the host stays silent."
+    },
+    {
+      "id": "network-clean-verified-socket",
+      "rule": "NET-SSLSOCKET-NO-HOSTNAME",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.network.SocketSites",
+        "method": "verifiedSocket"
+      },
+      "source": "remote TLS endpoint",
+      "sink": "SSLSocket with HTTPS endpoint identification",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: endpoint identification is enforced on the socket."
+    },
+    {
+      "id": "network-clean-modern-protocols",
+      "rule": "NET-TLS-VERSION",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.network.ProtocolSites",
+        "method": "enableModernStack"
+      },
+      "source": "socket peer",
+      "sink": "TLSv1.3 protocols",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: TLS 1.3 with an AEAD suite stays silent for the legacy-protocol rule."
+    },
+    {
+      "id": "network-clean-modern-suite",
+      "rule": "NET-WEAK-CIPHER-SUITE",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.network.ProtocolSites",
+        "method": "enableModernStack"
+      },
+      "source": "socket peer",
+      "sink": "TLS_AES_128_GCM_SHA256 suite",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: an AEAD suite stays silent for the weak-cipher rule."
+    },
+    {
+      "id": "network-clean-strict-manager",
+      "rule": "NET-TRUST-ALL",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.network.TrustSites",
+        "method": "strictManager"
+      },
+      "source": "certificate chain presented by a peer",
+      "sink": "X509TrustManager.checkServerTrusted throwing on an empty chain",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: a body that throws on failure stays silent."
+    }
+  ]
+}

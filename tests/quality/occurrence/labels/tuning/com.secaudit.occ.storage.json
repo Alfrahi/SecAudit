@@ -1,0 +1,365 @@
+{
+  "schema": "occurrence-expectations-v1",
+  "package": "com.secaudit.occ.storage",
+  "app_family": "com.secaudit.occ.storage",
+  "platform": "android",
+  "role": "tuning",
+  "notes": "Occurrence ground truth is fixed by the case sources: each labelled entity is a distinct method written to exhibit (or avoid) exactly one storage rule behaviour.",
+  "input": {
+    "kind": "synthetic-android",
+    "path": "cases/android/com.secaudit.occ.storage",
+    "sha256": "802c97cfcdd628108126d05d057c5f5ac98f207612d20e2374d091da4d7c018b"
+  },
+  "occurrences": [
+    {
+      "id": "storage-plaintext-session-token",
+      "rule": "STORE-PLAINTEXT",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.PrefsSites",
+        "method": "writeSessionToken"
+      },
+      "source": "auth_token value supplied by caller",
+      "sink": "SharedPreferences.putString(auth_token)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Credential-shaped key written to plain SharedPreferences."
+    },
+    {
+      "id": "storage-world-readable-file",
+      "rule": "STORE-MODE",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.PrefsSites",
+        "method": "openWorldReadableFile"
+      },
+      "source": "caller-selected file name",
+      "sink": "openFileOutput with MODE_WORLD_READABLE",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Deprecated world-readable mode on a private file."
+    },
+    {
+      "id": "storage-legacy-export-path",
+      "rule": "STORE-EXTERNAL",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.PrefsSites",
+        "method": "writeLegacyExport"
+      },
+      "source": "caller-supplied export content",
+      "sink": "FileOutputStream on /sdcard/export",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "World-readable legacy shared-storage path."
+    },
+    {
+      "id": "storage-plaintext-credential-db",
+      "rule": "STORE-PLAINTEXT-DB",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbSites",
+        "method": "openCredentialDb"
+      },
+      "source": "credential cache data",
+      "sink": "openOrCreateDatabase(credentials_cache.db)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Plaintext SQLite file named for credentials."
+    },
+    {
+      "id": "storage-sqli-concat",
+      "rule": "STORE-SQLI",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbSites",
+        "method": "queryAccount"
+      },
+      "source": "owner argument",
+      "sink": "rawQuery with string concatenation",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "high",
+      "confidence": "likely",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "String-concatenated SQL query."
+    },
+    {
+      "id": "storage-realm-unencrypted",
+      "rule": "STORE-UNENCRYPTED-REALM",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "buildRealm"
+      },
+      "source": "local realm data",
+      "sink": "RealmConfiguration.Builder without encryptionKey",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Realm configured without an encryption key."
+    },
+    {
+      "id": "storage-room-unencrypted",
+      "rule": "STORE-UNENCRYPTED-ROOM",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "buildRoom"
+      },
+      "source": "local database data",
+      "sink": "Room.databaseBuilder without an encrypted open-helper factory",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Room created without an encrypted open-helper factory."
+    },
+    {
+      "id": "storage-mmkv-unencrypted",
+      "rule": "STORE-UNENCRYPTED-MMKV",
+      "bucket": "defect",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "initMmkv"
+      },
+      "source": "key-value data",
+      "sink": "MMKV.defaultMMKV without a crypt key",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "medium",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "MMKV initialized without a crypt key."
+    },
+    {
+      "id": "storage-sqlcipher-positive",
+      "rule": "STORE-ENCRYPTED-DB",
+      "bucket": "positive_control",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "openSqlCipher"
+      },
+      "source": "database file and passphrase",
+      "sink": "SQLiteDatabase.openOrCreateDatabase (SQLCipher)",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "confirmed",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Positive control: SQLCipher encrypted database engine in use."
+    },
+    {
+      "id": "storage-appscoped-indicator",
+      "rule": "STORE-EXTERNAL-APPSCOPED",
+      "bucket": "indicator",
+      "expect": "finding",
+      "entity": {
+        "class": "com.secaudit.occ.storage.PrefsSites",
+        "method": "appScopedDir"
+      },
+      "source": "none",
+      "sink": "getExternalFilesDir",
+      "reachability": "internal",
+      "runtime_trigger": "app code path only",
+      "severity": "info",
+      "confidence": "potential",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Informational app-scoped external storage usage signal, not a defect."
+    },
+    {
+      "id": "storage-clean-display-name",
+      "rule": "STORE-PLAINTEXT",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.storage.PrefsSites",
+        "method": "writeDisplayName"
+      },
+      "source": "display name supplied by caller",
+      "sink": "SharedPreferences.putString(display_name)",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: the key carries no sensitive word."
+    },
+    {
+      "id": "storage-clean-private-file",
+      "rule": "STORE-MODE",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.storage.PrefsSites",
+        "method": "openPrivateFile"
+      },
+      "source": "caller-selected file name",
+      "sink": "openFileOutput with MODE_PRIVATE",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: private mode is not world-accessible."
+    },
+    {
+      "id": "storage-clean-realm-key",
+      "rule": "STORE-UNENCRYPTED-REALM",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "buildEncryptedRealm"
+      },
+      "source": "local realm data",
+      "sink": "RealmConfiguration.Builder.encryptionKey",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: the builder chain carries an encryption key."
+    },
+    {
+      "id": "storage-clean-room-factory",
+      "rule": "STORE-UNENCRYPTED-ROOM",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "buildEncryptedRoom"
+      },
+      "source": "local database data",
+      "sink": "Room.databaseBuilder.openHelperFactory",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: an encrypted helper factory is attached."
+    },
+    {
+      "id": "storage-clean-mmkv-cryptkey",
+      "rule": "STORE-UNENCRYPTED-MMKV",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbFactories",
+        "method": "initEncryptedMmkv"
+      },
+      "source": "key-value data",
+      "sink": "MMKV.defaultMMKV with a crypt key",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: a non-null crypt key is supplied."
+    },
+    {
+      "id": "storage-clean-bound-query",
+      "rule": "STORE-SQLI",
+      "bucket": "clean_surface",
+      "expect": "absence",
+      "entity": {
+        "class": "com.secaudit.occ.storage.DbSites",
+        "method": "queryAccountSafely"
+      },
+      "source": "owner argument",
+      "sink": "rawQuery with a bound placeholder",
+      "reachability": "internal",
+      "review": {
+        "status": "confirmed",
+        "reviewers": [
+          "corpus-builder"
+        ]
+      },
+      "reason": "Near-miss clean surface: a bound placeholder never concatenates user input."
+    }
+  ]
+}
