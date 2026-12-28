@@ -1213,7 +1213,19 @@ untrusted input read (intent extra, deep-link URI/`getDataString()`,
 `getQueryParameter`) whose value reaches a dangerous sink call in the *same
 method* is recorded as a flow occurrence with the source read, the sink call,
 the entity (component class + method) and both file/line locations preserved.
-The model is persisted in `static.json` under `focused_flows`; occurrences are
+One bounded level of same-class indirection is added: per-class method
+summaries are computed in a pre-pass from intra-procedural facts only (which
+parameters reach a sink catalog call, which reach a straight-line `return`,
+and which are blocked by the validation guard below), and a tainted caller
+argument passed to a same-class helper matched by name and arity emits an
+occurrence anchored at the callee's sink site with the caller → callee → sink
+helper chain recorded on the occurrence, in the finding evidence and in
+`code_flows`. Summaries are capped at 64 methods per innermost class and 512
+summary facts per model (counts and truncation are reported in the model's
+`summary` block), are consumed at depth 1 only — a summary never feeds
+another summary, so a two-helper chain stays silent — and stay silent for
+cross-class or receiver calls, ambiguous same-arity overloads and vararg
+parameters. The model is persisted in `static.json` under `focused_flows`; occurrences are
 grouped per (component, sink kind) into two `potential`-confidence chain rules:
 
 * `CHAIN-EXPORTED-INPUT-SINK` — untrusted input reaching WebView loads/`loadData`,
@@ -1226,17 +1238,24 @@ Each finding carries `code_flows` (source read step → sink call step per
 occurrence) that the SARIF renderer emits as `codeFlows`. Deliberate
 boundaries — this is flow *evidence*, not a taint engine:
 
-* one method body at a time: no cross-method, cross-class or file-wide
-  inference, and no file-scoped suppression between sibling classes — a value
+* one method body at a time, plus the one-level same-class summaries above:
+  no cross-class, reflection, callback-resolution or file-wide inference, and
+  no file-scoped suppression between sibling classes — a value
   is followed across bounded multi-hop intra-procedural copy/transform
   assignments (default up to 4 hops, cycle-safe), each occurrence recording
   its `hops` count and `chain` steps; an assignment whose value is a lambda
   never mints a hop (a variable only captured inside a deferred lambda body
-  is not a value copy);
+  is not a value copy). A param→return summary fact needs no separate
+  emission: the returned value re-enters the caller as an ordinary
+  expression, so caller-local propagation already carries it to a
+  caller-local sink. Brace-less (expression-body) methods are not
+  summarized, because the span machinery only sees braced bodies;
 * for SQL execution only the first (query-text) argument is inspected, so a
   parameterized query that binds the tainted value via `selectionArgs` stays
   silent;
-* a scheme/host inspection of the value between read and sink
+* a scheme/host inspection of the value between read and sink — or, for a
+  summary handoff, between the caller's read and its helper call, or inside
+  the helper between its parameter and its sink
   (`u.getScheme()`, `Uri.parse(u).getHost()`, `u.startsWith("https://")`)
   suppresses the occurrence when the inspection sits in the sink's own
   anonymous-class nesting context — a check inside a callback body executes
@@ -4506,7 +4525,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3558 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3568 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

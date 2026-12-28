@@ -1396,3 +1396,336 @@ class TestMultiHopFocusedFlows(unittest.TestCase):
         )
         m_for, _ = self._model({"com/demo/multihop/Main.java": for_scope_java})
         self.assertEqual({o["sink"]["method"] for o in m_for["flows"]}, {"inside"})
+
+
+class TestSameClassFlowSummaries(unittest.TestCase):
+    """One-level same-class helper summaries: depth 1, capped, potential only."""
+
+    def _model(
+        self,
+        src_files: dict[str, str],
+        *,
+        pkg: str = "com.demo.summary",
+    ):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {"AndroidManifest.xml": _manifest(pkg=pkg, exported="true")})
+            _write_tree(src, src_files)
+            graph = _graph_for(ap, src)
+            model = SF.build_focused_flows(src, app_package=pkg, component_graph=graph)
+            findings = SF.flow_findings(model)
+            return model, findings
+
+    def test_same_class_helper_sink_fires_at_callee_site(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    loadHelper(wv, u);\n"
+                "  }\n"
+                "  void openThis(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    this.loadHelper(wv, u);\n"
+                "  }\n"
+                "  void loadHelper(WebView wv, String url) {\n"
+                "    String v = url.trim();\n"
+                "    wv.loadUrl(v);\n"
+                "  }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len(model["flows"]), 2)
+        for occ in model["flows"]:
+            self.assertEqual(occ["confidence"], "potential")
+            self.assertEqual(occ["flow_scope"], "same_class_helper")
+            self.assertEqual(occ["via"], "same_class_summary")
+            self.assertEqual(occ["sink"]["method"], "loadHelper")
+            self.assertEqual(occ["line"], occ["sink"]["line"])
+            self.assertEqual(occ["hops"], 2)
+            chain = occ["helper_chain"][0]
+            self.assertEqual(chain["callee_method"], "loadHelper")
+            self.assertEqual(chain["param_index"], 1)
+            self.assertEqual(chain["param_name"], "url")
+        self.assertEqual(
+            {o["helper_chain"][0]["caller_method"] for o in model["flows"]},
+            {"open", "openThis"},
+        )
+        self.assertEqual(len(findings), 1)
+        finding = findings[0]
+        self.assertEqual(finding.confidence, "potential")
+        self.assertEqual(finding.extra["flow_scope"], "same_class_helper")
+        self.assertIn("open -> loadHelper -> loadUrl(", finding.evidence)
+        self.assertIn("caller -> callee -> sink", finding.reachability_annotation)
+        details = [s["detail"] for s in finding.extra["code_flows"]]
+        self.assertTrue(any("same-class helper call: open -> loadHelper" in d for d in details))
+        self.assertTrue(any(d.startswith("sink: loadUrl(") for d in details))
+        self.assertEqual(finding.extra["locations"][0]["helper_chain"][0]["callee_method"], "loadHelper")
+
+    def test_sanitized_helper_and_caller_validation_suppress(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.net.Uri;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    guarded(wv, u);\n"
+                "  }\n"
+                "  void openValidated(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                '    if (!"https".equals(Uri.parse(u).getScheme())) { return; }\n'
+                "    plain(wv, u);\n"
+                "  }\n"
+                "  void guarded(WebView wv, String url) {\n"
+                '    if (!"https".equals(Uri.parse(url).getScheme())) { return; }\n'
+                "    wv.loadUrl(url);\n"
+                "  }\n"
+                "  void plain(WebView wv, String url) { wv.loadUrl(url); }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(model["flows"], [])
+        self.assertEqual(findings, [])
+        # The guarded helper records a sanitized summary fact; neither
+        # handoff is consumed as a sink flow.
+        self.assertGreaterEqual(model["summary"]["same_class_summary_facts"], 1)
+
+    def test_cross_class_and_sibling_class_helpers_stay_silent(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv, Helper h) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    h.loadHelper(wv, u);\n"
+                "    siblingLoad(wv, u);\n"
+                "  }\n"
+                "}\n"
+                "class Helper {\n"
+                "  void loadHelper(WebView wv, String url) { wv.loadUrl(url); }\n"
+                "}\n"
+                "class Sibling {\n"
+                "  void siblingLoad(WebView wv, String url) { wv.loadUrl(url); }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(model["flows"], [])
+        self.assertEqual(findings, [])
+
+    def test_depth_one_only_deep_chains_and_recursion_terminate(self):
+        chain_lines = [
+            "package com.demo.summary;",
+            "import android.app.Activity;",
+            "import android.webkit.WebView;",
+            "public class Main extends Activity {",
+            "  void open(WebView wv) {",
+            '    String u = getIntent().getStringExtra("url");',
+            "    c1(wv, u);",
+            "  }",
+        ]
+        for i in range(1, 25):
+            chain_lines.append(
+                f"  void c{i}(WebView wv, String url) {{ c{i + 1}(wv, url); }}"
+            )
+        chain_lines.append("  void c25(WebView wv, String url) { wv.loadUrl(url); }")
+        chain_lines.append("}")
+        model, findings = self._model({
+            "com/demo/summary/Main.java": "\n".join(chain_lines) + "\n",
+        })
+        # Summaries never compose: open -> c1 is one level, c1 has no
+        # intra-procedural sink fact, so the deep chain stays silent.
+        self.assertEqual(model["flows"], [])
+        self.assertEqual(findings, [])
+        self.assertFalse(model["summary"]["same_class_summaries_truncated"])
+
+        recursive, rec_findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    rec(wv, u);\n"
+                "  }\n"
+                "  void rec(WebView wv, String url) {\n"
+                "    rec(wv, url);\n"
+                "    wv.loadUrl(url);\n"
+                "  }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len(recursive["flows"]), 1)
+        self.assertEqual(recursive["flows"][0]["sink"]["method"], "rec")
+        self.assertEqual(len(rec_findings), 1)
+
+    def test_sql_helper_first_argument_only_and_param_index(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.database.sqlite.SQLiteDatabase;\n"
+                "public class Main extends Activity {\n"
+                "  void open(SQLiteDatabase db) {\n"
+                '    String u = getIntent().getStringExtra("q");\n'
+                '    runQuery(db, "SELECT * FROM t WHERE x = " + u, new String[]{});\n'
+                "  }\n"
+                "  void openBound(SQLiteDatabase db) {\n"
+                '    String u = getIntent().getStringExtra("q");\n'
+                '    runQuery(db, "SELECT * FROM t WHERE x = ?", new String[]{u});\n'
+                "  }\n"
+                "  void runQuery(SQLiteDatabase db, String q, String[] args) {\n"
+                "    db.rawQuery(q, args);\n"
+                "  }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len(model["flows"]), 1)
+        occ = model["flows"][0]
+        self.assertEqual(occ["sink_kind"], "sql_execution")
+        self.assertEqual(occ["severity"], "high")
+        self.assertEqual(occ["helper_chain"][0]["caller_method"], "open")
+        self.assertEqual(occ["helper_chain"][0]["param_index"], 1)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].severity, "high")
+
+    def test_kotlin_helper_and_inline_read_argument(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.kt": (
+                "package com.demo.summary\n"
+                "import android.app.Activity\n"
+                "import android.webkit.WebView\n"
+                "class Main : Activity() {\n"
+                "  fun open(wv: WebView) {\n"
+                '    val u = intent.getStringExtra("url")\n'
+                "    loadHelper(wv, u)\n"
+                "  }\n"
+                "  fun loadHelper(wv: WebView, url: String) {\n"
+                "    val v = url.trim()\n"
+                "    wv.loadUrl(v)\n"
+                "  }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len(model["flows"]), 1)
+        self.assertEqual(model["flows"][0]["sink"]["method"], "loadHelper")
+        self.assertEqual(model["flows"][0]["helper_chain"][0]["param_name"], "url")
+        self.assertEqual(len(findings), 1)
+
+        inline_model, inline_findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    loadHelper(wv, getIntent().getStringExtra("url"));\n'
+                "  }\n"
+                "  void loadHelper(WebView wv, String url) { wv.loadUrl(url); }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len(inline_model["flows"]), 1)
+        self.assertEqual(inline_model["flows"][0]["input"]["var"], "")
+        self.assertEqual(len(inline_findings), 1)
+        self.assertEqual(inline_findings[0].confidence, "potential")
+
+    def test_many_methods_per_class_cap_truncates(self):
+        lines = [
+            "package com.demo.summary;",
+            "import android.app.Activity;",
+            "import android.webkit.WebView;",
+            "public class Main extends Activity {",
+        ]
+        for i in range(70):
+            lines.append(
+                f"  void h{i}(WebView wv, String url) {{ wv.loadUrl(url); }}"
+            )
+        lines.append("  void open(WebView wv) {")
+        lines.append('    String u = getIntent().getStringExtra("url");')
+        lines.append("    h0(wv, u);")
+        lines.append("    h69(wv, u);")
+        lines.append("  }")
+        lines.append("}")
+        model, _findings = self._model({
+            "com/demo/summary/Main.java": "\n".join(lines) + "\n",
+        })
+        # Helpers come first in source order: the first 64 summaries are
+        # retained, h69 is beyond the per-class cap and stays silent.
+        self.assertEqual(len(model["flows"]), 1)
+        self.assertEqual(model["flows"][0]["helper_chain"][0]["callee_method"], "h0")
+        self.assertEqual(model["summary"]["same_class_summaries"], 64)
+        self.assertTrue(model["summary"]["same_class_summaries_truncated"])
+
+    def test_summary_facts_cap_is_model_wide(self):
+        sink_lines = "\n".join("    wv.loadUrl(url);" for _ in range(600))
+        model, _findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    sinkAll(wv, u);\n"
+                "  }\n"
+                "  void sinkAll(WebView wv, String url) {\n"
+                f"{sink_lines}\n"
+                "  }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(model["summary"]["same_class_summary_facts"], 512)
+        self.assertTrue(model["summary"]["same_class_summaries_truncated"])
+        self.assertLessEqual(len(model["flows"]), 200)
+
+    def test_ambiguous_same_arity_overloads_are_dropped(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    go(wv, u);\n"
+                "  }\n"
+                "  void go(WebView wv, String url) { wv.loadUrl(url); }\n"
+                "  void go(String url, WebView wv) { wv.loadUrl(url); }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(model["flows"], [])
+        self.assertEqual(findings, [])
+
+    def test_return_only_helper_carries_via_caller_intra_flow(self):
+        model, findings = self._model({
+            "com/demo/summary/Main.java": (
+                "package com.demo.summary;\n"
+                "import android.app.Activity;\n"
+                "import android.webkit.WebView;\n"
+                "public class Main extends Activity {\n"
+                "  void open(WebView wv) {\n"
+                '    String u = getIntent().getStringExtra("url");\n'
+                "    String v = ident(u);\n"
+                "    wv.loadUrl(v);\n"
+                "  }\n"
+                "  String ident(String x) { return x; }\n"
+                "}\n"
+            ),
+        })
+        self.assertEqual(len(model["flows"]), 1)
+        self.assertEqual(model["flows"][0]["sink"]["method"], "open")
+        self.assertNotIn("helper_chain", model["flows"][0])
+        self.assertGreaterEqual(model["summary"]["same_class_summary_facts"], 1)
+        self.assertEqual(findings[0].extra["flow_scope"], "same_method")

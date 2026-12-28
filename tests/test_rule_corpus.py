@@ -1969,6 +1969,38 @@ class TestManifestRuleCorpus(unittest.TestCase):
                         ),
                     },
                 },
+                {
+                    # Same-class helper: the read is passed to a helper in
+                    # the component class whose parameter reaches the sink.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=(
+                            '<activity android:name=".FlowActivity" android:exported="true">'
+                            "<intent-filter>"
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="app" android:host="go"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        ),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.webkit.WebView;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(WebView wv) {\n"
+                            "    String u = getIntent().getStringExtra(\"url\");\n"
+                            "    loadHelper(wv, u);\n"
+                            "  }\n"
+                            "  void loadHelper(WebView wv, String url) {\n"
+                            "    wv.loadUrl(url);\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
             ],
             [
                 {
@@ -2046,6 +2078,75 @@ class TestManifestRuleCorpus(unittest.TestCase):
                             '    if (!"https".equals(Uri.parse(u).getScheme())) { return; }\n'
                             "    wv.loadUrl(u);\n"
                             "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+                {
+                    # Sanitized same-class handoff: the helper validates
+                    # the scheme before loading, so the summary suppresses.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=(
+                            '<activity android:name=".FlowActivity" android:exported="true">'
+                            "<intent-filter>"
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="app" android:host="go"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        ),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.net.Uri;\n"
+                            "import android.webkit.WebView;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(WebView wv) {\n"
+                            "    String u = getIntent().getStringExtra(\"url\");\n"
+                            "    loadHelper(wv, u);\n"
+                            "  }\n"
+                            "  void loadHelper(WebView wv, String url) {\n"
+                            "    if (!\"https\".equals(Uri.parse(url).getScheme())) { return; }\n"
+                            "    wv.loadUrl(url);\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                    },
+                },
+                {
+                    # Cross-class handoff: summaries never cross classes.
+                    "manifest": _manifest_xml(
+                        target_sdk=34,
+                        app_body=(
+                            '<activity android:name=".FlowActivity" android:exported="true">'
+                            "<intent-filter>"
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="app" android:host="go"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        ),
+                    ),
+                    "java": {
+                        "com/example/test/FlowActivity.java": (
+                            "package com.example.test;\n"
+                            "import android.app.Activity;\n"
+                            "import android.webkit.WebView;\n"
+                            "public class FlowActivity extends Activity {\n"
+                            "  void open(WebView wv, Helper h) {\n"
+                            "    String u = getIntent().getStringExtra(\"url\");\n"
+                            "    h.loadHelper(wv, u);\n"
+                            "  }\n"
+                            "}\n"
+                        ),
+                        "com/example/test/Helper.java": (
+                            "package com.example.test;\n"
+                            "import android.webkit.WebView;\n"
+                            "public class Helper {\n"
+                            "  void loadHelper(WebView wv, String url) { wv.loadUrl(url); }\n"
                             "}\n"
                         ),
                     },

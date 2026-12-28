@@ -783,14 +783,17 @@
     }
   },
   "focused_flows": {
-    "schema_version": "1.1",
+    "schema_version": "1.2",
     "components_analyzed": 1,
     "flows": [],
     "summary": {
       "flows": 0,
       "by_sink_kind": {},
       "by_rule_id": {},
-      "truncated": false
+      "truncated": false,
+      "same_class_summaries": 6,
+      "same_class_summary_facts": 1,
+      "same_class_summaries_truncated": false
     }
   },
   "webview_trust": {
