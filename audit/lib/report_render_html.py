@@ -986,7 +986,7 @@ def _render_paragraph(groups: list[list[str]]) -> str:
     return "<p>" + "<br>\n".join(lines_html) + "</p>"
 
 
-def _is_finding_start(blocks: list[tuple[str, Any]], idx: int) -> bool:
+def _is_finding_start(blocks: list[tuple[Any, ...]], idx: int) -> bool:
     if idx + 1 >= len(blocks):
         return False
     kind, level, _slug, _raw = blocks[idx]
@@ -1329,9 +1329,9 @@ def _render_finding_card(
     )
 
 
-def _parse_markdown_blocks(text: str) -> tuple[list[tuple[str, Any]], list[tuple[str, str]]]:
+def _parse_markdown_blocks(text: str) -> tuple[list[tuple[Any, ...]], list[tuple[str, str]]]:
     lines = text.splitlines()
-    blocks: list[tuple[str, Any]] = []
+    blocks: list[tuple[Any, ...]] = []
     toc: list[tuple[str, str]] = []
     seen_slugs: dict[str, int] = {}
     in_code = False

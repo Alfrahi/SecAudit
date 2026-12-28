@@ -622,7 +622,8 @@ def _endpoint_pairing(
         return AC.LEGACY, "no dynamic findings document exists to pair the endpoint artefact to", {}
     verdict, reason = AC.compare_target(AC.doc_target_identity(dyn_doc), cur)
     runtime = dyn_doc.get("runtime") if isinstance(dyn_doc, dict) else {}
-    proxy = runtime.get("proxy") if isinstance(runtime, dict) and isinstance(runtime.get("proxy"), dict) else {}
+    proxy_raw = runtime.get("proxy") if isinstance(runtime, dict) else None
+    proxy = proxy_raw if isinstance(proxy_raw, dict) else {}
     if dyn_health.get("status") not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
         return (verdict or AC.LEGACY), (reason or "the dynamic findings document is not usable evidence"), proxy
     if AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=c):
@@ -795,7 +796,8 @@ def load_endpoint_evidence(
         )
         records.extend(recs)
         zap_ep_health["accepted"] = len(recs)
-        counts = cap.get("counts") if isinstance(cap.get("counts"), dict) else {}
+        cap_counts = cap.get("counts")
+        counts = cap_counts if isinstance(cap_counts, dict) else {}
         unattr = counts.get("unattributed_alerts")
         if isinstance(unattr, int) and not isinstance(unattr, bool) and unattr > 0:
             gaps.append({

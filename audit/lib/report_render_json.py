@@ -151,7 +151,8 @@ def render_json(
             if isinstance(f, dict)
         ]
         doc["leads_folded_count"] = int(raw_ctx.get("folded_lead_count") or 0)
-        cov_data = dict(raw_ctx.get("coverage_data")) if isinstance(raw_ctx.get("coverage_data"), dict) else {}
+        cov_raw = raw_ctx.get("coverage_data")
+        cov_data = dict(cov_raw) if isinstance(cov_raw, dict) else {}
         if "dynamic" not in cov_data and isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
             cov_data["dynamic"] = raw_ctx["dynamic_coverage_data"]
         doc["coverage"] = redact_finding(cov_data)

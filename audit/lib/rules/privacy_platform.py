@@ -1,8 +1,13 @@
 """Privacy, logging, platform hardening, authentication, code quality, and resilience rules."""
 from __future__ import annotations
 
-# Each rule: id, title, severity, masvs, cwe, regex, glob, confidence, notes
-PRIVACY_PLATFORM_RULES = [
+from typing import Any
+
+# Each rule: id, title, severity, masvs, cwe, regex, glob, confidence, notes.
+# The explicit annotation pins the element shape: the entries mix string and
+# non-string values (e.g. target-SDK gates), and without it the list's inferred
+# element type would collapse for type checkers consuming this table.
+PRIVACY_PLATFORM_RULES: list[dict[str, Any]] = [
     # ---------------- Logging / privacy ----------------
     dict(
         id="LOG-SENSITIVE",

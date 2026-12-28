@@ -141,8 +141,10 @@ class TestMypyConfiguration(unittest.TestCase):
         # The modules whose mistakes are silent: the validator, the plugin
         # host, the cross-engine correlator, the subprocess seam, the
         # redaction leaf, the untrusted AAB parser, the pipeline orchestrator
-        # contract, the baseline-suppression data, the secret classifier, the
-        # path resolver, the tool resolver, the log leaf and the misc
+        # contract, the report scoring/arbitration/baseline core, the
+        # exporters, the format renderers and the report load/view path, the
+        # manifest analysis, the coverage machinery, the secret classifier,
+        # the path resolver, the tool resolver, the log leaf and the misc
         # helpers. Extending the list is a promotion: add a module when it is
         # clean as-is, not before.
         self.assertEqual(
@@ -176,6 +178,17 @@ class TestMypyConfiguration(unittest.TestCase):
                 "audit/lib/common/cache.py",
                 "audit/lib/osv.py",
                 "audit/lib/versioning.py",
+                "audit/lib/coverage.py",
+                "audit/lib/coverage_engine.py",
+                "audit/lib/report_load.py",
+                "audit/lib/report_render_common.py",
+                "audit/lib/report_render_html.py",
+                "audit/lib/report_render_json.py",
+                "audit/lib/report_render_md.py",
+                "audit/lib/report_render_pdf.py",
+                "audit/lib/report_render_sarif.py",
+                "audit/lib/report_view.py",
+                "audit/lib/static_manifest.py",
             ],
         )
         for rel in self.mypy["files"]:

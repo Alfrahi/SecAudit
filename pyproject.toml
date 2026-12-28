@@ -138,16 +138,16 @@ ignore = [
 "tests/test_xml_safe.py" = ["S314"]
 
 [tool.mypy]
-# Report-only type checking over the correctness core (see the blocking
-# "Type-check the correctness core" step in .github/workflows/ci.yml): the
-# modules whose mistakes are silent — the schema/validator, the plugin host,
-# the cross-engine correlator, the subprocess seam (common/exec), the
-# redaction leaf (common/redact), the untrusted AAB parser, the pipeline
-# orchestrator contract, the baseline-suppression data (common/baseline), the
-# secret classifier (secrets), the path resolver (common/paths), the tool
-# resolver (common/tools), the log leaf (common/log), the misc helpers
-# (common/misc) and the occurrence-quality evaluator (quality_metrics).
-# Extending the list is a promotion: append a module only when
+# Strict type checking over the promoted correctness-core modules (see the
+# blocking "Type-check the correctness core" step in .github/workflows/ci.yml):
+# the modules whose mistakes are silent — the schema/validator, the plugin
+# host, the cross-engine correlator, the subprocess seam, the redaction leaf,
+# the untrusted AAB parser, the pipeline orchestrator contract, the report
+# scoring/arbitration/baseline core, the exporters, the format renderers and
+# the report load/view path, the manifest analysis, the coverage machinery,
+# the config/paths/tools/log/misc helpers, the secret classifier and the
+# occurrence-quality evaluator.  The authoritative membership is the `files`
+# list below; extending it is a promotion: append a module only when
 # it is clean as-is under this exact config (no blanket `# type: ignore`, no
 # relaxations here) — re-verify cleanliness at promotion time, never assume an
 # older sweep still holds.
@@ -182,6 +182,17 @@ files = [
     "audit/lib/common/cache.py",
     "audit/lib/osv.py",
     "audit/lib/versioning.py",
+    "audit/lib/coverage.py",
+    "audit/lib/coverage_engine.py",
+    "audit/lib/report_load.py",
+    "audit/lib/report_render_common.py",
+    "audit/lib/report_render_html.py",
+    "audit/lib/report_render_json.py",
+    "audit/lib/report_render_md.py",
+    "audit/lib/report_render_pdf.py",
+    "audit/lib/report_render_sarif.py",
+    "audit/lib/report_view.py",
+    "audit/lib/static_manifest.py",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true

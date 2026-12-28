@@ -132,7 +132,7 @@ def _remex_help_parts(remex: dict[str, Any]) -> tuple[str, str]:
 
 def _sarif_masvs_taxonomy() -> tuple[dict[str, Any], dict[str, int]]:
     """Build the OWASP MASVS v2.1.0 SARIF taxonomy component and control index map."""
-    controls: list[dict[str, str]] = []
+    controls: list[dict[str, Any]] = []
     try:
         from . import masvs_taxonomy as MT
         doc = MT.load_catalog("masvs_v2.json")
@@ -182,7 +182,8 @@ def _sarif_rule_metadata(
     desc = str(f.get("description") or f.get("impact") or title)
     remediation = str(f.get("remediation") or "")
 
-    tax = f.get("taxonomy") if isinstance(f.get("taxonomy"), dict) else {}
+    tax_raw = f.get("taxonomy")
+    tax = tax_raw if isinstance(tax_raw, dict) else {}
     masvs_list = [str(x).strip() for x in (tax.get("masvs") or []) if str(x).strip()]
     if not masvs_list and f.get("masvs"):
         masvs_list = [str(f["masvs"]).strip()]
@@ -197,8 +198,8 @@ def _sarif_rule_metadata(
     help_uri = ""
     if primary_masvs:
         help_uri = f"https://mas.owasp.org/MASVS/controls/{primary_masvs}"
-    elif cwe_list and re.search(r"(\d+)", cwe_list[0]):
-        cwe_num = re.search(r"(\d+)", cwe_list[0]).group(1)
+    elif cwe_list and (cwe_m := re.search(r"(\d+)", cwe_list[0])):
+        cwe_num = cwe_m.group(1)
         help_uri = f"https://cwe.mitre.org/data/definitions/{cwe_num}.html"
     elif (info_uri := C.package_url()):
         help_uri = f"{info_uri.rstrip('/')}#rules"
@@ -312,7 +313,8 @@ def _normalize_sarif_uri(file_str: str, f: dict, rule_id: str, ctx_platform: str
     Returns ``(normalized_uri, logical_location_if_rewritten)``.
     """
     raw = str(file_str or "").strip()
-    ent = f.get("entity") if isinstance(f.get("entity"), dict) else {}
+    ent_raw = f.get("entity")
+    ent = ent_raw if isinstance(ent_raw, dict) else {}
     ent_type = str(ent.get("type") or "").strip().lower()
     ent_id = str(ent.get("id") or "").strip()
     rid_up = rule_id.upper()
@@ -353,7 +355,8 @@ def _sarif_fingerprint_discriminator(f: dict, rule_id: str, loc_uri: str) -> str
         return dyn_disc
 
     parts: list[str] = []
-    ent = f.get("entity") if isinstance(f.get("entity"), dict) else {}
+    ent_raw = f.get("entity")
+    ent = ent_raw if isinstance(ent_raw, dict) else {}
     ent_id = str(ent.get("id") or "").strip()
     if ent_id and ent_id not in ("unknown", rule_id):
         parts.append(f"ent:{ent_id}")
@@ -363,7 +366,8 @@ def _sarif_fingerprint_discriminator(f: dict, rule_id: str, loc_uri: str) -> str
     if cls_val or method_val:
         parts.append(f"sym:{cls_val}#{method_val}")
     else:
-        rjk = f.get("runtime_join_key") if isinstance(f.get("runtime_join_key"), dict) else {}
+        rjk_raw = f.get("runtime_join_key")
+        rjk = rjk_raw if isinstance(rjk_raw, dict) else {}
         rjk_disc = str(rjk.get("discriminator") or "").strip()
         if rjk_disc and rjk_disc != ent_id:
             parts.append(f"rjk:{rjk_disc}")
@@ -562,7 +566,8 @@ def render_sarif(
         # refuted_by_observation is surfaced (below and for the result kind):
         # it is the only arbitration state that moves a finding into its own
         # population — corroborated/conflicting rows stay primary defects.
-        arb_prop = f.get("arbitration") if isinstance(f.get("arbitration"), dict) else {}
+        arb_raw = f.get("arbitration")
+        arb_prop = arb_raw if isinstance(arb_raw, dict) else {}
         arb_state = str(arb_prop.get("state") or "").strip()
         is_refuted = arb_state == "refuted_by_observation"
         level = "note" if is_pos else sev_map.get(sev, "note")
@@ -582,7 +587,7 @@ def render_sarif(
                 cvss_vector=worst_vec,
             )
 
-        locations = []
+        locations: list[dict[str, Any]] = []
         raw_locs = f.get("locations") or []
         if not raw_locs and f.get("location"):
             raw_locs = [{"file": f.get("location")}]
@@ -703,7 +708,8 @@ def render_sarif(
                 result_entry["codeFlows"] = [{"threadFlows": [{"locations": flow_locs}]}]
         if f.get("suppressed"):
             supp: dict[str, Any] = {"kind": "external"}
-            sup_obj = f.get("suppression") if isinstance(f.get("suppression"), dict) else {}
+            sup_raw = f.get("suppression")
+            sup_obj = sup_raw if isinstance(sup_raw, dict) else {}
             reason = str(
                 f.get("suppressed_reason")
                 or sup_obj.get("reason")
@@ -724,7 +730,8 @@ def render_sarif(
         res_srcs = sorted(_sources(f))
         reach_prop = str(f.get("reachability") or "").strip()
         reach_note_prop = str(f.get("reachability_annotation") or "").strip()
-        f_extra_sarif = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+        extra_raw = f.get("extra")
+        f_extra_sarif = extra_raw if isinstance(extra_raw, dict) else {}
         pre_reach_prop = str(
             f.get("pre_reachability_severity")
             or f_extra_sarif.get("pre_reachability_severity")
@@ -822,8 +829,10 @@ def render_sarif(
         **({"informationUri": info_uri} if info_uri else {}),
         "rules": list(sarif_rules.values()),
     }
-    cov_data = ctx.get("coverage_data") if isinstance(ctx.get("coverage_data"), dict) else {}
-    stages_map = cov_data.get("stages") if isinstance(cov_data.get("stages"), dict) else {}
+    cov_raw = ctx.get("coverage_data")
+    cov_data = cov_raw if isinstance(cov_raw, dict) else {}
+    stages_raw = cov_data.get("stages")
+    stages_map = stages_raw if isinstance(stages_raw, dict) else {}
     # executionSuccessful is the headline completeness flag a CI consumer reads
     # before the stage_coverage properties block.  It flipped to False only
     # for error/timeout, so a run whose stages were ``not_run`` or
@@ -832,7 +841,8 @@ def render_sarif(
     # Unusable stage artefacts (corrupt/truncated/fully-rejected findings
     # documents) also flip it: a run whose evidence could not be trusted is
     # not a successful execution, even when every stage state says ran.
-    health = cov_data.get("artefact_health") if isinstance(cov_data.get("artefact_health"), dict) else {}
+    health_raw = cov_data.get("artefact_health")
+    health = health_raw if isinstance(health_raw, dict) else {}
     exec_ok = not any(
         isinstance(st, dict) and st.get("state") in ("error", "timeout", "unavailable", "not_run")
         for st in stages_map.values()
@@ -842,7 +852,8 @@ def render_sarif(
         run_props["package"] = ctx["pkg"]
     if ctx.get("sha"):
         run_props["sha256"] = ctx["sha"]
-    run_identity = ctx.get("run_identity") if isinstance(ctx.get("run_identity"), dict) else {}
+    ident_raw = ctx.get("run_identity")
+    run_identity = ident_raw if isinstance(ident_raw, dict) else {}
     if run_identity.get("run_id"):
         run_props["run_id"] = run_identity["run_id"]
     if ctx.get("generated_at") or ctx.get("ts"):

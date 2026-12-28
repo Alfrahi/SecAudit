@@ -254,7 +254,8 @@ def _zap_capture_boundary_note(capture: dict) -> str:
     """
     if not isinstance(capture, dict):
         return ""
-    iso = capture.get("isolation") if isinstance(capture.get("isolation"), dict) else {}
+    iso_raw = capture.get("isolation")
+    iso = iso_raw if isinstance(iso_raw, dict) else {}
     mode = str(iso.get("mode") or "")
     parts: list[str] = []
     if mode == "unisolated":
@@ -281,8 +282,10 @@ def _zap_capture_boundary_note(capture: dict) -> str:
             "an alert is attributed to this target only when its host also appears in "
             "this target's own runtime or static evidence"
         )
-    attr = capture.get("attribution") if isinstance(capture.get("attribution"), dict) else {}
-    counts = capture.get("counts") if isinstance(capture.get("counts"), dict) else {}
+    attr_raw = capture.get("attribution")
+    attr = attr_raw if isinstance(attr_raw, dict) else {}
+    counts_raw = capture.get("counts")
+    counts = counts_raw if isinstance(counts_raw, dict) else {}
     unattr = counts.get("unattributed_alerts")
     if isinstance(unattr, int) and unattr > 0:
         hosts = attr.get("unattributed_hosts")
@@ -366,7 +369,8 @@ def _endpoint_row(rec: dict) -> str:
     port = rec.get("port")
     host_part = f"{host}:{port}" if port else host
     endpoint = f"{scheme}://{host_part}" if scheme else host_part
-    trust = rec.get("trust") if isinstance(rec.get("trust"), dict) else {}
+    trust_raw = rec.get("trust")
+    trust = trust_raw if isinstance(trust_raw, dict) else {}
     if not endpoint and not trust.get("behavior"):
         # Neither an endpoint nor a trust decision: nothing renderable.
         return ""
@@ -442,7 +446,8 @@ def render_endpoint_section(view: dict | None) -> str:
         lines.append(
             f"_The merged endpoint list itself was truncated at "
             f"{NE.MAX_ENDPOINTS} records; some observations are not shown._")
-    pin = view.get("pinning") if isinstance(view.get("pinning"), dict) else {}
+    pin_raw = view.get("pinning")
+    pin = pin_raw if isinstance(pin_raw, dict) else {}
     prose = _PINNING_PROSE.get(str(pin.get("verdict") or "not_established"))
     if prose:
         pin_hosts = pin.get("pin_hosts") or []
@@ -673,7 +678,7 @@ def _masvs_table(findings: list[dict]) -> str:
             )
         else:
             worst = "info"
-        if defects and C.SEV_ORDER.get(worst, 0) > C.SEV_ORDER.get("info"):
+        if defects and C.SEV_ORDER.get(worst, 0) > C.SEV_ORDER.get("info", 0):
             verdict = "fail"
         elif defects:
             verdict = "info"
@@ -1106,7 +1111,8 @@ _SOURCE_DISPLAY_ORDER = ("static", "dynamic", "mobsf", "sca", "zap", "apkid", "s
 def _format_source(f: dict) -> str:
     """Render engine provenance with icons for linked cross-engine findings."""
     srcs = _sources(f)
-    corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    corr_raw = f.get("correlation")
+    corr = corr_raw if isinstance(corr_raw, dict) else {}
     is_linked = (len(srcs) > 1) or (corr.get("state") == "linked")
     if not is_linked:
         return _clean_prose(f.get("source") or "static")
@@ -1315,7 +1321,8 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         extra = "\n**Files:** " + ", ".join(f"`{x}`" for x in safe_files)
         if len(files) > cap:
             extra += f" _(truncated; cap {cap})_"
-    f_extra = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+    extra_raw = f.get("extra")
+    f_extra = extra_raw if isinstance(extra_raw, dict) else {}
     raw_locs = f.get("locations") or f_extra.get("locations") or []
     is_loc_trunc = bool(
         f.get("locations_truncated")
@@ -1386,7 +1393,8 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         if arb_tier:
             msg += f" — call-site match: {arb_tier}"
         lines.append(msg)
-    corrob = f.get("corroboration") if isinstance(f.get("corroboration"), dict) else {}
+    corrob_raw = f.get("corroboration")
+    corrob = corrob_raw if isinstance(corrob_raw, dict) else {}
     if corrob.get("state") == "taint_corroborated":
         c_eng = _clean_prose(corrob.get("engine") or "flowdroid")
         c_rid = _prose_code(corrob.get("rule_id") or "FLOW")
@@ -1398,7 +1406,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         lines.append(f"- **Corroboration:** {c_msg}")
     merged_ev = f.get("merged_evidence") if isinstance(f.get("merged_evidence"), list) else []
     if merged_ev:
-        ev_parts = []
+        ev_parts: list[str] = []
         for entry in merged_ev[:3]:
             if not isinstance(entry, dict):
                 continue
@@ -1410,7 +1418,8 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
                 ev_parts.append(f"{tag}: {m_txt[:140]}")
         if ev_parts:
             lines.append(f"- **Additional Engine Evidence:** {'; '.join(ev_parts)}")
-    corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    corr_raw = f.get("correlation")
+    corr = corr_raw if isinstance(corr_raw, dict) else {}
     if corr.get("state") == "linked":
         tier_label = _clean_prose(corr.get("match_tier") or "linked")
         join_key = _clean_prose(corr.get("join_key") or "").replace("`", "'")
@@ -1428,7 +1437,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         lines.append(f"- **Reachability:** {_clean_prose(reach_note)}")
     reach_ev = f.get("reachability_evidence")
     if isinstance(reach_ev, list) and reach_ev and reach_val not in ("", "unknown"):
-        ev_parts: list[str] = []
+        ev_parts = []
         for e_item in reach_ev[:3]:
             if not isinstance(e_item, dict):
                 continue

@@ -7,6 +7,7 @@ this module stays pure and unit-testable.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 MASVS = {
     "debug": "MASVS-RESILIENCE-1",
@@ -102,7 +103,10 @@ class Finding:
 # by static.py, which extracts the payload from the manifest.
 # --------------------------------------------------------------------------
 
-MANIFEST_RULES = {
+# The explicit annotation pins the value shape: entries mix string and tuple
+# values (e.g. ``slots``), and without it the mapping's inferred value type
+# would collapse for type checkers consuming this table.
+MANIFEST_RULES: dict[str, dict[str, Any]] = {
     "MANIFEST-DEBUGGABLE": dict(
         id="MANIFEST-DEBUGGABLE",
         title="Application declares android:debuggable=true",

@@ -181,7 +181,7 @@ def parse_manifest(manifest: Path) -> dict:
                         de[k] = val
                 if de:
                     data_entries.append(de)
-            uri_groups = []
+            uri_groups: list[dict[str, Any]] = []
             for g in f.findall("uri-relative-filter-group"):
                 allow_attr = _attr(g, "allow")
                 allow = (allow_attr or "true").lower() != "false"
@@ -196,8 +196,8 @@ def parse_manifest(manifest: Path) -> dict:
                         g_data.append(gde)
                 uri_groups.append({"allow": allow, "data": g_data})
             schemes = [(_attr(d, "scheme"), _attr(d, "host")) for d in data_els]
-            for g in uri_groups:
-                for gde in g["data"]:
+            for ug in uri_groups:
+                for gde in ug["data"]:
                     if gde.get("scheme"):
                         schemes.append((gde.get("scheme"), gde.get("host")))
             f_entry: dict[str, Any] = {
@@ -1145,16 +1145,16 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
         in mf.get("uses_permissions", [])
     )
     if media_services or media_permission:
-        evidence = []
+        media_evidence = []
         if media_services:
-            evidence.append("services: " + "; ".join(
+            media_evidence.append("services: " + "; ".join(
                 str(c.get("name") or "unknown") for c in media_services))
         if media_permission:
-            evidence.append("requests android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
+            media_evidence.append("requests android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
         F.append(_mk(
             "PLAT-MEDIA-PROJECTION",
             "confirmed",
-            "MediaProjection capability declared (" + ", ".join(evidence) + ")",
+            "MediaProjection capability declared (" + ", ".join(media_evidence) + ")",
             location="AndroidManifest.xml",
             extra={"media_projection_services": [c.get("name") for c in media_services]},
         ))
@@ -1604,7 +1604,7 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
                 )
             )
             reports.append(summary)
-            record = {
+            record: dict[str, Any] = {
                 "file": rel_file,
                 "attribute": attr_name,
                 "governing": attr_name == governing,

@@ -117,7 +117,7 @@ def _deny_external_fetcher(url: str, *args: object, **kwargs: object):
         raise ValueError(
             f"external resource blocked during PDF rendering: {C.redact(str(url))}")
     from weasyprint import default_url_fetcher  # lazy: only on the allowed path
-    return default_url_fetcher(url, *args, **kwargs)  # type: ignore[arg-type]
+    return default_url_fetcher(url, *args, **kwargs)
 
 
 def _render_with_weasyprint(html_text: str) -> bytes:
@@ -220,8 +220,14 @@ def render_pdf(
             chain.append(("weasyprint", _render_with_weasyprint))
         browser = find_chromium()
         if browser:
-            chain.append((f"headless browser ({browser})",
-                          lambda text, _bin=browser: _render_with_chromium(text, _bin)))
+            # Bind the narrowed value first: a nested def's default is checked
+            # outside the enclosing truthiness narrowing.
+            _browser_bin: str = browser
+
+            def _browser_backend(text: str, _bin: str = _browser_bin) -> bytes:
+                return _render_with_chromium(text, _bin)
+
+            chain.append((f"headless browser ({browser})", _browser_backend))
     if not chain:
         raise PdfBackendUnavailable(_install_hint())
     errors: list[str] = []

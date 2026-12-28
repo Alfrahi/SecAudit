@@ -1,8 +1,13 @@
 """WebView and IPC/component-communication code rules."""
 from __future__ import annotations
 
-# Each rule: id, title, severity, masvs, cwe, regex, glob, confidence, notes
-WEBVIEW_IPC_RULES = [
+from typing import Any
+
+# Each rule: id, title, severity, masvs, cwe, regex, glob, confidence, notes.
+# The explicit annotation pins the element shape: the entries mix string and
+# non-string values, and without it the list's inferred element type would
+# collapse for type checkers consuming this table.
+WEBVIEW_IPC_RULES: list[dict[str, Any]] = [
     # ---------------- WebView ----------------
     dict(
         id="WEB-JS-BRIDGE",

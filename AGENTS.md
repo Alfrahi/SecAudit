@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, dependency-pin parity verification (`scripts/check_dep_pins.py` — the four top-level pin surfaces must name identical versions; RUNBOOK, "Monthly dependency review"), golden-report verification, the live static-to-golden canary and the strict precision harness in one job — as a `fail-fast: false` matrix over Python 3.11/3.12/3.13 (the `requires-python = ">=3.11"` floor is proven, not claimed; a version-specific failure is fixed in code, never excluded from the matrix; the `lint`/`coverage`/`smoke`/`differential` jobs stay on the single 3.13 pin for cost) — a `lint` job (`ruff check .`, mypy over the correctness core, and the `scripts/check_rule_regex.py` rule-regex safety lint, all blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job (its `coverage report` enforces the `fail_under` ratchet from `pyproject.toml` — the floor may move up, never down), the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked — and pin + print JDK 21 via `setup-java`, because the test/coverage jobs' canaries and suite invoke apktool/jadx and the smoke job builds fixtures with aapt2/d8/apksigner; the toolkit resolves Java via `JAVA_HOME` first, RUNBOOK §7), and a differential job that gates on `scripts/compare_runs.py` exit `3` — plus two gitleaks secret-scanning jobs: a push/PR commit-range scan and a weekly scheduled full-history pass (`schedule` trigger; `.gitleaks.toml` allowlists the deliberate synthetic secret content paths-only; the five core jobs guard themselves out of scheduled runs with `if: github.event_name != 'schedule'`).
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, dependency-pin parity verification (`scripts/check_dep_pins.py` — the four top-level pin surfaces must name identical versions; RUNBOOK, "Monthly dependency review"), golden-report verification, the live static-to-golden canary and the strict precision harness in one job — as a `fail-fast: false` matrix over Python 3.11/3.12/3.13 (the `requires-python = ">=3.11"` floor is proven, not claimed; a version-specific failure is fixed in code, never excluded from the matrix; the `lint`/`coverage`/`smoke`/`differential` jobs stay on the single 3.13 pin for cost) — a `lint` job (`ruff check .`, mypy over the correctness core, and the `scripts/check_rule_regex.py` rule-regex safety lint, all blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job (its `coverage report` enforces the `fail_under` ratchet from `pyproject.toml` — the floor may move up, never down), the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked — and pin + print JDK 21 via `setup-java`, because the test/coverage jobs' canaries and suite invoke apktool/jadx and the smoke job builds fixtures with aapt2/d8/apksigner; the toolkit resolves Java via `JAVA_HOME` first, RUNBOOK §7), and a differential job proving both the comparison tool's integrity (`scripts/compare_runs.py` gates on exit `3` for a new finding) and render reproducibility (re-rendering all golden reports from the committed pinned inputs must be byte-identical; the end-to-end drift catcher remains the live static-to-golden canary) — plus two gitleaks secret-scanning jobs: a push/PR commit-range scan and a weekly scheduled full-history pass (`schedule` trigger; `.gitleaks.toml` allowlists the deliberate synthetic secret content paths-only; the five core jobs guard themselves out of scheduled runs with `if: github.event_name != 'schedule'`).
   `.github/` also carries the supply-chain files: `dependabot.yml` (monthly `pip` +
   `github-actions` update streams — a Dependabot PR that bumps a requirements file
   must carry the matching `pyproject.toml` bump in the same change, because the two
@@ -151,11 +151,14 @@ discrepancy and fix the right doc — don't silently pick one.
   stopped differing. It also runs in CI.
   Lint: `ruff check .` (pinned 0.17.7 in the `dev` extra and
   `requirements-dev.txt`; rules from `[tool.ruff.lint]` in `pyproject.toml`) and
-  `.venv/bin/python -m mypy` (pinned 1.18.2; `[tool.mypy]` targets
-  `schema.py`/`plugins/runner.py`/`correlate.py`/`common/exec.py`/
-  `common/redact.py`/`aab.py`/`pipeline.py`/`common/baseline.py`/`secrets.py`/
-  `common/paths.py`/`common/tools.py`/`common/log.py`/`common/misc.py`/
-  `quality_metrics.py`). Both run in CI's `lint` job
+  `.venv/bin/python -m mypy` (pinned 1.18.2; the single source of truth for
+  the type-checked surface is the `[tool.mypy]` `files` list in
+  `pyproject.toml` — the correctness-core modules whose mistakes are silent:
+  schema/validator, plugin host, correlator, subprocess seam, redaction leaf,
+  AAB parser, pipeline contract, report scoring/arbitration/baseline core,
+  exporters, format renderers + report load/view path, manifest analysis,
+  coverage machinery, config/paths/tools/log/misc helpers, secret classifier,
+  occurrence-quality evaluator). Both run in CI's `lint` job
   and are blocking — CI has **no** `continue-on-error` step, a property the
   precision-harness test pins. Extending the mypy `files` list is a promotion:
   add a module only once it is clean.

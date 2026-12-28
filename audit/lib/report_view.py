@@ -84,7 +84,8 @@ def resolve_platform(
         st_plat = str(static_data.get("platform") or "").strip().lower()
         if st_plat in ("ios", "android"):
             return st_plat
-        cov = static_data.get("coverage") if isinstance(static_data.get("coverage"), dict) else {}
+        cov_raw = static_data.get("coverage")
+        cov = cov_raw if isinstance(cov_raw, dict) else {}
         if str(cov.get("code_engine") or "").strip().lower() == "ios-ipa":
             return "ios"
     if str(apk).lower().endswith(".ipa"):
@@ -308,7 +309,7 @@ def build_view_model(
     if with_coverage:
         stale_days = _stale_after_days(c)
         coverage_status = COV.stage_status(app_base, stale_after_days=stale_days, cfg=c)
-        coverage_kwargs = dict(
+        coverage_kwargs: dict[str, Any] = dict(
             package=inv.get("package") or slug,
             stale_after_days=stale_days,
             platform=platform_val,
@@ -336,16 +337,13 @@ def build_view_model(
     # predates the graph (or a bundle that carries only the standalone file);
     # the WebView trust model has no standalone artefact, so it comes from
     # static.json alone and is simply absent when it was never produced.
-    comp_graph = (
-        static_data.get("component_graph")
-        if isinstance(static_data, dict) and isinstance(static_data.get("component_graph"), dict)
+    cg_raw = static_data.get("component_graph") if isinstance(static_data, dict) else None
+    comp_graph: dict[str, Any] = (
+        cg_raw if isinstance(cg_raw, dict)
         else (C.read_json(app_base / "component_graph.json") or {})
     )
-    wv_trust = (
-        static_data.get("webview_trust")
-        if isinstance(static_data, dict) and isinstance(static_data.get("webview_trust"), dict)
-        else {}
-    )
+    wv_raw = static_data.get("webview_trust") if isinstance(static_data, dict) else None
+    wv_trust: dict[str, Any] = wv_raw if isinstance(wv_raw, dict) else {}
     # Sanitized endpoint evidence (additive): runtime hooks + passive proxy
     # captures joined through their recorded target/capture identity.
     endpoint_view = load_endpoint_evidence(slug, cfg=c)

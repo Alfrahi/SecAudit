@@ -249,7 +249,7 @@ def stage_status(
             elif m_status == "ok":
                 status_val = "ok" if ran else "not_run"
 
-        entry = {
+        entry: dict[str, Any] = {
             "stage": stage,
             "file": str(path) if ran else (str(marker) if marker.exists() else None),
             "status": status_val,
@@ -383,14 +383,16 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
     # persistence-failure summary, whose lost events are recorded under
     # ``unrepresented_events`` instead) falls back to the recorded total.
     skipped_by_hook: dict[str, int] = {}
-    skipped_raw = data.get("skipped") if isinstance(data.get("skipped"), dict) else {}
+    skipped_val = data.get("skipped")
+    skipped_raw = skipped_val if isinstance(skipped_val, dict) else {}
     for key, val in sorted(skipped_raw.items()):
         count = _safe_int(val)
         if count:
             skipped_by_hook[str(key)] = count
     skipped_total = sum(skipped_by_hook.values()) or _safe_int(data.get("skipped_events"))
     filter_by_hook: dict[str, int] = {}
-    filter_raw = data.get("filtered") if isinstance(data.get("filtered"), dict) else {}
+    filter_val = data.get("filtered")
+    filter_raw = filter_val if isinstance(filter_val, dict) else {}
     for key, val in sorted(filter_raw.items()):
         count = _safe_int(val)
         if count:
@@ -408,8 +410,10 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
 
     out: dict[str, Any] = {}
     if isinstance(ex, dict):
-        counts = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
-        disc = ex.get("targets_discovered") if isinstance(ex.get("targets_discovered"), dict) else {}
+        counts_val = ex.get("counts")
+        counts = counts_val if isinstance(counts_val, dict) else {}
+        disc_val = ex.get("targets_discovered")
+        disc = disc_val if isinstance(disc_val, dict) else {}
         ex_list = _safe_list(ex.get("exercised"))
         sk_list = _safe_list(ex.get("skipped"))
         out["exercise"] = {
@@ -525,8 +529,10 @@ def dynamic_coverage_summary(details: dict[str, Any] | None) -> str:
     parts: list[str] = []
     ex = details.get("exercise")
     if isinstance(ex, dict):
-        cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
-        disc = ex.get("targets_discovered") if isinstance(ex.get("targets_discovered"), dict) else {}
+        cnt_val = ex.get("counts")
+        cnt = cnt_val if isinstance(cnt_val, dict) else {}
+        disc_val = ex.get("targets_discovered")
+        disc = disc_val if isinstance(disc_val, dict) else {}
         comp_ex = (
             _safe_int(cnt.get("activities_exercised"))
             + _safe_int(cnt.get("deeplinks_exercised"))
@@ -590,8 +596,10 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
     lines = ["\n#### Dynamic Runtime & Exercise Coverage\n", "| Metric | Value |", "|---|---|"]
     ex = details.get("exercise")
     if isinstance(ex, dict):
-        cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
-        disc = ex.get("targets_discovered") if isinstance(ex.get("targets_discovered"), dict) else {}
+        cnt_val = ex.get("counts")
+        cnt = cnt_val if isinstance(cnt_val, dict) else {}
+        disc_val = ex.get("targets_discovered")
+        disc = disc_val if isinstance(disc_val, dict) else {}
         lines.append(f"| Exerciser mode | `{_clean_reason(ex.get('mode', 'none'))}` |")
         lines.append(f"| Clear app data (`pm clear`) | `{bool(ex.get('clear_data', True))}` |")
         lines.append(
@@ -622,7 +630,8 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
         )
     trunc = details.get("event_truncation")
     if isinstance(trunc, dict) and _safe_int(trunc.get("dropped_events")):
-        by_hook = trunc.get("dropped_by_hook") if isinstance(trunc.get("dropped_by_hook"), dict) else {}
+        by_hook_val = trunc.get("dropped_by_hook")
+        by_hook = by_hook_val if isinstance(by_hook_val, dict) else {}
         worst = ", ".join(
             f"{_clean_reason(k)}={_safe_int(v)}"
             for k, v in sorted(by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
@@ -635,7 +644,8 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
         )
     sk = details.get("skipped_events")
     if isinstance(sk, dict) and _safe_int(sk.get("total")):
-        sk_by_hook = sk.get("by_hook") if isinstance(sk.get("by_hook"), dict) else {}
+        sk_by_hook_val = sk.get("by_hook")
+        sk_by_hook = sk_by_hook_val if isinstance(sk_by_hook_val, dict) else {}
         loudest = ", ".join(
             f"{_clean_reason(k)}={_safe_int(v)}"
             for k, v in sorted(sk_by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
@@ -647,7 +657,8 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
         )
     lf = details.get("log_filter")
     if isinstance(lf, dict) and _safe_int(lf.get("engaged")):
-        lf_by_hook = lf.get("by_hook") if isinstance(lf.get("by_hook"), dict) else {}
+        lf_by_hook_val = lf.get("by_hook")
+        lf_by_hook = lf_by_hook_val if isinstance(lf_by_hook_val, dict) else {}
         loudest = ", ".join(
             f"{_clean_reason(k)}={_safe_int(v)}"
             for k, v in sorted(lf_by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
@@ -686,7 +697,8 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
             lines.append(f"| Passive proxy | {proxy_val} |")
 
     if isinstance(ex, dict):
-        cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
+        cnt_val = ex.get("counts")
+        cnt = cnt_val if isinstance(cnt_val, dict) else {}
         ex_sample = [i for i in _safe_list(ex.get("exercised_sample")) if isinstance(i, dict)]
         sk_sample = [i for i in _safe_list(ex.get("skipped_sample")) if isinstance(i, dict)]
         if ex_sample:
@@ -1191,8 +1203,10 @@ def plugin_status_notes(
     ``error``, ``timeout``, ``denied_network``) and executed plugin outcomes.
     """
     cfg_d = C.as_config(cfg) if cfg is not None else {}
-    analyzers = cfg_d.get("analyzers") if isinstance(cfg_d.get("analyzers"), dict) else {}
-    osv_cfg = cfg_d.get("osv") if isinstance(cfg_d.get("osv"), dict) else {}
+    analyzers_val = cfg_d.get("analyzers")
+    analyzers = analyzers_val if isinstance(analyzers_val, dict) else {}
+    osv_cfg_val = cfg_d.get("osv")
+    osv_cfg = osv_cfg_val if isinstance(osv_cfg_val, dict) else {}
     manifest = C.load_run_manifest(base)
     out: dict[str, dict[str, Any]] = {}
     is_ios = str(platform or "").strip().lower() == "ios"
@@ -1207,7 +1221,8 @@ def plugin_status_notes(
         else:
             enabled = bool((analyzers.get(name) or {}).get("enabled"))
 
-        marker = manifest.get(name) if isinstance(manifest.get(name), dict) else {}
+        marker_val = manifest.get(name)
+        marker = marker_val if isinstance(marker_val, dict) else {}
         pm_status = str(marker.get("status") or "").strip().lower()
         reason = str(marker.get("reason") or "").strip()
         art_exists = (base / artefact).exists()

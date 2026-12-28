@@ -556,8 +556,8 @@ def evaluate_coverage(
             if (f.get("canonical_rule_id") or f.get("rule_id"))
             and (include_potential or not _is_potential_lead(f))
         }
-        mapped_rules = set(control_to_rules.get(cid, []))
-        evidence_rules = sorted(mapped_rules | observed_rules)
+        control_rule_set = set(control_to_rules.get(cid, []))
+        evidence_rules = sorted(control_rule_set | observed_rules)
         # A weakness counts as automated only when its roll-up status indicates
         # automation AND at least one of its evidence rules actually executed
         # this run: a forced-partial weakness (engine fallback) ran nothing,
@@ -770,7 +770,8 @@ def check_coverage_gate(
     # evidence.  Under a profile the verdict is scoped to the required stages'
     # artefacts; the report-level integrity contract still refuses to exit 0
     # on any unusable core artefact regardless of this gate.
-    health = cov_doc.get("artefact_health") if isinstance(cov_doc.get("artefact_health"), dict) else {}
+    health_raw = cov_doc.get("artefact_health")
+    health = health_raw if isinstance(health_raw, dict) else {}
     failures = list(health.get("integrity_failures") or []) \
         if not health.get("integrity_ok", True) else []
     if mode == "stage":

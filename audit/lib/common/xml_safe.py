@@ -107,7 +107,7 @@ def safe_xml_parse(
     path: Path | str,
     *,
     max_bytes: int = DEFAULT_MAX_XML_BYTES,
-) -> ET.ElementTree:
+) -> ET.ElementTree[ET.Element]:
     """Read and parse an XML file with bounded size and DTD/entity rejection.
 
     Reads at most ``max_bytes + 1`` bytes directly from the open descriptor so

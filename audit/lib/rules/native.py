@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 from .network import _NET_CLEARTEXT_LOOKAHEAD
 
 # Rules applied to ASCII strings extracted from bundled native libraries.
 # .so files are not decompiled by jadx, so this is the only code-level
-# coverage native code receives.
-NATIVE_RULES = [
+# coverage native code receives.  The explicit annotation pins the element
+# shape: the entries mix string and flag values, and without it the list's
+# inferred element type would collapse for type checkers consuming this table.
+NATIVE_RULES: list[dict[str, Any]] = [
     dict(
         id="NATIVE-CLEARTEXT",
         title="Cleartext HTTP endpoint in native code",
