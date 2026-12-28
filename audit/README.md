@@ -168,7 +168,8 @@ Dockerfile.analyzers  reproducible container image pre-installing optional CLI a
                     3.11/3.12/3.13 matrix), lint
                     (ruff + mypy, blocking, needs: []), coverage, smoke (the four
                     fixture smoke tests), differential (needs: test;
-                    compare_runs.py reproducibility + regression gate), and two
+                    compare_runs.py diff-tool integrity + regression gate,
+                    render-only golden re-render reproducibility), and two
                     gitleaks secret-scanning jobs — a push/PR commit-range scan
                     plus a weekly scheduled full-history pass (.gitleaks.toml
                     allowlists the deliberate synthetic-secret content
@@ -3995,9 +3996,14 @@ versions by id rather than by line numbers that shift with every build.
   [--fail-on-regressed] [--summary-out FILE]`** is the CI entry point
   (exit codes `0` clean, `3` regressions, `2` unusable input).  Output is
   deterministic for identical inputs.  The CI workflow's `differential` job
-  uses it for both halves of the contract: comparing a golden report against
-  itself proves reproducibility, and comparing a golden report with one
-  injected new finding proves `--fail-on-regressed` really exits `3`.
+  proves the tool's integrity both ways — comparing a golden report against
+  itself must exit clean and produce an identical diff document, and
+  comparing a golden report with one injected new finding proves
+  `--fail-on-regressed` really exits `3` — and separately proves render
+  reproducibility: re-rendering the golden reports from the committed
+  normalized inputs (`scripts/regen_golden_reports.py --render-only --regen-golden`)
+  must leave `tests/golden/` byte-identical.  The end-to-end drift catcher
+  remains the live static-to-golden canary in the `test` job.
   `--summary-out` is a single-writer file (for example `$GITHUB_STEP_SUMMARY`) —
   do not share one path across parallel jobs.
 * **Opt-in history:** with `report.history_enabled: true` (default `false` —
@@ -4585,8 +4591,15 @@ both blocking — no step in CI is advisory), `coverage` (suite coverage; the
 job's `coverage report` exit code enforces the `fail_under` floor from
 `pyproject.toml` — a ratchet that may move up, never down), `smoke` (the four
 fixture smoke tests), and `differential`
-(`scripts/compare_runs.py` for reproducibility and for the
-regression gate — exit `3` on a new finding) — and two gitleaks
+(`needs: test`; two proofs — the comparison tool's integrity: a
+golden-vs-golden `scripts/compare_runs.py` comparison exits clean, two runs
+produce identical diff documents, and an injected new finding trips the
+regression gate with exit `3` — plus render reproducibility: re-rendering
+the golden reports from the committed normalized inputs
+(`scripts/regen_golden_reports.py --render-only --regen-golden`) must leave
+`tests/golden/` byte-identical, the re-render never committed. The live
+canary in the `test` job stays the end-to-end drift catcher) — and two
+gitleaks
 secret-scanning jobs, `gitleaks` (the push/PR commit-range scan, running
 beside the five core jobs) and `gitleaks_history` (a weekly scheduled
 full-history pass on the `schedule` trigger — the five core jobs guard

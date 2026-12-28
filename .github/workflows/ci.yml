@@ -320,7 +320,7 @@ jobs:
           python -m pytest -q tests/test_fixture_smoke.py -k "TestFixtureSmoke or TestCleanFixtureSmoke or TestV1OnlyFixtureSmoke or TestObfuscatedFixtureSmoke"
 
   differential:
-    name: Differential Regression (reproducibility)
+    name: Differential Regression (diff-tool integrity + render reproducibility)
     needs: test
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -339,14 +339,14 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -c constraints.txt
 
-      - name: Compare golden report against itself (must be reproducible)
+      - name: Compare golden report against itself (diff-tool integrity, clean exit)
         run: |
           python scripts/compare_runs.py \
             tests/golden/com.secaudit.fixture-report.json \
             tests/golden/com.secaudit.fixture-report.json \
             --fail-on-regressed --summary-out "$GITHUB_STEP_SUMMARY"
 
-      - name: Same run twice produces an identical diff document
+      - name: Same run twice produces an identical diff document (diff-tool integrity)
         run: |
           python scripts/compare_runs.py \
             tests/golden/com.secaudit.fixture-report.json \
@@ -379,6 +379,23 @@ jobs:
             tests/golden/com.secaudit.fixture-report.json \
             --fail-on-regressed --summary-out "$GITHUB_STEP_SUMMARY" && {
             echo "expected exit 3 for a new finding" >&2; exit 1; } || [ $? -eq 3 ]
+
+      - name: Re-render golden reports from pinned inputs (render reproducibility)
+        # --render-only --regen-golden re-renders all 16 golden reports from
+        # the committed normalized stage inputs under tests/golden/inputs/
+        # without re-running apktool/jadx, and writes the results directly
+        # into tests/golden/ (the mode has no output redirection). The
+        # working tree must then be clean under tests/golden/: a
+        # byte-identical re-render proves that rendering, scoring and
+        # arbitration are deterministic for the same inputs. The committed
+        # state is restored afterwards — the re-render is never committed.
+        # This is the cheap, device-free reproducibility assertion the
+        # pinned inputs make possible; the end-to-end drift catcher stays
+        # the live static-to-golden canary in the test job.
+        run: |
+          python scripts/regen_golden_reports.py --render-only --regen-golden
+          git diff --exit-code -- tests/golden/
+          git checkout -- tests/golden/
 
   gitleaks:
     name: Secret Scan (push/PR)
