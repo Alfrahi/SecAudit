@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import html
+import math
 import re
 from typing import Any, Callable
 
@@ -34,6 +35,30 @@ _ID_FIELD_RE = re.compile(r"^\*\*ID:\*\*\s*(.+)$")
 _MASVS_FIELD_RE = re.compile(r"^\*\*MASVS:\*\*\s*(.+)$")
 _CWE_FIELD_RE = re.compile(r"^\*\*CWE:\*\*\s*(.+)$")
 _LOCATION_FIELD_RE = re.compile(r"^\*\*Location:\*\*\s*(.+)$")
+_KIND_FIELD_RE = re.compile(r"^\*\*Kind:\*\*\s*(.+)$", re.IGNORECASE)
+_VERIF_STATE_FIELD_RE = re.compile(r"^\*\*Verification:\*\*\s*(.+)$", re.IGNORECASE)
+_EVIDENCE_QUALITY_FIELD_RE = re.compile(r"^\*\*Evidence Quality:\*\*\s*(.+)$", re.IGNORECASE)
+_EXPLOITABILITY_FIELD_RE = re.compile(r"^\*\*Exploitability:\*\*\s*(.+)$", re.IGNORECASE)
+_MASVS_DOMAIN_RE = re.compile(r"^(MASVS-[A-Z]+)-\d+$", re.IGNORECASE)
+
+_SEMANTICS_KIND_TOKENS = frozenset({"defect", "indicator", "control", "coverage", "lead"})
+_SEMANTICS_VERIF_TOKENS = frozenset({
+    "unverified", "verified", "manually_validated", "manually_refuted",
+    "needs_review", "refuted", "corroborated",
+})
+_SEMANTICS_QUALITY_TOKENS = frozenset({"high", "medium", "low", "strong", "moderate", "weak"})
+_SEMANTICS_EXPL_TOKENS = frozenset({
+    "proven", "likely", "possible", "unknown", "not-applicable", "not_applicable",
+})
+
+_SEV_CHART_COLORS: tuple[tuple[str, str, str], ...] = (
+    ("critical", "Critical", "#b60205"),
+    ("high", "High", "#d93f0b"),
+    ("medium", "Medium", "#dbab09"),
+    ("low", "Low", "#0e8a16"),
+    ("informational", "Info", "#6a737d"),
+)
+_SVG_DOMAIN_CAP = 8
 _MORE_PARA_RE = re.compile(r"^\*\*More:\*\*\s*(.+)$")
 _FIELD_LABEL_RE = re.compile(r"^\*\*([A-Za-z][A-Za-z0-9 /-]*):\*\*\s*(.*)$")
 
@@ -72,6 +97,10 @@ _FILTER_SCRIPT = """(function () {
   var cards = Array.prototype.slice.call(document.querySelectorAll(".finding-card"));
   var toggles = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
   var search = document.getElementById("finding-search");
+  var confFilter = document.getElementById("confidence-filter");
+  var masvsFilter = document.getElementById("masvs-filter");
+  var verifFilter = document.getElementById("verification-filter");
+  var verifWrap = document.getElementById("verification-filter-wrap");
   var status = document.getElementById("filter-status");
   var emptyMsg = document.getElementById("no-matches-msg");
   var expandBtn = document.getElementById("expand-all-btn");
@@ -80,14 +109,43 @@ _FILTER_SCRIPT = """(function () {
   var countNodes = Array.prototype.slice.call(document.querySelectorAll("[data-count-for]"));
 
   var sevCounts = {};
+  var masvsDomains = {};
+  var verifStates = {};
   cards.forEach(function (card) {
     var sev = card.dataset.severity || "unknown";
     sevCounts[sev] = (sevCounts[sev] || 0) + 1;
+    var dom = (card.dataset.masvs || "").trim();
+    if (dom) {
+      masvsDomains[dom] = true;
+    }
+    var vs = (card.dataset.verification || "").trim();
+    if (vs) {
+      verifStates[vs] = true;
+    }
   });
   countNodes.forEach(function (node) {
     var sev = node.dataset.countFor || "";
     node.textContent = " (" + (sevCounts[sev] || 0) + ")";
   });
+  function populateSelect(sel, values) {
+    if (!sel) {
+      return;
+    }
+    Object.keys(values).sort().forEach(function (val) {
+      var opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = val;
+      sel.appendChild(opt);
+    });
+  }
+  populateSelect(masvsFilter, masvsDomains);
+  var verifKeys = Object.keys(verifStates);
+  if (verifKeys.length > 0) {
+    populateSelect(verifFilter, verifStates);
+    if (verifWrap) {
+      verifWrap.hidden = false;
+    }
+  }
 
   function applyFilters() {
     var toggleVals = {};
@@ -99,13 +157,19 @@ _FILTER_SCRIPT = """(function () {
       }
     });
     var query = search ? search.value.trim().toLowerCase() : "";
+    var wantConf = confFilter ? confFilter.value : "";
+    var wantMasvs = masvsFilter ? masvsFilter.value : "";
+    var wantVerif = verifFilter ? verifFilter.value : "";
     var visible = 0;
     cards.forEach(function (card) {
       var sev = card.dataset.severity || "unknown";
       var sevOk = !toggleVals[sev] || Boolean(allowed[sev]);
       var hay = (card.dataset.search || "").toLowerCase();
       var textOk = !query || hay.indexOf(query) !== -1;
-      var show = sevOk && textOk;
+      var confOk = !wantConf || (card.dataset.confidence || "") === wantConf;
+      var masvsOk = !wantMasvs || (card.dataset.masvs || "") === wantMasvs;
+      var verifOk = !wantVerif || (card.dataset.verification || "") === wantVerif;
+      var show = sevOk && textOk && confOk && masvsOk && verifOk;
       card.hidden = !show;
       if (show) {
         visible += 1;
@@ -125,6 +189,11 @@ _FILTER_SCRIPT = """(function () {
   if (search) {
     search.addEventListener("input", applyFilters);
   }
+  [confFilter, masvsFilter, verifFilter].forEach(function (sel) {
+    if (sel) {
+      sel.addEventListener("change", applyFilters);
+    }
+  });
   if (expandBtn) {
     expandBtn.addEventListener("click", function () {
       document.querySelectorAll(".finding-card details").forEach(function (d) {
@@ -150,6 +219,11 @@ _FILTER_SCRIPT = """(function () {
       if (search) {
         search.value = "";
       }
+      [confFilter, masvsFilter, verifFilter].forEach(function (sel) {
+        if (sel) {
+          sel.value = "";
+        }
+      });
       applyFilters();
     });
   }
@@ -902,7 +976,57 @@ li { overflow-wrap: anywhere; }
   }
   a { text-decoration: none; color: #000; }
   nav.toc { break-inside: avoid; }
-}"""
+  .visual-summary { break-inside: avoid; page-break-inside: avoid; border-color: #cccccc; background: #fff; }
+  .badge-neutral, .kind-defect, .verif-verified, .verif-manually_validated,
+  .verif-unverified, .verif-manually_refuted, .verif-needs_review,
+  .quality-high, .quality-medium, .quality-low, .expl-proven, .expl-likely,
+  .expl-possible, .expl-unknown, .expl-not-applicable, .expl-not_applicable { border: 1px solid #999999; }
+}
+.visual-summary {
+  margin: 16px 0 20px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.visual-summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: center;
+}
+.visual-chart-box { flex: 1 1 220px; min-width: 200px; }
+.visual-chart-box svg { display: block; max-width: 100%; height: auto; }
+.visual-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 82%; color: var(--muted); }
+.visual-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.visual-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.extra-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+.extra-filter-label { display: inline-flex; align-items: center; gap: 6px; font-size: 86%; color: var(--muted); }
+.extra-filter-select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 95%;
+}
+.badge-neutral,
+.verif-unverified,
+.expl-possible,
+.expl-unknown,
+.expl-not-applicable,
+.expl-not_applicable { background: #6a737d; color: #fff; }
+.verif-verified, .verif-manually_validated, .verif-corroborated { background: #0e8a16; color: #fff; }
+.verif-manually_refuted, .verif-refuted { background: #6a737d; color: #fff; }
+.verif-needs_review { background: #dbab09; color: #24292e; }
+.quality-high, .quality-strong { background: #0e8a16; color: #fff; }
+.quality-medium, .quality-moderate { background: #dbab09; color: #24292e; }
+.quality-low, .quality-weak { background: #d93f0b; color: #fff; }
+.expl-proven { background: #b60205; color: #fff; }
+.expl-likely { background: #d93f0b; color: #fff; }
+.kind-defect { background: #57606a; color: #fff; }
+.kind-indicator, .kind-lead, .kind-coverage { background: #6e7781; color: #fff; }
+.kind-control { background: #0e8a16; color: #fff; }"""
 
 
 _INTERNAL_ANCHOR_RE = re.compile(r"\[([^\]\n]+)\]\(#([a-z0-9-]+)\)")
@@ -1090,6 +1214,163 @@ def _triage_report_key(context: dict | None) -> str:
     return "report"
 
 
+def _badge_token(raw: str, allowlist: frozenset[str]) -> str:
+    tok = raw.strip().lower().replace(" ", "_")
+    return tok if tok in allowlist else "neutral"
+
+
+def _masvs_domain_of(raw_masvs: str) -> str:
+    s = raw_masvs.strip()
+    if not s or s == "—":
+        return ""
+    m = _MASVS_DOMAIN_RE.match(s)
+    return m.group(1).upper() if m else s
+
+
+def _clamp_score(raw: Any) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if not math.isfinite(raw):
+        return None
+    return max(0, min(100, int(round(raw))))
+
+
+def _render_visual_summary_svg(
+    findings: list[dict],
+    context: dict | None = None,
+) -> str:
+    """Render an offline, accessible inline SVG summary (gauge, severity bar, MASVS domains)."""
+    ctx = context or {}
+    score = _clamp_score(ctx.get("score"))
+    rating_raw = str(ctx.get("rating") or "").strip()
+    rating_esc = html.escape(rating_raw, quote=True)
+
+    counts: dict[str, int] = {k: 0 for k, _lbl, _col in _SEV_CHART_COLORS}
+    domain_counts: dict[str, int] = {}
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        sev = _normalize_severity(str(f.get("severity") or "info"))
+        if sev in counts:
+            counts[sev] += 1
+        dom = _masvs_domain_of(str(f.get("masvs") or ""))
+        if dom:
+            domain_counts[dom] = domain_counts.get(dom, 0) + 1
+
+    total = sum(counts.values())
+    parts: list[str] = [
+        '<section class="visual-summary" aria-label="Visual security summary">',
+        '<div class="visual-summary-grid">',
+    ]
+
+    if score is not None:
+        if score < 30:
+            gauge_color = "#b60205"
+        elif score < 55:
+            gauge_color = "#d93f0b"
+        elif score < 75:
+            gauge_color = "#dbab09"
+        else:
+            gauge_color = "#0e8a16"
+        radius = 42.0
+        half_circ = math.pi * radius
+        filled = half_circ * (score / 100.0)
+        gap = max(0.0, half_circ - filled)
+        gauge_label = f"Risk score {score} out of 100" + (f" ({rating_esc})" if rating_esc else "")
+        parts.append(
+            '<div class="visual-chart-box">'
+            f'<svg viewBox="0 0 120 76" width="160" height="100" role="img" aria-label="{gauge_label}">'
+            f"<title>{gauge_label}</title>"
+            '<path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#d0d7de" stroke-width="10" stroke-linecap="round"/>'
+            f'<path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="{gauge_color}" stroke-width="10" '
+            f'stroke-linecap="round" stroke-dasharray="{filled:.2f} {gap:.2f}"/>'
+            f'<text x="60" y="54" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">{score}</text>'
+            '<text x="60" y="69" text-anchor="middle" font-size="8.5" fill="currentColor">/ 100</text>'
+            "</svg>"
+            + (f'<div class="visual-legend"><span>{rating_esc}</span></div>' if rating_esc else "")
+            + "</div>"
+        )
+
+    # Stacked horizontal severity distribution bar (handles total == 0 cleanly).
+    bar_w = 240.0
+    rects: list[str] = []
+    x = 0.0
+    if total > 0:
+        for key, label, color in _SEV_CHART_COLORS:
+            c = counts[key]
+            if c <= 0:
+                continue
+            w = max(0.0, min(bar_w - x, bar_w * (c / total)))
+            seg_label = html.escape(f"{label}: {c}", quote=True)
+            rects.append(
+                f'<rect x="{x:.2f}" y="0" width="{w:.2f}" height="18" fill="{color}">'
+                f"<title>{seg_label}</title></rect>"
+            )
+            x += w
+    else:
+        rects.append('<rect x="0" y="0" width="240" height="18" fill="#d0d7de"><title>No findings</title></rect>')
+    sev_title = html.escape(
+        f"Severity distribution: {total} finding(s)", quote=True
+    )
+    legend_items = "".join(
+        f'<span class="visual-legend-item">'
+        f'<span class="visual-swatch" style="background:{color}"></span>'
+        f"{html.escape(label)} ({counts[key]})</span>"
+        for key, label, color in _SEV_CHART_COLORS
+    )
+    parts.append(
+        '<div class="visual-chart-box">'
+        f'<svg viewBox="0 0 240 20" width="240" height="20" role="img" aria-label="{sev_title}">'
+        f"<title>{sev_title}</title>"
+        "<g>"
+        + "".join(rects)
+        + "</g></svg>"
+        f'<div class="visual-legend">{legend_items}</div>'
+        "</div>"
+    )
+
+    if domain_counts:
+        top_domains = sorted(domain_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:_SVG_DOMAIN_CAP]
+        max_c = max(c for _d, c in top_domains) or 1
+        row_h = 16
+        svg_h = len(top_domains) * row_h + 6
+        rows_svg: list[str] = []
+        for idx_d, (dom, cnt) in enumerate(top_domains):
+            y = idx_d * row_h + 2
+            bw = max(2.0, min(110.0, 110.0 * (cnt / max_c)))
+            dom_esc = html.escape(dom, quote=True)
+            dom_disp = html.escape(dom if len(dom) <= 22 else dom[:21] + "\u2026", quote=True)
+            rows_svg.append(
+                f'<text x="0" y="{y + 10}" font-size="9" fill="currentColor">{dom_disp}</text>'
+                f'<rect x="118" y="{y + 2}" width="{bw:.2f}" height="10" rx="2" fill="#0969da">'
+                f"<title>{dom_esc}: {cnt}</title></rect>"
+                f'<text x="{122 + bw:.2f}" y="{y + 10}" font-size="9" fill="currentColor">{cnt}</text>'
+            )
+        dom_title = html.escape(f"MASVS domain breakdown ({len(top_domains)} domain(s))", quote=True)
+        parts.append(
+            '<div class="visual-chart-box">'
+            f'<svg viewBox="0 0 250 {svg_h}" width="250" height="{svg_h}" role="img" aria-label="{dom_title}">'
+            f"<title>{dom_title}</title>"
+            + "".join(rows_svg)
+            + "</svg></div>"
+        )
+
+    parts.append("</div></section>")
+    return "\n".join(parts)
+
+
+def _inject_visual_summary(
+    body_html: str,
+    findings: list[dict],
+    context: dict | None = None,
+) -> str:
+    svg_html = _render_visual_summary_svg(findings, context=context)
+    m_sum = re.search(r'<h2 id="1-summary">', body_html)
+    if m_sum:
+        return body_html[: m_sum.start()] + svg_html + "\n" + body_html[m_sum.start() :]
+    return svg_html + "\n" + body_html
+
+
 def _render_finding_card(
     heading_block: tuple[str, int, str, str],
     section_blocks: list[tuple[str, Any]],
@@ -1116,6 +1397,10 @@ def _render_finding_card(
     cwe = ""
     location = ""
     more_locations: list[str] = []
+    kind_label = ""
+    verif_label = ""
+    quality_label = ""
+    expl_label = ""
 
     after_remediation = False
     seen_code = False
@@ -1125,6 +1410,7 @@ def _render_finding_card(
     def ingest_field_item(item: str) -> None:
         nonlocal rule_id, sev_norm, sev_label, conf_norm, conf_label
         nonlocal masvs, cwe, location, after_remediation
+        nonlocal kind_label, verif_label, quality_label, expl_label
         m_id = _ID_FIELD_RE.match(item)
         if m_id and not rule_id:
             rule_id = _strip_code_ticks(m_id.group(1))
@@ -1145,6 +1431,20 @@ def _render_finding_card(
         m_loc = _LOCATION_FIELD_RE.match(item)
         if m_loc and not location:
             location = _strip_code_ticks(m_loc.group(1))
+        m_kind = _KIND_FIELD_RE.match(item)
+        if m_kind and not kind_label:
+            kind_label = _strip_code_ticks(m_kind.group(1))
+        m_verif = _VERIF_STATE_FIELD_RE.match(item)
+        if m_verif and not after_remediation and not verif_label:
+            verif_label = _strip_code_ticks(m_verif.group(1))
+        m_qual = _EVIDENCE_QUALITY_FIELD_RE.match(item)
+        if m_qual and not quality_label:
+            raw_q = m_qual.group(1).strip()
+            m_qtok = re.match(r"^`([^`]+)`", raw_q)
+            quality_label = m_qtok.group(1).strip() if m_qtok else raw_q.split(" — ", 1)[0].strip()
+        m_expl = _EXPLOITABILITY_FIELD_RE.match(item)
+        if m_expl and not expl_label:
+            expl_label = _strip_code_ticks(m_expl.group(1))
 
         m_lbl = _FIELD_LABEL_RE.match(item)
         lbl = m_lbl.group(1).lower() if m_lbl else ""
@@ -1256,6 +1556,22 @@ def _render_finding_card(
         pills.append(f'<span class="badge sev-{sev_norm}">{html.escape(sev_label)}</span>')
     if conf_label:
         pills.append(f'<span class="badge conf-{conf_norm}">{html.escape(conf_label)}</span>')
+    if kind_label:
+        ktok = _badge_token(kind_label, _SEMANTICS_KIND_TOKENS)
+        kcls = "badge-neutral" if ktok == "neutral" else f"kind-{ktok}"
+        pills.append(f'<span class="badge {kcls}">{html.escape(kind_label, quote=True)}</span>')
+    if verif_label:
+        vtok = _badge_token(verif_label, _SEMANTICS_VERIF_TOKENS)
+        vcls = "badge-neutral" if vtok == "neutral" else f"verif-{vtok}"
+        pills.append(f'<span class="badge {vcls}">{html.escape(verif_label, quote=True)}</span>')
+    if quality_label:
+        qtok = _badge_token(quality_label, _SEMANTICS_QUALITY_TOKENS)
+        qcls = "badge-neutral" if qtok == "neutral" else f"quality-{qtok}"
+        pills.append(f'<span class="badge {qcls}">{html.escape(quality_label, quote=True)}</span>')
+    if expl_label:
+        etok = _badge_token(expl_label, _SEMANTICS_EXPL_TOKENS)
+        ecls = "badge-neutral" if etok == "neutral" else f"expl-{etok}"
+        pills.append(f'<span class="badge {ecls}">{html.escape(expl_label, quote=True)}</span>')
     if rule_id:
         pills.append(f'<code class="pill-id">{html.escape(rule_id)}</code>')
     # Triage badge: filled in by the inline script from browser-local state;
@@ -1314,11 +1630,14 @@ def _render_finding_card(
         f'<h{level} id="{html.escape(slug, quote=True)}">{_inline_html(raw_heading)}</h{level}>'
     )
     content_html = "\n".join(content_parts)
+    masvs_domain = _masvs_domain_of(masvs)
     return (
         f'<article class="finding-card" '
         f'data-triage-id="{html.escape(triage_id, quote=True)}" '
         f'data-severity="{sev_norm}" '
-        f'data-confidence="{conf_norm}" '
+        f'data-confidence="{html.escape(conf_norm, quote=True)}" '
+        f'data-masvs="{html.escape(masvs_domain, quote=True)}" '
+        f'data-verification="{html.escape(verif_label, quote=True)}" '
         f'data-search="{html.escape(search_text, quote=True)}">\n'
         '<details class="finding-disclosure" open>\n'
         f'<summary class="finding-summary">{heading_html}'
@@ -1510,6 +1829,23 @@ def _filter_controls_html(report_key: str = "") -> str:
         'placeholder="Search rule ID, title, location, CWE, or MASVS..." autocomplete="off">\n'
         "</div>\n"
         "</div>\n"
+        '<div class="extra-filters js-only" role="group" aria-label="Additional filters">\n'
+        '<label class="extra-filter-label" for="confidence-filter">Confidence '
+        '<select id="confidence-filter" class="extra-filter-select">'
+        '<option value="">All</option>'
+        '<option value="confirmed">Confirmed</option>'
+        '<option value="likely">Likely</option>'
+        '<option value="potential">Potential</option>'
+        "</select></label>\n"
+        '<label class="extra-filter-label" for="masvs-filter">MASVS '
+        '<select id="masvs-filter" class="extra-filter-select">'
+        '<option value="">All</option>'
+        "</select></label>\n"
+        '<label id="verification-filter-wrap" class="extra-filter-label" for="verification-filter" hidden>Verification '
+        '<select id="verification-filter" class="extra-filter-select">'
+        '<option value="">All</option>'
+        "</select></label>\n"
+        "</div>\n"
         '<div class="filter-meta js-only">\n'
         '<span id="filter-status" class="filter-status" aria-live="polite"></span>\n'
         '<span class="filter-actions">\n'
@@ -1590,6 +1926,7 @@ def render_html(
     body_html = _inject_filter_controls(
         _markdown_to_html(md_text), _triage_report_key(context)
     )
+    body_html = _inject_visual_summary(body_html, findings, context=context)
     body_html = _inject_logo(body_html, cfg)
     return (
         "<!DOCTYPE html>\n"
