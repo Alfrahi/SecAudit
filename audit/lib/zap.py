@@ -1173,3 +1173,51 @@ def clear_proxy_on_device(serial: str) -> bool:
     C.warn(f"failed to clear device proxy: {getattr(p, 'stderr', '')}")
     return False
 
+
+def check_reachability(cfg: C.Config | dict | None = None) -> dict:
+    """Check ZAP API reachability, proxy listener TCP state, and API key presence."""
+    host = zap_host(cfg=cfg)
+    a_port = api_port(cfg=cfg)
+    p_port = proxy_port(cfg=cfg)
+    zcfg = C.as_config(cfg).get("zap", {})
+    key_env = str(zcfg.get("api_key_env") or "ZAP_API_KEY") if isinstance(zcfg, dict) else "ZAP_API_KEY"
+    env_key_set = bool(os.environ.get(key_env, "").strip())
+    kf = key_file()
+    try:
+        key_file_exists = kf.is_file() and bool(kf.read_text(encoding="utf-8", errors="ignore").strip())
+    except OSError:
+        key_file_exists = False
+    api_reachable = False
+    api_error = ""
+    version = ""
+    try:
+        r = _get("/core/view/version/", cfg=cfg, timeout=5)
+        api_reachable = r.status_code == 200
+        if api_reachable:
+            try:
+                version = str((r.json() or {}).get("version") or "")
+            except Exception:
+                version = ""
+        else:
+            api_error = f"HTTP {r.status_code}"
+    except Exception as exc:
+        api_error = C.redact(str(exc))
+    proxy_tcp_ok = False
+    try:
+        proxy_tcp_ok = is_proxy_reachable(host, p_port, cfg=cfg)
+    except Exception:
+        proxy_tcp_ok = False
+    return {
+        "host": host,
+        "api_port": a_port,
+        "proxy_port": p_port,
+        "api_reachable": api_reachable,
+        "api_version": version,
+        "api_error": api_error,
+        "proxy_reachable": proxy_tcp_ok,
+        "api_key_env": key_env,
+        "env_key_set": env_key_set,
+        "key_file": str(kf),
+        "key_file_exists": key_file_exists,
+    }
+

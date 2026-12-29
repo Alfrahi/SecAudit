@@ -320,3 +320,31 @@ def ensure_running(
             return True
     C.warn("could not start frida-server; install it manually and retry")
     return False
+
+
+def check_availability() -> dict:
+    """Report local Frida CLI, Python module, version, and cached frida-server binaries."""
+    frida_bin = C.venv_bin("frida")
+    bin_exists = Path(frida_bin).exists()
+    module_ok = False
+    version = ""
+    error = ""
+    try:
+        import frida  # noqa: F401
+
+        module_ok = True
+        version = _installed_version()
+    except Exception as exc:
+        error = str(exc)
+    cached_servers: list[str] = []
+    cache_dir = C.ROOT / ".frida"
+    if cache_dir.is_dir():
+        cached_servers = sorted(p.name for p in cache_dir.glob("frida-server*") if p.is_file())
+    return {
+        "frida_bin": frida_bin,
+        "frida_bin_exists": bin_exists,
+        "module_importable": module_ok,
+        "version": version,
+        "error": error,
+        "cached_servers": cached_servers,
+    }

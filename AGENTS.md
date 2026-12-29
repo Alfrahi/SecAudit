@@ -55,7 +55,7 @@ discrepancy and fix the right doc — don't silently pick one.
   `CODEOWNERS` (one default rule — every
   pull request's review routes to `@Alfrahi`). `tests/test_lint_config.py::TestSupplyChainMeta`
   pins all of this.
-- Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
+- Stage commands: `preflight`, `setup {doctor,env,services}`, `inventory`, `static [--no-decompile] [--no-cache]
   [--include-sdk-sources] [--ios-optional-tools]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy] [--proxy-engine zap|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]`,
@@ -118,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3609 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3620 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted

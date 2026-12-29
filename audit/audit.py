@@ -3,6 +3,7 @@
 
 Usage:
   ./sec-audit preflight                     # verify tools, device, MobSF, ZAP
+  ./sec-audit setup     {doctor,env,services}  # inspect dynamic-analysis prerequisites
   ./sec-audit inventory [--apk X]           # APK/IPA metadata + signer info
   ./sec-audit static    [--apk X] [--no-decompile]  # apktool + jadx + rules (or iOS IPA)
   ./sec-audit sca       [--apk X]           # dependency-check (CVE)
@@ -144,6 +145,14 @@ def build_parser() -> argparse.ArgumentParser:
         return s
 
     add("preflight", "verify environment (tools, device, MobSF, ZAP)")
+    stp = add("setup", "check dynamic-analysis prerequisites (non-destructive)")
+    stp_sub = stp.add_subparsers(dest="setup_action", required=True, metavar="{doctor,env,services}")
+    stp_sub.add_parser("doctor", help="check JDK 21, Android SDK, emulator, Docker, Frida, MobSF, and ZAP",
+                       parents=[common_p_sub])
+    stp_sub.add_parser("env", help="check .env file, API key env vars, and key config entries",
+                       parents=[common_p_sub])
+    stp_sub.add_parser("services", help="check MobSF container and ZAP daemon reachability",
+                       parents=[common_p_sub])
     add("inventory", "APK/IPA metadata + signing info", apk=True, platform=True)
     stat = add("static", "apktool decode + jadx decompile + rule scan (or iOS IPA analysis)", apk=True, platform=True)
     stat.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
@@ -1798,6 +1807,188 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
         return 2 if strict else 0
 
 
+def _print_setup_rows(title: str, rows: list[tuple[str, str, str]]) -> int:
+    """Print PASS/WARN/FAIL setup rows and return 1 if any row is FAIL."""
+    print(f"=== SecAudit setup {title} ({C.now_iso()}) ===\n")
+    for name, status, detail in rows:
+        print(f"  [{status}] {name:<24} {detail}")
+    fails = sum(1 for _, status, _ in rows if status == "FAIL")
+    warns = sum(1 for _, status, _ in rows if status == "WARN")
+    passes = len(rows) - fails - warns
+    print(f"\n{passes} pass, {warns} warn, {fails} fail")
+    return 1 if fails else 0
+
+
+def _setup_doctor(cfg: C.Config | dict) -> list[tuple[str, str, str]]:
+    """Collect prerequisite checks for dynamic analysis."""
+    from lib import device as D
+    from lib import frida_setup as FS
+    from lib import mobsf as M
+    from lib import preflight as PF
+    from lib import zap as Z
+
+    rows: list[tuple[str, str, str]] = []
+    # JDK 21
+    jdk = C.java_bin(cfg=cfg)
+    if Path(jdk).is_file():
+        rows.append(("jdk", "PASS", jdk))
+    else:
+        rows.append(("jdk", "FAIL", "not found (install JDK 21 and set JAVA_HOME or tools.java_jdk21)"))
+    # Android SDK + adb
+    sdk = C.get_android_sdk(cfg=cfg)
+    if sdk is not None and sdk.exists():
+        rows.append(("android_sdk", "PASS", str(sdk)))
+    else:
+        rows.append(("android_sdk", "WARN", "not detected (set ANDROID_HOME or tools.android_sdk)"))
+    adb_bin = C.which("adb")
+    rows.append(("adb", "PASS", adb_bin) if adb_bin else ("adb", "FAIL", "not found on PATH (install Android platform-tools)"))
+    # Emulator & AVDs
+    target_avd = str((cfg.get("device") or {}).get("emulator_default") or "")
+    emu = D.emulator_status(avd=target_avd or None)
+    if emu["emulator_bin"]:
+        rows.append(("emulator_bin", "PASS", str(emu["emulator_bin"])))
+    else:
+        rows.append(("emulator_bin", "WARN", "emulator binary not found (install Android emulator or connect a device)"))
+    if emu["avds"]:
+        if target_avd and not emu["target_avd_found"]:
+            rows.append(("emulator_avd", "WARN", f"default AVD '{target_avd}' not in {', '.join(emu['avds'])}"))
+        else:
+            rows.append(("emulator_avd", "PASS", ", ".join(emu["avds"])))
+    else:
+        rows.append(("emulator_avd", "WARN", "no AVDs found (create one in Android Studio or avdmanager)"))
+    if emu["devices"]:
+        rows.append(("adb_devices", "PASS", ", ".join(emu["devices"])))
+    else:
+        rows.append(("adb_devices", "WARN", "no connected device/emulator (start an AVD or attach USB device)"))
+    # Docker
+    docker_bin = C.which("docker")
+    rows.append(("docker", "PASS", docker_bin) if docker_bin else ("docker", "WARN", "not found on PATH (required for local MobSF container)"))
+    # Frida
+    frida_info = FS.check_availability()
+    if frida_info["frida_bin_exists"] and frida_info["module_importable"]:
+        ver = f"v{frida_info['version']}" if frida_info["version"] else "installed"
+        rows.append(("frida", "PASS", f"{ver} ({frida_info['frida_bin']})"))
+    else:
+        detail = frida_info["error"] or f"missing {frida_info['frida_bin']} (install frida-tools in .venv)"
+        rows.append(("frida", "FAIL", detail))
+    if frida_info["cached_servers"]:
+        rows.append(("frida_server_cache", "PASS", ", ".join(frida_info["cached_servers"])))
+    else:
+        rows.append(("frida_server_cache", "WARN", "no cached frida-server in .frida (auto-fetched on first dynamic run)"))
+    # ZAP binary (optional passive proxy)
+    zap_path = C.tool("zap_sh", cfg=cfg)
+    if zap_path and Path(zap_path).exists():
+        zap_ver = PF.detect_tool_version("zap", zap_path, cfg=cfg)
+        rows.append(("zap_tool", "PASS", f"{zap_path} (v{zap_ver})" if zap_ver else str(zap_path)))
+    else:
+        rows.append(("zap_tool", "WARN", "not found (run scripts/fetch_tools.py for passive proxy capture)"))
+    # Service reachability summary
+    mob = M.check_reachability(cfg=cfg)
+    if not mob["enabled"]:
+        rows.append(("mobsf_api", "WARN", "disabled in config (mobsf.enabled=false)"))
+    elif mob["reachable"]:
+        rows.append(("mobsf_api", "PASS", f"{mob['api_url']} (HTTP 200)"))
+    else:
+        rows.append(("mobsf_api", "WARN", f"{mob['api_url']} unreachable (run: ./sec-audit mobsf start)"))
+    zap_info = Z.check_reachability(cfg=cfg)
+    if zap_info["api_reachable"]:
+        ver = f" (v{zap_info['api_version']})" if zap_info["api_version"] else ""
+        rows.append(("zap_api", "PASS", f"{zap_info['host']}:{zap_info['api_port']}{ver}"))
+    else:
+        rows.append(("zap_api", "WARN", f"{zap_info['host']}:{zap_info['api_port']} unreachable (run: ./sec-audit zap start)"))
+    return rows
+
+
+def _setup_env(cfg: C.Config | dict) -> list[tuple[str, str, str]]:
+    """Collect .env, API key environment variable, and key configuration checks."""
+    from lib import mobsf as M
+    from lib import zap as Z
+
+    rows: list[tuple[str, str, str]] = []
+    env_file = C.ROOT / ".env"
+    if env_file.is_file():
+        rows.append((".env", "PASS", str(env_file)))
+    else:
+        rows.append((".env", "WARN", f"not found at {env_file} (copy .env.example to .env if using API keys)"))
+    mob = M.check_reachability(cfg=cfg)
+    if mob["env_key_set"]:
+        rows.append((mob["api_key_env"], "PASS", "set in environment"))
+    elif mob["key_file_exists"]:
+        rows.append((mob["api_key_env"], "PASS", f"using key file ({mob['key_file']})"))
+    else:
+        rows.append((mob["api_key_env"], "WARN", f"not set in env or {mob['key_file']} (set before running mobsf)"))
+    zap_info = Z.check_reachability(cfg=cfg)
+    if zap_info["env_key_set"]:
+        rows.append((zap_info["api_key_env"], "PASS", "set in environment"))
+    elif zap_info["key_file_exists"]:
+        rows.append((zap_info["api_key_env"], "PASS", f"using key file ({zap_info['key_file']})"))
+    else:
+        rows.append((zap_info["api_key_env"], "WARN", f"not set in env or {zap_info['key_file']} (auto-generated on zap start)"))
+    # Key config checks
+    apks_dir = C.apks_dir(cfg=cfg)
+    rows.append(("paths.apks", "PASS", str(apks_dir)) if apks_dir.exists() else ("paths.apks", "WARN", f"missing directory {apks_dir}"))
+    if mob["enabled"]:
+        if mob["digest_problem"]:
+            rows.append(("mobsf.image_digest", "FAIL", f"malformed digest: {mob['digest_problem']}"))
+        elif mob["pinned"]:
+            rows.append(("mobsf.image_digest", "PASS", "pinned SHA-256 digest"))
+        else:
+            rows.append(("mobsf.image_digest", "WARN", "unpinned floating image (set mobsf.image_digest)"))
+    dev_cfg = cfg.get("device") if isinstance(cfg, dict) else {}
+    pref = str((dev_cfg or {}).get("preference") or "emulator")
+    rows.append(("device.preference", "PASS", pref))
+    return rows
+
+
+def _setup_services(cfg: C.Config | dict) -> list[tuple[str, str, str]]:
+    """Collect MobSF container and ZAP daemon reachability checks."""
+    from lib import mobsf as M
+    from lib import zap as Z
+
+    rows: list[tuple[str, str, str]] = []
+    mob = M.check_reachability(cfg=cfg)
+    if not mob["enabled"]:
+        rows.append(("mobsf_container", "WARN", "disabled in config (mobsf.enabled=false)"))
+        rows.append(("mobsf_api", "WARN", "disabled in config (mobsf.enabled=false)"))
+    else:
+        cstate = mob["container_state"]
+        if cstate == "running":
+            rows.append(("mobsf_container", "PASS", f"{mob['container']} (running)"))
+        elif cstate == "docker-missing":
+            rows.append(("mobsf_container", "FAIL", "docker not found on PATH"))
+        else:
+            rows.append(("mobsf_container", "WARN", f"{mob['container']} ({cstate or 'missing'}; run: ./sec-audit mobsf start)"))
+        if mob["reachable"]:
+            rows.append(("mobsf_api", "PASS", f"{mob['api_url']} (HTTP 200)"))
+        else:
+            status = f"HTTP {mob['api_status']}" if mob["api_status"] else "unreachable"
+            rows.append(("mobsf_api", "FAIL", f"{mob['api_url']} ({status}; run: ./sec-audit mobsf start)"))
+    zap_info = Z.check_reachability(cfg=cfg)
+    if zap_info["api_reachable"]:
+        ver = f" (v{zap_info['api_version']})" if zap_info["api_version"] else ""
+        rows.append(("zap_api", "PASS", f"{zap_info['host']}:{zap_info['api_port']}{ver}"))
+    else:
+        detail = zap_info["api_error"] or "unreachable"
+        rows.append(("zap_api", "FAIL", f"{zap_info['host']}:{zap_info['api_port']} ({detail}; run: ./sec-audit zap start)"))
+    if zap_info["proxy_reachable"]:
+        rows.append(("zap_proxy", "PASS", f"{zap_info['host']}:{zap_info['proxy_port']} (TCP open)"))
+    else:
+        rows.append(("zap_proxy", "FAIL", f"{zap_info['host']}:{zap_info['proxy_port']} (not reachable; run: ./sec-audit zap start)"))
+    return rows
+
+
+def _run_setup(action: str, cfg: C.Config | dict) -> int:
+    """Dispatch ``sec-audit setup {doctor,env,services}`` non-destructively."""
+    if action == "doctor":
+        return _print_setup_rows("doctor", _setup_doctor(cfg))
+    if action == "env":
+        return _print_setup_rows("env", _setup_env(cfg))
+    if action == "services":
+        return _print_setup_rows("services", _setup_services(cfg))
+    C.err(f"unknown setup action: {action}")
+    return 2
+
+
 def main(argv=None) -> int:
     C.configure_tmp_dir()
     args = build_parser().parse_args(argv)
@@ -1874,11 +2065,13 @@ def _main_impl(args) -> int:
         service_action = args.mobsf_action
     elif args.cmd == "preflight":
         apks = []
+    elif args.cmd == "setup":
+        apks = []
     elif args.cmd == "plugins" and getattr(args, "list", False):
         apks = []
 
     if (
-        args.cmd not in ("preflight", "zap", "clean", "start", "patch-gadget")
+        args.cmd not in ("preflight", "setup", "zap", "clean", "start", "patch-gadget")
         and not (args.cmd == "plugins" and getattr(args, "list", False))
         and not (args.cmd == "dynamic" and getattr(args, "pkg", None))
         and not apks
@@ -1898,6 +2091,9 @@ def _main_impl(args) -> int:
         from lib import preflight
 
         return preflight.run(cfg=cfg)
+
+    if args.cmd == "setup":
+        return _run_setup(args.setup_action, cfg=cfg)
 
     if service:
         if service == "zap":

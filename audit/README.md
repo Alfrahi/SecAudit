@@ -74,6 +74,9 @@ python3 -m venv .venv                 # Python >= 3.11 (CI proves 3.11/3.12/3.13
 python3 scripts/fetch_tools.py  # install tools/ (pinned, SHA-256-verified)
 cp .env.example .env            # add MOBSF_API_KEY / ZAP_API_KEY / NVD_API_KEY
 ./sec-audit preflight           # java, adb, docker, apktool, jadx, frida, AVDs, MobSF, ZAP
+./sec-audit setup doctor        # non-destructive dynamic-analysis prerequisite check
+./sec-audit setup env           # check .env, API key env vars, and key config entries
+./sec-audit setup services      # check MobSF container and ZAP daemon reachability
 ./sec-audit start mobsf         # create/start the MobSF container (all settings pre-defined)
 
 # audit
@@ -4580,7 +4583,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3609 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3620 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

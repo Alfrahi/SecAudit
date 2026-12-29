@@ -717,3 +717,21 @@ def push_ca(serial: str, pem: Path, name: str = "9a5ba575.0") -> bool:
         C.warn("CA install step failed: mount -o ro,remount /")
         return False
     return True
+
+
+def emulator_status(avd: str | None = None) -> dict:
+    """Return emulator binary, AVD list, target AVD validity, and connected devices."""
+    emu_bin = _emulator_bin()
+    avds = emulator_avds()
+    target_avd = str(avd or "").strip()
+    target_found = (target_avd in avds) if target_avd else bool(avds)
+    devs = list_devices()
+    emulators = [d["serial"] for d in devs if is_emulator(d["serial"])]
+    return {
+        "emulator_bin": emu_bin,
+        "avds": avds,
+        "target_avd": target_avd,
+        "target_avd_found": target_found,
+        "devices": [d["serial"] for d in devs],
+        "running_emulators": emulators,
+    }
