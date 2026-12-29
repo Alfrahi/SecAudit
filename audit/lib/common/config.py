@@ -329,6 +329,7 @@ KNOWN_CONFIG_SCHEMA = {
         "source_date_epoch": (int,),
         "cvss_enabled": (bool,),
         "owasp_top10_enabled": (bool,),
+        "verification_enabled": (bool,),
         # Opt-in assessor branding; the block's inner keys are string fields
         # validated where they are consumed (the renderers), so the schema
         # keeps the subtree opaque like scan.secrets / sca.osv.
@@ -1366,6 +1367,9 @@ def default_config() -> dict:
             # Opt-in OWASP Mobile Top 10 (M1-M10) summary overlay in reports
             # (additive; MASVS taxonomy remains primary).
             "owasp_top10_enabled": False,
+            # Opt-in manual verification sidecar (work/<slug>/verification.json)
+            # merge during finding load; never feeds finding_id or scoring.
+            "verification_enabled": False,
             # Client-safe report identity and opt-in branding: every field
             # defaults to empty, so the shipped report is neutral — no
             # engagement line, no byline, no footer, no logo — and a third

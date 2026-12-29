@@ -75,6 +75,7 @@
         "runtime_corroborated",
         "runtime_refuted",
         "manually_validated",
+        "manually_refuted",
         "needs_review"
       ]
     },

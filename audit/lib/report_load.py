@@ -579,6 +579,9 @@ def load_findings_with_diagnostics(
         engines = sorted(CORR.engine_sources(f))
         FS.refresh_verification_state(f, engines)
         FS.refresh_evidence_quality(f, engines)
+    if c.get("report.verification_enabled", False) is True:
+        sidecar = load_verification_sidecar(C.work_dir(cfg=c) / slug)
+        apply_verification_sidecar(uniq, sidecar)
     return sorted(uniq, key=C.finding_sort_key), doc
 
 
@@ -851,3 +854,105 @@ def load_endpoint_evidence(
         "occurrences": sum(int(r.get("occurrences") or 1) for r in merged),
     }
     return C.redact_data(view)
+
+
+def load_verification_sidecar(workdir: Path) -> dict[str, dict]:
+    """Load validated manual entries from ``<workdir>/verification.json`` (fail-closed)."""
+    import json
+
+    from .report_common import VERIFICATION_SCHEMA_VERSION, VERIFICATION_SIDECAR_NAME
+
+    path = Path(workdir) / VERIFICATION_SIDECAR_NAME
+    if not path.exists() and not path.is_symlink():
+        return {}
+    if path.is_symlink():
+        C.warn(f"ignoring symlinked verification sidecar: {path}")
+        return {}
+    if not path.is_file():
+        C.warn(f"ignoring non-file verification sidecar: {path}")
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        C.warn(f"ignoring unreadable verification sidecar {path}: {type(exc).__name__}")
+        return {}
+    if not isinstance(raw, dict):
+        C.warn(f"ignoring invalid verification sidecar {path}: expected JSON object")
+        return {}
+    sv = raw.get("schema_version")
+    if sv is not None and sv != VERIFICATION_SCHEMA_VERSION:
+        C.warn(f"ignoring verification sidecar {path}: unsupported schema_version {sv!r}")
+        return {}
+    entries = raw.get("entries")
+    if not isinstance(entries, dict):
+        C.warn(f"ignoring invalid verification sidecar {path}: missing entries object")
+        return {}
+    cleaned: dict[str, dict] = {}
+    for key, entry in entries.items():
+        if not isinstance(key, str) or not key.strip() or not isinstance(entry, dict):
+            continue
+        state = FS.normalize_verification_state(entry.get("state"))
+        if state not in FS.MANUAL_VERIFICATION_STATES:
+            continue
+        item: dict[str, Any] = {"state": state}
+        expl = FS.normalize_exploitability(entry.get("exploitability"))
+        if expl:
+            item["exploitability"] = expl
+        for meta_k in ("reason", "by", "date", "entity", "rule_id"):
+            val = entry.get(meta_k)
+            if isinstance(val, str) and val.strip():
+                item[meta_k] = val.strip()
+        cleaned[key.strip()] = item
+    return cleaned
+
+
+def apply_verification_sidecar(
+    findings: list[dict],
+    sidecar: dict[str, dict],
+) -> None:
+    """Apply manual verification sidecar entries onto loaded findings in place.
+
+    Matches by ``finding_id`` first, then by unambiguous ``(entity, rule_id)``
+    fallback for findings whose evidence location moved (colliding keys are
+    skipped rather than guessing).  Findings without a matching entry default
+    to ``unverified`` if they carry no ``verification_state``.  Never mutates
+    ``finding_id`` or scoring fields.
+    """
+    by_entity_rule: dict[tuple[str, str], dict | None] = {}
+    for sc_entry in sidecar.values():
+        ent = str(sc_entry.get("entity") or "").strip()
+        rid = str(sc_entry.get("rule_id") or "").strip()
+        if ent and rid:
+            key = (ent, rid)
+            if key in by_entity_rule:
+                by_entity_rule[key] = None
+            else:
+                by_entity_rule[key] = sc_entry
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        fid = str(f.get("finding_id") or "").strip()
+        entry: dict | None = sidecar.get(fid) if fid else None
+        if entry is None:
+            raw_ent = f.get("entity")
+            ent_key = (
+                str(raw_ent.get("join_id") or raw_ent.get("name") or "")
+                if isinstance(raw_ent, dict)
+                else str(raw_ent or "")
+            ).strip()
+            rid = str(f.get("rule_id") or "").strip()
+            if ent_key and rid:
+                entry = by_entity_rule.get((ent_key, rid))
+        if entry is not None:
+            f["verification_state"] = entry["state"]
+            if entry.get("exploitability"):
+                f["exploitability"] = entry["exploitability"]
+            meta = {
+                k: entry[k]
+                for k in ("reason", "by", "date")
+                if entry.get(k)
+            }
+            if meta:
+                f["verification"] = meta
+        elif not FS.normalize_verification_state(f.get("verification_state")):
+            f["verification_state"] = "unverified"

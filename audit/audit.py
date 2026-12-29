@@ -19,6 +19,7 @@ Usage:
   ./sec-audit zap start                     # start passive ZAP daemon
   ./sec-audit zap export [--out DIR] [--apk X]   # export passive alerts
   ./sec-audit patch-gadget --apk X --gadget-so SO   # re-sign an APK with Frida-Gadget
+  ./sec-audit verify    --apk X --finding-id ID --state S  # record manual verification
   ./sec-audit report    [--apk X] [--fail-on SEV]   # render reports
   ./sec-audit clean     [--apk X] [--yes]   # drop intermediate work/ artefacts
   ./sec-audit completion {bash,zsh,fish}    # emit a static shell completion script
@@ -335,6 +336,19 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Frida-Gadget on_load interaction mode (default: wait)")
     pg.add_argument("--no-inject-smali", action="store_true",
                     help="skip injecting System.loadLibrary(\"frida-gadget\") into launcher smali")
+    ver = add("verify", "record a manual verification decision in work/<slug>/verification.json")
+    ver.add_argument("--apk", required=True, help="path to target APK/AAB/IPA")
+    ver.add_argument("--finding-id", required=True, help="canonical finding_id to verify")
+    ver.add_argument("--state", required=True,
+                     choices=["verified", "refuted", "needs-review"],
+                     help="manual verification state: verified, refuted, or needs-review")
+    ver.add_argument("--exploitability", default=None,
+                     choices=["proven", "likely", "unknown", "not-applicable"],
+                     help="optional producer-supplied exploitability assessment")
+    ver.add_argument("--reason", default="", help="short justification for the decision")
+    ver.add_argument("--by", dest="verified_by", default="", help="reviewer identifier")
+    ver.add_argument("--entity", default="", help="optional entity fallback key for relocated findings")
+    ver.add_argument("--rule-id", default="", help="optional rule_id fallback key for relocated findings")
     cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
     cl.add_argument("--yes", "-y", action="store_true",
                     help="skip the confirmation prompt")
@@ -1989,6 +2003,75 @@ def _run_setup(action: str, cfg: C.Config | dict) -> int:
     return 2
 
 
+def _run_verify(args: argparse.Namespace, cfg: C.Config | dict) -> int:
+    """Persist one manual verification decision to ``work/<slug>/verification.json``."""
+    from lib import finding_semantics as FS
+    from lib import report_common as RC
+
+    fid = str(getattr(args, "finding_id", "") or "").strip()
+    if not fid:
+        C.err("verify: --finding-id must be non-empty")
+        return 2
+    try:
+        canonical_state = FS.resolve_cli_verification_state(getattr(args, "state", ""))
+        expl_raw = getattr(args, "exploitability", None)
+        canonical_expl = (
+            FS.resolve_cli_exploitability(expl_raw)
+            if expl_raw is not None and str(expl_raw).strip() != ""
+            else ""
+        )
+    except ValueError as exc:
+        C.err(f"verify: {exc}")
+        return 2
+    apk = Path(args.apk)
+    workdir = C.workdir_for(apk, cfg=cfg, update_index=False)
+    workdir.mkdir(parents=True, exist_ok=True)
+    path = workdir / RC.VERIFICATION_SIDECAR_NAME
+    if path.is_symlink():
+        C.err(f"verify: refusing to write through symlink: {path}")
+        return 2
+    entries: dict[str, dict] = {}
+    if path.exists():
+        if not path.is_file():
+            C.err(f"verify: existing sidecar is not a regular file: {path}")
+            return 2
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            C.err(f"verify: refusing to overwrite corrupt verification sidecar {path}: {type(exc).__name__}")
+            return 2
+        if not isinstance(existing, dict) or not isinstance(existing.get("entries"), dict):
+            C.err(f"verify: refusing to overwrite invalid verification sidecar {path}: expected object with entries dict")
+            return 2
+        entries = dict(existing["entries"])
+    entry: dict[str, str] = {
+        "state": canonical_state,
+        "date": C.now_iso(),
+    }
+    if canonical_expl:
+        entry["exploitability"] = canonical_expl
+    reason = str(getattr(args, "reason", "") or "").strip()
+    if reason:
+        entry["reason"] = reason
+    by = str(getattr(args, "verified_by", "") or "").strip()
+    if by:
+        entry["by"] = by
+    entity = str(getattr(args, "entity", "") or "").strip()
+    if entity:
+        entry["entity"] = entity
+    rule_id = str(getattr(args, "rule_id", "") or "").strip()
+    if rule_id:
+        entry["rule_id"] = rule_id
+    entries[fid] = entry
+    payload = {
+        "schema_version": RC.VERIFICATION_SCHEMA_VERSION,
+        "entries": entries,
+    }
+    C.write_json(path, payload)
+    C.ok(f"recorded verification {fid} -> {canonical_state} in {path}")
+    return 0
+
+
 def main(argv=None) -> int:
     C.configure_tmp_dir()
     args = build_parser().parse_args(argv)
@@ -2071,7 +2154,7 @@ def _main_impl(args) -> int:
         apks = []
 
     if (
-        args.cmd not in ("preflight", "setup", "zap", "clean", "start", "patch-gadget")
+        args.cmd not in ("preflight", "setup", "verify", "zap", "clean", "start", "patch-gadget")
         and not (args.cmd == "plugins" and getattr(args, "list", False))
         and not (args.cmd == "dynamic" and getattr(args, "pkg", None))
         and not apks
@@ -2094,6 +2177,9 @@ def _main_impl(args) -> int:
 
     if args.cmd == "setup":
         return _run_setup(args.setup_action, cfg=cfg)
+
+    if args.cmd == "verify":
+        return _run_verify(args, cfg=cfg)
 
     if service:
         if service == "zap":

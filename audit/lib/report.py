@@ -69,12 +69,18 @@ from .report_arbitrate import (
     apply_arbitration,
     apply_taint_corroboration,
 )
+from .report_common import (
+    VERIFICATION_SCHEMA_VERSION,
+    VERIFICATION_SIDECAR_NAME,
+)
 from .report_load import (
     _backfill_metadata,
     _corroborate_webview_trust,
+    apply_verification_sidecar,
     load_endpoint_evidence,
     load_findings,
     load_findings_with_diagnostics,
+    load_verification_sidecar,
 )
 from .report_score import (
     CVSS_HEURISTIC_DISCLAIMER,
@@ -1550,6 +1556,8 @@ __all__ = [
     "SCORE_LEGEND", "POSTURE_GRADE_BY_RATING", "posture_grade",
     "CVSS_HEURISTIC_DISCLAIMER", "CVSS_METRIC_MAP", "compute_cvss_base",
     "owasp_top10_enabled", "owasp_top10_summary", "render_owasp_top10_markdown",
+    "VERIFICATION_SCHEMA_VERSION", "VERIFICATION_SIDECAR_NAME",
+    "apply_verification_sidecar", "load_verification_sidecar",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",
     "_worst_severity", "_occurrence_count", "_clean_cell", "_format_weight",
     "_evidence_locations_cap",

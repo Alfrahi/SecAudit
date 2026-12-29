@@ -131,3 +131,11 @@ def _clean_prose(val: str | None) -> str:
 def _format_weight(val: float) -> str:
     """Format confidence weight, preserving one decimal place for whole numbers (e.g. 1.0)."""
     return f"{val:.1f}" if val.is_integer() else f"{val:g}"
+
+
+#: Dedicated manual-verification sidecar filename (kept outside baseline.json
+#: and outside clean.py's reclaimable lists).
+VERIFICATION_SIDECAR_NAME = "verification.json"
+
+#: Schema identifier written inside ``verification.json``.
+VERIFICATION_SCHEMA_VERSION = "verification-v1"

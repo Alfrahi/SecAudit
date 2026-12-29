@@ -365,6 +365,7 @@
     "source_date_epoch": 0,
     "cvss_enabled": false,
     "owasp_top10_enabled": false,
+    "verification_enabled": false,
     "branding": {
       "organization_name": "",
       "footer_text": "",

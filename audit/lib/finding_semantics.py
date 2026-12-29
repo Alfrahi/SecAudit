@@ -88,8 +88,27 @@ VERIFICATION_STATES: frozenset[str] = frozenset({
     "runtime_corroborated",
     "runtime_refuted",
     "manually_validated",
+    "manually_refuted",
     "needs_review",
 })
+
+# CLI shorthand -> canonical manual verification state (never mapped onto
+# runtime-observation states runtime_corroborated/runtime_refuted).
+CLI_VERIFICATION_STATE_MAP: dict[str, str] = {
+    "verified": "manually_validated",
+    "refuted": "manually_refuted",
+    "needs-review": "needs_review",
+}
+
+MANUAL_VERIFICATION_STATES: frozenset[str] = frozenset(CLI_VERIFICATION_STATE_MAP.values())
+
+CLI_EXPLOITABILITY_MAP: dict[str, str] = {
+    "proven": "proven",
+    "likely": "likely",
+    "unknown": "unknown",
+    "not-applicable": "not_applicable",
+    "not_applicable": "not_applicable",
+}
 
 EXPLOITABILITY_VALUES: frozenset[str] = frozenset({
     "proven",
@@ -228,6 +247,60 @@ def normalize_exploitability(value: Any) -> str:
     """Return ``value`` when it is a known exploitability value, else ``""``."""
     v = str(value or "").strip().lower()
     return v if v in EXPLOITABILITY_VALUES else ""
+
+
+def resolve_cli_verification_state(value: Any) -> str:
+    """Map CLI ``--state`` shorthand onto the manual verification vocabulary.
+
+    Accepts ``verified``, ``refuted``, ``needs-review`` and their canonical
+    manual equivalents (``manually_validated``, ``manually_refuted``,
+    ``needs_review``).  Raises ``ValueError`` for runtime/derived, empty, or
+    unrecognized inputs.
+    """
+    raw = str(value or "").strip().lower()
+    if raw in CLI_VERIFICATION_STATE_MAP:
+        return CLI_VERIFICATION_STATE_MAP[raw]
+    if raw in MANUAL_VERIFICATION_STATES:
+        return raw
+    raise ValueError(
+        f"invalid verification state {raw!r}; expected one of "
+        f"{', '.join(sorted(CLI_VERIFICATION_STATE_MAP))}"
+    )
+
+
+def resolve_cli_exploitability(value: Any) -> str:
+    """Validate and normalize a producer-supplied CLI exploitability value.
+
+    Raises ``ValueError`` for empty or out-of-vocabulary inputs.
+    """
+    raw = str(value or "").strip().lower()
+    if raw in CLI_EXPLOITABILITY_MAP:
+        return CLI_EXPLOITABILITY_MAP[raw]
+    raise ValueError(
+        f"invalid exploitability value {raw!r}; expected one of "
+        "proven, likely, unknown, not-applicable"
+    )
+
+
+def set_verification_state(
+    finding: dict[str, Any],
+    state: Any,
+    exploitability: Any = None,
+) -> dict[str, Any]:
+    """Set producer-supplied verification state and optional exploitability on *finding*.
+
+    Never infers exploitability from confidence, severity, or occurrence counts.
+    Raises ``ValueError`` if *state* or a provided *exploitability* is invalid,
+    leaving *finding* untouched.
+    """
+    canonical_state = resolve_cli_verification_state(state)
+    canonical_expl = ""
+    if exploitability is not None and str(exploitability).strip() != "":
+        canonical_expl = resolve_cli_exploitability(exploitability)
+    finding["verification_state"] = canonical_state
+    if canonical_expl:
+        finding["exploitability"] = canonical_expl
+    return finding
 
 
 def _rule_id(finding: dict[str, Any]) -> str:

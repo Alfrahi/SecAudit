@@ -49,6 +49,8 @@ VALID_VERIFICATION_STATES = frozenset({
     "unverified",
     "corroborated",
     "refuted_by_observation",
+    "manually_validated",
+    "manually_refuted",
     "needs_review",
 })
 

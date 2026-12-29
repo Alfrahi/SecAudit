@@ -466,5 +466,58 @@ class TestScoreGateAndBaselineStability(unittest.TestCase):
         self.assertTrue(findings2[0].get("suppressed"))
 
 
+class TestManualVerificationVocabulary(unittest.TestCase):
+    """Tests for manual verification states and producer-only exploitability."""
+
+    def test_manual_states_in_schema_and_semantics_vocabularies(self):
+        import json
+        for st in ("manually_validated", "manually_refuted", "needs_review", "unverified"):
+            self.assertIn(st, SC.VALID_VERIFICATION_STATES)
+            self.assertIn(st, FS.VERIFICATION_STATES)
+        schema_doc = json.loads(
+            (Path(__file__).resolve().parent.parent / "audit" / "schemas" / "finding-v1.1.schema.json").read_text()
+        )
+        enum_vals = set(schema_doc["properties"]["verification_state"]["enum"])
+        self.assertIn("manually_validated", enum_vals)
+        self.assertIn("manually_refuted", enum_vals)
+
+    def test_cli_state_mapping_never_uses_runtime_observation_states(self):
+        self.assertEqual(FS.resolve_cli_verification_state("verified"), "manually_validated")
+        self.assertEqual(FS.resolve_cli_verification_state("refuted"), "manually_refuted")
+        self.assertEqual(FS.resolve_cli_verification_state("needs-review"), "needs_review")
+        for bad in ("", "   ", "corroborated_by_magic", "runtime_corroborated", "runtime_refuted", "static_observed", "unverified", "unknown"):
+            with self.assertRaises(ValueError):
+                FS.resolve_cli_verification_state(bad)
+
+    def test_cli_exploitability_validation(self):
+        self.assertEqual(FS.resolve_cli_exploitability("proven"), "proven")
+        self.assertEqual(FS.resolve_cli_exploitability("likely"), "likely")
+        self.assertEqual(FS.resolve_cli_exploitability("unknown"), "unknown")
+        self.assertEqual(FS.resolve_cli_exploitability("not-applicable"), "not_applicable")
+        self.assertEqual(FS.resolve_cli_exploitability("not_applicable"), "not_applicable")
+        for bad in ("", "   ", "high", "confirmed", "trivial"):
+            with self.assertRaises(ValueError):
+                FS.resolve_cli_exploitability(bad)
+
+    def test_set_verification_state_never_infers_exploitability(self):
+        f = {"rule_id": "CRYPTO-ECB", "severity": "critical", "confidence": "confirmed", "occurrences": 99}
+        FS.set_verification_state(f, "verified")
+        self.assertEqual(f["verification_state"], "manually_validated")
+        self.assertNotIn("exploitability", f)
+        FS.set_verification_state(f, "refuted", "not-applicable")
+        self.assertEqual(f["verification_state"], "manually_refuted")
+        self.assertEqual(f["exploitability"], "not_applicable")
+
+    def test_set_verification_state_rejects_invalid_without_mutation(self):
+        f = {"rule_id": "CRYPTO-ECB", "verification_state": "unverified"}
+        with self.assertRaises(ValueError):
+            FS.set_verification_state(f, "bogus")
+        self.assertEqual(f["verification_state"], "unverified")
+        with self.assertRaises(ValueError):
+            FS.set_verification_state(f, "verified", "invalid-exploitability")
+        self.assertEqual(f["verification_state"], "unverified")
+        self.assertNotIn("exploitability", f)
+
+
 if __name__ == "__main__":
     unittest.main()
