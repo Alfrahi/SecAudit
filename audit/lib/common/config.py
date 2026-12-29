@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 
@@ -229,6 +230,9 @@ KNOWN_CONFIG_SCHEMA = {
         # taint-aware matching; the inner keys are validated below (like
         # scan.crossplatform), so the subtree is declared opaque here.
         "taint_analysis": (dict,),
+        # Context-aware rule suppression for test paths, placeholder values,
+        # and public-key allowlists; inner keys validated below.
+        "suppression": (dict,),
     },
     "native": {
         "enabled": (bool,),
@@ -817,6 +821,32 @@ def validate_config(cfg: dict) -> list[str]:
                         warnings.append(
                             f"scan.taint_analysis.{tk} expected non-negative integer, got {tv!r}"
                         )
+        sup_cfg = scan_cfg.get("suppression")
+        if isinstance(sup_cfg, dict):
+            if "enabled" in sup_cfg and not isinstance(sup_cfg["enabled"], bool):
+                warnings.append(
+                    f"scan.suppression.enabled expected boolean, got {type(sup_cfg['enabled']).__name__}"
+                )
+            for sk in ("test_source_patterns", "placeholder_value_patterns", "public_key_allowlist"):
+                if sk in sup_cfg and sup_cfg[sk] is not None:
+                    sv = sup_cfg[sk]
+                    if not isinstance(sv, list):
+                        warnings.append(
+                            f"scan.suppression.{sk} expected list of regex strings, got {type(sv).__name__}"
+                        )
+                    else:
+                        for idx, pat in enumerate(sv):
+                            if not isinstance(pat, str):
+                                warnings.append(
+                                    f"scan.suppression.{sk}[{idx}] expected regex string, got {type(pat).__name__}"
+                                )
+                            elif pat:
+                                try:
+                                    re.compile(pat)
+                                except re.error as exc:
+                                    warnings.append(
+                                        f"scan.suppression.{sk}[{idx}] invalid regex {pat!r}: {exc}"
+                                    )
 
     dyn_cfg = cfg.get("dynamic")
     if isinstance(dyn_cfg, dict):
@@ -1090,6 +1120,21 @@ def default_config() -> dict:
                 "enabled": False,
                 "max_hops": 5,
                 "max_statements": 200,
+            },
+            # Context-aware suppression for test paths, placeholder literals,
+            # and known-public key allowlists.
+            "suppression": {
+                "enabled": True,
+                "test_source_patterns": [
+                    r"(?:^|/)(?:androidTest|test|tests|mock|mocks|fake|fakes|stub|stubs)(?:/|$)",
+                    r"(?:Mock|Fake|Stub|Tests?)\.(?:java|kt)$",
+                ],
+                "placeholder_value_patterns": [
+                    r"(?i)^(?:change[_-]?me(?:[0-9]{1,4})?|changeit|replace[_-]?me|your[_-][a-z0-9_]+[_-]here|todo|placeholder|dummy(?:[0-9]{1,4})?|sample(?:[0-9]{1,4})?|test(?:[_-]?key|[_-]?token|[_-]?secret|[_-]?password|[0-9]{1,4})?)$",
+                    r"(?i)^<[a-z0-9_ -]+>$",
+                    r"^(?:x{3,32}|\*{3,32}|\.{3,32}|-{3,32}|_{3,32}|#{3,32})$",
+                ],
+                "public_key_allowlist": [],
             },
         },
         "native": {"enabled": True},

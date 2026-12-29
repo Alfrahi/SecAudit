@@ -109,6 +109,8 @@ def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
         # evidence opted-in rules carry, so the full-reuse path must not
         # serve a cached artefact computed under different settings.
         "taint_analysis": dict(c.get("scan.taint_analysis", {}) or {}),
+        # Context-aware suppression alters downgrades and allowlist skips.
+        "suppression": dict(c.get("scan.suppression", {}) or {}),
         "graph_enabled": bool(c.get("scan.graph_enabled", True)),
         "graph_max_nodes": c.get("scan.graph_max_nodes", 500),
         "graph_max_edges": c.get("scan.graph_max_edges", 2000),

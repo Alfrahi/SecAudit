@@ -3918,5 +3918,189 @@ class TestLogTokenDumpPrecision(unittest.TestCase):
         self.assertIn("LOG-SENSITIVE", rids)
 
 
+class TestContextAwareSuppression(unittest.TestCase):
+    """Context-aware rule suppression for test paths, placeholders, and public keys."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _write(self, rel: str, code: str) -> None:
+        p = self.src / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(code)
+
+    def test_classifier_unit(self):
+        from lib import static_scan_code as SSC
+        sup = SSC._suppression_settings({
+            "scan.suppression": {
+                "enabled": True,
+                "test_source_patterns": [r"(?:^|/)test/"],
+                "placeholder_value_patterns": [r"(?i)^your_[a-z_]+_here$"],
+                "public_key_allowlist": [r"^firebase_"],
+            }
+        })
+        self.assertIsNotNone(sup)
+        ctx = SSC._classify_suppression_context(
+            "app/test/Sample.java", "firebase_api_key", "your_api_key_here", sup
+        )
+        self.assertEqual(ctx, {"test_source": True, "placeholder": True, "public_key": True})
+        self.assertEqual(
+            SSC._classify_suppression_context("app/test/Sample.java", "firebase_api_key", "your_api_key_here", None),
+            {"test_source": False, "placeholder": False, "public_key": False},
+        )
+        # Case sensitivity: public_key_allowlist and placeholder_value_patterns
+        # require explicit (?i) rather than forcing re.IGNORECASE.
+        cs_sup = SSC._suppression_settings({
+            "scan.suppression": {
+                "enabled": True,
+                "test_source_patterns": [],
+                "placeholder_value_patterns": [r"^[A-Z_]+$"],
+                "public_key_allowlist": [r"^PK_"],
+            }
+        })
+        self.assertFalse(
+            SSC._classify_suppression_context("a.java", "pk_secret", "a_real_secret", cs_sup)["public_key"]
+        )
+        self.assertFalse(
+            SSC._classify_suppression_context("a.java", "pk_secret", "a_real_secret", cs_sup)["placeholder"]
+        )
+        self.assertTrue(SSC._is_quoted_literal(r'"hello \"world\""'))
+        self.assertFalse(SSC._is_quoted_literal('"test_" + secret + ""'))
+        self.assertFalse(SSC._is_quoted_literal('"placeholder" + "real"'))
+
+    def test_suppression_settings_bool_gate_and_invalid_regex(self):
+        from lib import static_scan_code as SSC
+        self.assertIsNone(SSC._suppression_settings({"scan.suppression": {"enabled": False}}))
+        with mock.patch("lib.common.warn") as warn_mock:
+            self.assertIsNone(SSC._suppression_settings({"scan.suppression": False}))
+            warn_mock.assert_called()
+        with mock.patch("lib.common.warn") as warn_mock:
+            self.assertIsNone(SSC._suppression_settings({"scan.suppression": {"enabled": "true"}}))
+            warn_mock.assert_called()
+        with mock.patch("lib.common.warn") as warn_mock:
+            sup = SSC._suppression_settings({
+                "scan.suppression": {
+                    "enabled": True,
+                    "test_source_patterns": ["[unclosed"],
+                    "placeholder_value_patterns": [],
+                    "public_key_allowlist": [],
+                }
+            })
+            self.assertIsNotNone(sup)
+            self.assertEqual(sup["test_source_res"], [])
+            warn_mock.assert_called()
+
+    def test_secret_assign_test_source_downgraded(self):
+        self._write(
+            "com/example/test/AuthFixtures.java",
+            'class AuthFixtures { String api_key = "aB3$kL9!mN2@pQ7&"; }',
+        )
+        hits = [f for f in S.scan_code(self.src) if f.rule_id == "SECRET-ASSIGN"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "info")
+        self.assertEqual(hits[0].confidence, "potential")
+        self.assertTrue(hits[0].extra.get("test_code"))
+        self.assertIn("test/mock source path", hits[0].evidence)
+
+    def test_secret_assign_genuine_prod_unchanged(self):
+        self._write(
+            "com/example/app/Auth.java",
+            'class Auth { String api_key = "aB3$kL9!mN2@pQ7&"; }',
+        )
+        hits = [f for f in S.scan_code(self.src) if f.rule_id == "SECRET-ASSIGN"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "high")
+        self.assertEqual(hits[0].extra.get("context"), "credential")
+        self.assertFalse(hits[0].extra.get("test_code", False))
+
+    def test_secret_assign_placeholder_downgraded(self):
+        self._write(
+            "com/example/app/Config.java",
+            'class Config { String api_key = "your_api_key_here"; }',
+        )
+        hits = [f for f in S.scan_code(self.src) if f.rule_id == "SECRET-ASSIGN"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "info")
+        self.assertEqual(hits[0].confidence, "potential")
+        self.assertEqual(hits[0].extra.get("context"), "placeholder")
+        self.assertIn("placeholder credential value", hits[0].evidence)
+
+    def test_secret_assign_public_key_allowlist_skipped(self):
+        self._write(
+            "com/example/app/Config.java",
+            'class Config { String firebase_api_key = "aB3$kL9!mN2@pQ7&"; }',
+        )
+        cfg = {
+            "scan.suppression": {
+                "enabled": True,
+                "test_source_patterns": [],
+                "placeholder_value_patterns": [],
+                "public_key_allowlist": [r"^firebase_"],
+            }
+        }
+        hits = [f for f in S.scan_code(self.src, cfg=cfg) if f.rule_id == "SECRET-ASSIGN"]
+        self.assertEqual(hits, [])
+
+    def test_store_plaintext_placeholder_literal_downgraded(self):
+        self._write(
+            "com/example/app/Prefs.java",
+            'class Prefs { void s(SharedPreferences.Editor e) { e.putString("api_key", "your_api_key_here"); } }',
+        )
+        hits = [f for f in S.scan_code(self.src) if f.rule_id == "STORE-PLAINTEXT"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "info")
+        self.assertEqual(hits[0].confidence, "potential")
+        self.assertEqual(hits[0].extra.get("context"), "placeholder")
+        self.assertIn("placeholder credential value", hits[0].evidence)
+
+    def test_store_plaintext_variable_value_unchanged(self):
+        self._write(
+            "com/example/app/Prefs.java",
+            'class Prefs { void s(SharedPreferences.Editor e, String placeholder) { e.putString("api_key", placeholder); } }',
+        )
+        hits = [f for f in S.scan_code(self.src) if f.rule_id == "STORE-PLAINTEXT"]
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0].severity, "medium")
+        self.assertEqual(hits[0].confidence, "likely")
+
+    def test_store_plaintext_public_key_allowlist_skipped(self):
+        self._write(
+            "com/example/app/Prefs.java",
+            'class Prefs { void s(SharedPreferences.Editor e, String v) { e.putString("firebase_api_key", v); } }',
+        )
+        cfg = {
+            "scan.suppression": {
+                "enabled": True,
+                "test_source_patterns": [],
+                "placeholder_value_patterns": [],
+                "public_key_allowlist": [r"^firebase_"],
+            }
+        }
+        hits = [f for f in S.scan_code(self.src, cfg=cfg) if f.rule_id == "STORE-PLAINTEXT"]
+        self.assertEqual(hits, [])
+
+    def test_keyboard_cache_only_flags_sensitive_inputs(self):
+        self._write(
+            "com/example/app/Login.java",
+            'class Login { void f(EditText passwordInput, EditText notesInput) {'
+            ' passwordInput.setInputType(InputType.TYPE_CLASS_TEXT);'
+            ' notesInput.setInputType(InputType.TYPE_CLASS_TEXT);'
+            ' } }',
+        )
+        self._write(
+            "com/example/app/Safe.java",
+            'class Safe { void f(EditText passwordInput) {'
+            ' passwordInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);'
+            ' } }',
+        )
+        hits = [f for f in S.scan_code(self.src) if f.rule_id == "PLAT-KEYBOARD-CACHE"]
+        self.assertEqual(len(hits), 1)
+        self.assertIn("Login.java", hits[0].location)
+
+
 if __name__ == "__main__":
     unittest.main()

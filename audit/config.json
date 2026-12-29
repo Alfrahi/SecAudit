@@ -127,6 +127,19 @@
       "enabled": false,
       "max_hops": 5,
       "max_statements": 200
+    },
+    "suppression": {
+      "enabled": true,
+      "test_source_patterns": [
+        "(?:^|/)(?:androidTest|test|tests|mock|mocks|fake|fakes|stub|stubs)(?:/|$)",
+        "(?:Mock|Fake|Stub|Tests?)\\.(?:java|kt)$"
+      ],
+      "placeholder_value_patterns": [
+        "(?i)^(?:change[_-]?me(?:[0-9]{1,4})?|changeit|replace[_-]?me|your[_-][a-z0-9_]+[_-]here|todo|placeholder|dummy(?:[0-9]{1,4})?|sample(?:[0-9]{1,4})?|test(?:[_-]?key|[_-]?token|[_-]?secret|[_-]?password|[0-9]{1,4})?)$",
+        "(?i)^<[a-z0-9_ -]+>$",
+        "^(?:x{3,32}|\\*{3,32}|\\.{3,32}|-{3,32}|_{3,32}|#{3,32})$"
+      ],
+      "public_key_allowlist": []
     }
   },
   "native": {

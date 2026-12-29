@@ -2019,6 +2019,112 @@ def _is_test_or_debug_path(rel: str) -> bool:
     return bool(_TEST_CODE_PATH_RE.search(norm))
 
 
+def _compile_pattern_list(patterns: object, label: str, flags: int = 0) -> list[re.Pattern[str]]:
+    """Compile a list of regex strings, warning and skipping invalid entries."""
+    compiled: list[re.Pattern[str]] = []
+    if not isinstance(patterns, list):
+        return compiled
+    for raw in patterns:
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            compiled.append(re.compile(raw, flags))
+        except re.error as exc:
+            C.warn(f"ignoring invalid regex in {label} ({raw!r}): {exc}")
+    return compiled
+
+
+def _default_placeholder_patterns() -> list[str]:
+    """Return the built-in placeholder regex list from ``default_config()``."""
+    return list(
+        C.default_config()
+        .get("scan", {})
+        .get("suppression", {})
+        .get("placeholder_value_patterns", [])
+    )
+
+
+def _suppression_settings(cfg: dict) -> dict | None:
+    """Compile ``scan.suppression`` settings once per scan, or return None when disabled."""
+    raw = cfg.get("scan.suppression", None)
+    if raw is None:
+        return {
+            "test_source_res": [_TEST_CODE_PATH_RE],
+            "placeholder_res": _compile_pattern_list(
+                _default_placeholder_patterns(), "scan.suppression.placeholder_value_patterns"
+            ),
+            "public_key_res": [],
+        }
+    if not isinstance(raw, dict):
+        C.warn(f"scan.suppression expected mapping, got {type(raw).__name__}; disabling suppression")
+        return None
+    enabled = raw.get("enabled", True)
+    if enabled is False:
+        return None
+    if enabled is not True:
+        C.warn(f"scan.suppression.enabled expected boolean, got {type(enabled).__name__}; disabling suppression")
+        return None
+    test_pats = raw.get("test_source_patterns")
+    if isinstance(test_pats, list):
+        test_res = _compile_pattern_list(
+            test_pats, "scan.suppression.test_source_patterns", flags=re.IGNORECASE
+        )
+    else:
+        test_res = [_TEST_CODE_PATH_RE]
+    ph_pats = raw.get("placeholder_value_patterns")
+    if isinstance(ph_pats, list):
+        ph_res = _compile_pattern_list(ph_pats, "scan.suppression.placeholder_value_patterns")
+    else:
+        ph_res = _compile_pattern_list(
+            _default_placeholder_patterns(), "scan.suppression.placeholder_value_patterns"
+        )
+    pub_pats = raw.get("public_key_allowlist")
+    pub_res = _compile_pattern_list(pub_pats, "scan.suppression.public_key_allowlist") if isinstance(pub_pats, list) else []
+    return {
+        "test_source_res": test_res,
+        "placeholder_res": ph_res,
+        "public_key_res": pub_res,
+    }
+
+
+def _is_quoted_literal(expr: str) -> bool:
+    """Return True when ``expr`` is a single quoted string literal."""
+    s = expr.strip()
+    if len(s) < 2 or s[0] not in ('"', "'"):
+        return False
+    quote = s[0]
+    i = 1
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == quote:
+            return i == n - 1
+        i += 1
+    return False
+
+
+def _classify_suppression_context(
+    rel: str,
+    key: str,
+    value: str,
+    sup_cfg: dict | None,
+) -> dict[str, bool]:
+    """Classify test-source, placeholder-value, and public-key suppression context."""
+    if sup_cfg is None:
+        return {"test_source": False, "placeholder": False, "public_key": False}
+    norm_rel = str(rel or "").replace("\\", "/").lstrip("/")
+    clean_key = str(key or "").strip().strip("'\"")
+    clean_val = str(value or "").strip().strip("'\"")
+    return {
+        "test_source": any(rx.search(norm_rel) for rx in sup_cfg["test_source_res"]) if norm_rel else False,
+        "placeholder": any(rx.search(clean_val) for rx in sup_cfg["placeholder_res"]) if clean_val else False,
+        "public_key": any(rx.search(clean_key) for rx in sup_cfg["public_key_res"]) if clean_key else False,
+    }
+
+
 def _extract_first_arg(call_after_open: str) -> str:
     """Return the trimmed first argument expression from ``...args)``."""
     depth = 0
@@ -2166,6 +2272,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
         except Exception as exc:
             C.warn(f"taint analysis disabled for this scan ({type(exc).__name__}: {exc})")
             taint_cfg = None
+    sup_cfg = _suppression_settings(c)
     findings: list[RM.Finding] = []
     files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
@@ -2261,6 +2368,11 @@ def scan_code(src: Path, target_sdk: int | None = None,
         iv_scope_cache: dict[tuple[str, int, int], list[SAST.Assignment]] = {}
         iv_scope_index: SAST.ScopeIndex | None = None
         taint_scope_index: SAST.ScopeIndex | None = None
+        file_is_test_source = (
+            origin == "app"
+            and sup_cfg is not None
+            and _classify_suppression_context(rel, "", "", sup_cfg)["test_source"]
+        )
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -2323,6 +2435,9 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         if not key:
                             q_m = re.search(r'"([^"]*)"', matched_str)
                             key = q_m.group(1) if q_m else ""
+                        if key and sup_cfg is not None:
+                            if _classify_suppression_context(rel, key, "", sup_cfg)["public_key"]:
+                                continue
                         if "PreferencesKey" in matched_str:
                             if (
                                 not key
@@ -2334,6 +2449,15 @@ def scan_code(src: Path, target_sdk: int | None = None,
                             arg2 = _extract_second_arg(comment_mask[m.end():m.end() + 1000])
                             if arg2 and _is_store_plaintext_metric_val(arg2):
                                 continue
+                            if (
+                                arg2
+                                and sup_cfg is not None
+                                and _is_quoted_literal(arg2)
+                                and _classify_suppression_context(rel, "", arg2, sup_cfg)["placeholder"]
+                            ):
+                                sev = "info"
+                                c_conf = "potential"
+                                context_bucket = "placeholder"
 
                 elif rule_id == "STORE-ENCRYPTED-DATASTORE":
                     if not _datastore_has_encryption(comment_mask, m, encrypted_serializers):
@@ -2361,15 +2485,25 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     # passwords contain) is not enough to reject.
                     if candidate.startswith("+") and candidate.endswith("+"):
                         continue
+                    sup_ctx = _classify_suppression_context(rel, key, candidate, sup_cfg)
+                    if sup_ctx["public_key"]:
+                        continue
                     min_ent, min_len, _, _ = _get_secrets_config(c)
                     kind, c_sev, c_conf, reason = secrets.classify(
                         candidate, key_hint=key, min_entropy=min_ent, min_length=min_len
                     )
+                    # secrets.classify hard-drops its own exact filler list
+                    # (non_secret); scan.suppression downgrades remaining
+                    # configured placeholder patterns to info/potential.
                     if kind == "non_secret":
                         continue
                     if kind == "public_client_key":
                         sev = "info"
                         context_bucket = "public_client_key"
+                    elif sup_ctx["placeholder"]:
+                        sev = "info"
+                        c_conf = "potential"
+                        context_bucket = "placeholder"
                     else:
                         sev = c_sev
                         context_bucket = "credential"
@@ -2596,10 +2730,10 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         context_bucket = "weak_cipher_denylist"
 
                 is_test_code = (
-                    origin == "app"
-                    and _is_test_or_debug_path(rel)
-                    and not rule_id.startswith("SECRET-")
+                    file_is_test_source
+                    and (not rule_id.startswith("SECRET-") or rule_id == "SECRET-ASSIGN")
                     and rule_id != "KT-COMPANION-SECRET"
+                    and context_bucket != "public_client_key"
                     and rule_id not in RC.POSITIVE
                 )
                 if is_test_code:
@@ -2765,6 +2899,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
         if context_bucket == "weak_cipher_denylist":
             ev_text += ("; suite named in an exclusion/removal context, so an enabled use is "
                         "not proven (heuristic context, not a confirmed weak-suite selection)")
+        if context_bucket == "placeholder" or context_bucket.startswith("placeholder:"):
+            ev_text += "; placeholder credential value"
         if has_test_code:
             ev_text += "; test/mock source path"
         findings.append(RM.Finding(

@@ -811,6 +811,10 @@ machine-specific absolute paths.
               "taint_analysis": { "enabled": false,  // opt-in intra-procedural taint engine (rules opt in per rule entry)
                                   "max_hops": 5,     // assignment hops a taint may cross within one method
                                   "max_statements": 200 }, // statements scanned for assignment extraction
+              "suppression": { "enabled": true,      // context-aware suppression for test paths, placeholders, and public keys (secrets.classify still hard-drops its own exact filler list)
+                               "test_source_patterns": [...],
+                               "placeholder_value_patterns": [...],
+                               "public_key_allowlist": [] },
               "secrets": { "min_entropy": 3.5, "min_length": 16,
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
@@ -4576,7 +4580,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3599 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3609 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

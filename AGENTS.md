@@ -118,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3599 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3609 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -249,6 +249,14 @@ discrepancy and fix the right doc — don't silently pick one.
   and conflict flagging (`needs_review`, never promotes confidence from merging
   alone), `dynamic/` (facade + hooks/events/exercise/session/run modules) frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
+- Context-aware rule suppression: `scan.suppression` (`enabled`,
+  `test_source_patterns`, `placeholder_value_patterns`, `public_key_allowlist`;
+  default enabled, mirrored in both config surfaces and included in the scan
+  cache digest) classifies test/mock source paths, quoted placeholder literals,
+  and allowlisted public keys during `scan_code()`. `SECRET-ASSIGN` and
+  `STORE-PLAINTEXT` skip keys matching `public_key_allowlist` and downgrade
+  placeholder values (and `SECRET-ASSIGN` test paths) to `info` / `potential`
+  while leaving genuine production findings unchanged.
 - Taint-aware rule opt-in: `scan.taint_analysis` (`enabled`/`max_hops`/
   `max_statements`, default off, mirrored in both config surfaces) gates the
   bounded intra-procedural taint engine in `static_flows.py`
