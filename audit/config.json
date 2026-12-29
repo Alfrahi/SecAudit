@@ -106,6 +106,8 @@
     "include_sdk_scan": false,
     "sdk_findings_cap": 20,
     "max_source_file_bytes": 2097152,
+    "max_apk_bytes": 104857600,
+    "max_apk_bytes_strict": false,
     "graph_enabled": true,
     "graph_max_nodes": 500,
     "graph_max_edges": 2000,

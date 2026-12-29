@@ -799,6 +799,8 @@ machine-specific absolute paths.
               "thirdparty_weight": 0.5, "include_sdk_scan": false,
               "sdk_findings_cap": 20,
               "max_source_file_bytes": 2097152, // per-file read cap for decompiled Java/Kotlin/smali
+              "max_apk_bytes": 104857600,      // archive-level size cap at the inventory/static entry points
+              "max_apk_bytes_strict": false,   // refuse (not_run) instead of warn when the cap is exceeded
               "graph_enabled": true,   // build the component/permission graph
               "graph_max_nodes": 500,  // component-graph node cap (truncated notice in §4)
               "graph_max_edges": 2000, // component-graph edge cap
@@ -1152,6 +1154,16 @@ machine-generated file cannot consume the stage budget and starve the
 remaining scan. The static stage's §6 Limitations section surfaces the skip
 note, and a configured cap change invalidates the artefact cache's findings
 reuse (the scan-config digest includes the cap).
+
+Before any decode/decompile (and before workdir resolution), the whole archive
+is size-checked: an APK above `scan.max_apk_bytes` (default 100 MiB) is warned
+about and processed anyway, or — with `scan.max_apk_bytes_strict: true` —
+refused before apktool/jadx run, which the pipeline records as `not_run` (a
+pre-flight refusal, not a stage fault). The inventory stage applies the same
+cap and records the warning in `inventory.json` (`size_warnings`); `.aab`
+inputs are not gated here (their extraction has its own bounded caps), and
+this archive-level cap is distinct from the plugin-scoped
+`analyzers.syft.max_apk_bytes`.
 
 `static --no-decompile` reuses an existing jadx tree (useful inside an active
 work directory); it still re-decodes the manifest with apktool. Warm re-runs of
@@ -4525,7 +4537,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3568 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3578 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

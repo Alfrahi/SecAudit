@@ -218,6 +218,8 @@ KNOWN_CONFIG_SCHEMA = {
         "include_sdk_scan": (bool,),
         "sdk_findings_cap": (int,),
         "max_source_file_bytes": (int,),
+        "max_apk_bytes": (int,),
+        "max_apk_bytes_strict": (bool,),
         "graph_enabled": (bool,),
         "graph_max_nodes": (int,),
         "graph_max_edges": (int,),
@@ -1035,6 +1037,13 @@ def default_config() -> dict:
             # instead of being read whole, so a single huge file cannot consume
             # the stage budget and starve the remaining scan.
             "max_source_file_bytes": 2097152,
+            # Archive-level APK size cap enforced at the inventory and static
+            # stage entry points, before apktool/jadx run: an archive above
+            # the cap is warned about (or refused, with max_apk_bytes_strict,
+            # via the stage-unavailable contract) so an oversized archive
+            # cannot consume the decode/decompile budget by default.
+            "max_apk_bytes": 104857600,
+            "max_apk_bytes_strict": False,
             "graph_enabled": True,
             "graph_max_nodes": 500,
             "graph_max_edges": 2000,

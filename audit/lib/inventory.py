@@ -336,6 +336,16 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
         "sha256": C.sha256_file(canonical_apk),
         "generated_at": C.now_iso(),
     }
+    # Archive-level size gate (plain APK inputs only; the .aab path has its own
+    # bounded extraction and is not gated here): above ``scan.max_apk_bytes``
+    # the warning is recorded in the result so it survives into inventory.json,
+    # and with ``scan.max_apk_bytes_strict`` the stage is refused before any
+    # tool runs (the pipeline records the target ``not_run``).
+    if not AAB.is_aab(canonical_apk):
+        from .static_decode import apk_size_gate
+        gate_msg = apk_size_gate(canonical_apk, c)
+        if gate_msg:
+            data["size_warnings"] = [gate_msg]
     if aab_meta:
         data["input_format"] = "aab"
         data["source_aab"] = str(canonical_apk)

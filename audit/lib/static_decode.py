@@ -11,6 +11,70 @@ from . import common as C
 
 from .static_common import _cov_sink, _effective_cfg, _java_env
 
+# Archive-level size cap applied before apktool/jadx ever run: an APK above
+# ``scan.max_apk_bytes`` is refused (``scan.max_apk_bytes_strict``) or warned
+# about, so an oversized archive cannot consume the decode/decompile budget
+# by default.  Distinct from the per-file read cap
+# (``scan.max_source_file_bytes``), which bounds individual decompiled source
+# files, and from the plugin-scoped ``syft.max_apk_bytes``.
+_MAX_APK_BYTES_DEFAULT = 104857600
+
+
+def max_apk_bytes(cfg: C.Config | dict | None = None) -> int:
+    """Effective archive-level APK size cap.
+
+    Reads ``scan.max_apk_bytes`` (default 100 MiB).  Only a real integer at
+    least 1 is honoured: a bool, a float, a string or a value below 1 falls
+    back to the default with a warning, mirroring the type checks
+    ``common.validate_config`` applies to the same key.
+    """
+    c = C.as_config(cfg)
+    scan_cfg = c.get("scan") if isinstance(c, dict) else {}
+    if not isinstance(scan_cfg, dict):
+        scan_cfg = {}
+    raw = scan_cfg.get("max_apk_bytes", _MAX_APK_BYTES_DEFAULT)
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        C.warn("invalid scan.max_apk_bytes in config; using default 104857600")
+        return _MAX_APK_BYTES_DEFAULT
+    if raw < 1:
+        C.warn("scan.max_apk_bytes must be at least 1; using default 104857600")
+        return _MAX_APK_BYTES_DEFAULT
+    return raw
+
+
+def apk_size_gate(apk: Path, cfg: C.Config | dict | None = None) -> str | None:
+    """Refuse or flag an oversized archive before apktool/jadx run.
+
+    Compares the archive's on-disk size against ``scan.max_apk_bytes``.  An
+    archive at or below the cap is a no-op (returns ``None``).  Above the cap:
+    with ``scan.max_apk_bytes_strict`` a :class:`~lib.common.StageUnavailable`
+    is raised (the pipeline records the target ``not_run`` — a pre-flight
+    refusal, not a stage fault), otherwise the warning is emitted and its
+    message returned so a caller can record it in its own result artefact.
+    A missing archive is left to the existing decode/decompile failure path.
+    """
+    apk = Path(apk)
+    try:
+        size = apk.stat().st_size
+    except OSError:
+        return None
+    c = C.as_config(cfg)
+    scan_cfg = c.get("scan") if isinstance(c, dict) else {}
+    if not isinstance(scan_cfg, dict):
+        scan_cfg = {}
+    raw_strict = scan_cfg.get("max_apk_bytes_strict", False)
+    strict = isinstance(raw_strict, bool) and raw_strict
+    cap = max_apk_bytes(c)
+    if size <= cap:
+        return None
+    msg = (
+        f"APK size {size} bytes exceeds scan.max_apk_bytes {cap} ({apk.name})"
+    )
+    if strict:
+        raise C.StageUnavailable(
+            f"{msg}; refusing decode (scan.max_apk_bytes_strict)")
+    C.warn(f"{msg}; decoding anyway (set scan.max_apk_bytes_strict to refuse)")
+    return msg
 
 
 def decode(apk: Path, outdir: Path, *, coverage: dict | None = None,

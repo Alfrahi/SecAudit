@@ -118,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3568 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3578 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -500,6 +500,16 @@ below, in a fresh process.
 - jadx exits non-zero even on success — `static_decode.decompile()` (re-exported
   as `static.decompile()`) judges success by
   whether `sources/**/*.java` exist. Do not "fix" that exit-code handling.
+- The inventory and static stages gate the whole APK archive before any work:
+  above `scan.max_apk_bytes` (default 100 MiB, mirrored in both config
+  surfaces) inventory records `size_warnings` in `inventory.json` and static
+  warns; `scan.max_apk_bytes_strict: true` refuses via `StageUnavailable`
+  before apktool/jadx run (the pipeline records that as `not_run`, not
+  `error`). The gate helper is `static_decode.apk_size_gate()`; static calls
+  it in `_analyse_apk_impl` before `workdir_for`, inventory after recording
+  `size_bytes`. Plain APK inputs only — `.aab` inputs are not gated (their
+  extraction carries its own caps), and this cap is unrelated to the
+  plugin-scoped `analyzers.syft.max_apk_bytes`.
 - `static.analyse_apk()` may run twice (once to learn the package from the
   decoded manifest) and **moves** `apktool/` output from
   `work/<apk-stem>/` to `work/<package-slug>/`, deleting the stem dir. Stages

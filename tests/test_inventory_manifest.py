@@ -1758,5 +1758,72 @@ class GatingActivity {
         self.assertIsNone(SM._signing_scheme_finding({"cert": cert}))
 
 
+class TestApkSizeCap(unittest.TestCase):
+    """Archive-level APK size cap at the inventory stage entry.
+
+    Above ``scan.max_apk_bytes`` the inventory result records the warning and
+    processing continues; with ``scan.max_apk_bytes_strict`` the stage is
+    refused before any tool runs (the pipeline contract records that
+    pre-flight refusal ``not_run``, never ``error``).  Archives below the cap
+    are processed exactly as before.
+    """
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self._env = mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(self.work),
+            "SECAUDIT_REPORTS_DIR": str(self.root / "reports"),
+        })
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        self.td.cleanup()
+
+    def _apk(self, name: str, size: int) -> Path:
+        p = self.root / name
+        p.write_bytes(b"PK\x03\x04" + b"0" * size)
+        return p
+
+    def _run_inventory(self, apk: Path, scan_cfg: dict) -> dict:
+        with mock.patch.object(INV, "aapt_bin", return_value=None), \
+             mock.patch.object(INV, "_cert_info", return_value={}):
+            return INV.inventory(apk, cfg=C.Config({"scan": scan_cfg}))
+
+    def test_below_the_cap_is_processed_unchanged(self):
+        apk = self._apk("small.apk", 200)
+        res = self._run_inventory(apk, {"max_apk_bytes": 1000})
+        self.assertEqual(res["size_bytes"], apk.stat().st_size)
+        self.assertNotIn("size_warnings", res)
+
+    def test_above_the_cap_warns_and_continues(self):
+        apk = self._apk("big.apk", 500)
+        warns: list[str] = []
+        with mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+            res = self._run_inventory(apk, {"max_apk_bytes": 100})
+        self.assertEqual(res.get("size_warnings"), [
+            f"APK size {apk.stat().st_size} bytes exceeds scan.max_apk_bytes 100 (big.apk)",
+        ])
+        # The warning is advisory: certificate metadata collection still ran
+        # and the result artefact was written.
+        self.assertIn("cert", res)
+        self.assertTrue(list(self.work.rglob("inventory.json")))
+        self.assertTrue(any("exceeds scan.max_apk_bytes" in w for w in warns))
+
+    def test_strict_refusal_raises_stage_unavailable_before_any_tool_or_artefact(self):
+        apk = self._apk("huge.apk", 500)
+        cfg = C.Config({"scan": {"max_apk_bytes": 100, "max_apk_bytes_strict": True}})
+        with mock.patch.object(INV, "aapt_bin", return_value=None), \
+             mock.patch.object(INV, "_cert_info", return_value={}) as cert_mock:
+            with self.assertRaises(C.StageUnavailable) as ctx:
+                INV.inventory(apk, cfg=cfg)
+        self.assertIn("scan.max_apk_bytes_strict", str(ctx.exception))
+        cert_mock.assert_not_called()
+        self.assertEqual(list(self.work.rglob("inventory.json")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

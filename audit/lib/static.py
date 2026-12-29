@@ -50,8 +50,10 @@ from .static_common import (
     _rewrite_occurrence_prose,
 )
 from .static_decode import (
+    apk_size_gate,
     decode,
     decompile,
+    max_apk_bytes,
 )
 from .static_manifest import (
     _backup_rules_finding,
@@ -465,6 +467,13 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     else:
         aab_meta = AAB.resolve_aab_meta(apk, cfg=c)
     canonical_apk = Path(str(aab_meta["source_aab"])) if aab_meta and aab_meta.get("source_aab") else apk
+    # Archive-level size gate before any decode/decompile or workdir
+    # resolution: with ``scan.max_apk_bytes_strict`` the stage is refused here
+    # (the pipeline records the target ``not_run``), otherwise the gate warns
+    # and analysis continues.  Plain APK inputs only — the .aab path is
+    # bounded by its own extraction caps.
+    if not AAB.is_aab(canonical_apk):
+        apk_size_gate(canonical_apk, c)
     if include_sdk_sources is None:
         effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
     else:
@@ -1127,6 +1136,7 @@ __all__ = [
     "annotate_component_reachability",
     "annotate_permission_reachability",
     "annotate_webview_findings",
+    "apk_size_gate",
     "build_component_graph",
     "build_focused_flows",
     "build_scope_index",
@@ -1159,6 +1169,7 @@ __all__ = [
     "is_launcher_filter",
     "is_release_build",
     "manifest_findings",
+    "max_apk_bytes",
     "modulate_reachability_severity",
     "parse_manifest",
     "scan_code",

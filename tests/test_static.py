@@ -1483,3 +1483,121 @@ class TestSourceFileReadCap(unittest.TestCase):
         self.assertEqual(cov["source_files_skipped_cap"], 1)
         self.assertTrue(str(cov.get("interrupted") or "").startswith(
             "stage deadline exceeded"))
+
+
+class TestApkSizeGate(unittest.TestCase):
+    """Archive-level APK size cap at the static stage entry.
+
+    The gate runs before any decode/decompile and before workdir resolution:
+    below ``scan.max_apk_bytes`` nothing changes, above it the stage warns and
+    continues unless ``scan.max_apk_bytes_strict`` refuses it — a refusal the
+    pipeline contract records ``not_run``, never ``error``.
+    """
+
+    def setUp(self):
+        self.old_config = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self._env = mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(self.work),
+            "SECAUDIT_REPORTS_DIR": str(self.root / "reports"),
+        })
+        self._env.start()
+
+    def tearDown(self):
+        self._env.stop()
+        C.CONFIG = C.Config(self.old_config)
+        self.td.cleanup()
+
+    def _apk(self, name: str, size: int) -> Path:
+        p = self.root / name
+        p.write_bytes(b"PK\x03\x04" + b"0" * size)
+        return p
+
+    def test_below_the_cap_is_a_no_op(self):
+        from lib.static_decode import apk_size_gate
+
+        self.assertIsNone(
+            apk_size_gate(self._apk("ok.apk", 200),
+                          C.Config({"scan": {"max_apk_bytes": 1000}})))
+
+    def test_above_the_cap_warns_and_returns_the_message(self):
+        from lib.static_decode import apk_size_gate
+
+        apk = self._apk("big.apk", 300)
+        warns: list[str] = []
+        with mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+            msg = apk_size_gate(apk, C.Config({"scan": {"max_apk_bytes": 100}}))
+        self.assertIn("exceeds scan.max_apk_bytes 100", msg)
+        # The returned message is the plain fact (inventory records it
+        # verbatim); the strict-mode hint is log-line guidance only.
+        self.assertNotIn("decoding anyway", msg)
+        self.assertTrue(any("exceeds scan.max_apk_bytes" in w for w in warns))
+        self.assertTrue(any("decoding anyway" in w for w in warns))
+
+    def test_strict_refusal_raises_stage_unavailable(self):
+        from lib.static_decode import apk_size_gate
+
+        with self.assertRaises(C.StageUnavailable) as ctx:
+            apk_size_gate(self._apk("huge.apk", 300),
+                          C.Config({"scan": {"max_apk_bytes": 100,
+                                             "max_apk_bytes_strict": True}}))
+        self.assertIn("scan.max_apk_bytes_strict", str(ctx.exception))
+
+    def test_invalid_cap_value_falls_back_to_the_default(self):
+        from lib.static_decode import apk_size_gate, max_apk_bytes
+
+        self.assertEqual(
+            max_apk_bytes(C.Config({"scan": {"max_apk_bytes": "big"}})),
+            104857600)
+        # The malformed value degrades to the 100 MiB default instead of
+        # crashing the gate: a small archive stays a no-op.
+        self.assertIsNone(
+            apk_size_gate(self._apk("ok2.apk", 300),
+                          C.Config({"scan": {"max_apk_bytes": "big"}})))
+
+    def test_analyse_apk_strict_refusal_happens_before_decode(self):
+        apk = self._apk("huge.apk", 300)
+        cfg = C.Config({"scan": {"max_apk_bytes": 100, "max_apk_bytes_strict": True}})
+        with mock.patch.object(S, "decode", side_effect=AssertionError("decode must not run")) as dec, \
+             mock.patch.object(S, "decompile", side_effect=AssertionError("decompile must not run")):
+            with self.assertRaises(C.StageUnavailable):
+                S.analyse_apk(apk, cfg=cfg)
+        dec.assert_not_called()
+
+    def test_analyse_apk_below_the_cap_reaches_decode(self):
+        from lib import inventory as INVMOD
+
+        apk = self._apk("ok.apk", 200)
+        cfg = C.Config({"scan": {"max_apk_bytes": 1000}})
+        with mock.patch.object(S, "decode", return_value=None) as dec, \
+             mock.patch.object(S, "decompile", return_value=None), \
+             mock.patch.object(INVMOD, "aapt_bin", return_value=None), \
+             mock.patch.object(INVMOD, "_cert_info", return_value={}):
+            res = S.analyse_apk(apk, cfg=cfg)
+        self.assertTrue(dec.called)
+        self.assertIsInstance(res, dict)
+        self.assertIn("findings", res)
+
+    def test_pipeline_records_not_run_for_an_oversized_strict_target(self):
+        from lib import pipeline as PL
+
+        apk = self._apk("huge.apk", 300)
+        cfg = C.Config({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "scan": {"max_apk_bytes": 100, "max_apk_bytes_strict": True},
+        })
+        with mock.patch.object(S, "decode", side_effect=AssertionError("decode must not run")):
+            rc = PL.run_stage(
+                PL.stage_spec("static"),
+                workdir=lambda: C.workdir_for(apk, cfg=cfg),
+                cfg=cfg,
+                strict=False,
+                run=lambda deadline=None: S.analyse_apk(apk, cfg=cfg, deadline=deadline),
+            )
+        self.assertIsNone(rc)
+        entry = C.load_run_manifest(C.workdir_for(apk, cfg=cfg))["static"]
+        self.assertEqual(entry["status"], "not_run")
+        self.assertIn("scan.max_apk_bytes", entry["reason"])
