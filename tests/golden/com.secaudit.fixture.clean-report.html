@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dmVIkQ9mGo3D/0/iZQaYBkn7isIpSdUWWJOW+/f871c='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sRkGtMHnqzV9p935X5oiRArb/zQhujvNYSOw8zN265g='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>SecAudit Report - com.secaudit.fixture.clean</title>
 <style>
 :root {
@@ -482,7 +482,57 @@ li { overflow-wrap: anywhere; }
   }
   a { text-decoration: none; color: #000; }
   nav.toc { break-inside: avoid; }
+  .visual-summary { break-inside: avoid; page-break-inside: avoid; border-color: #cccccc; background: #fff; }
+  .badge-neutral, .kind-defect, .verif-verified, .verif-manually_validated,
+  .verif-unverified, .verif-manually_refuted, .verif-needs_review,
+  .quality-high, .quality-medium, .quality-low, .expl-proven, .expl-likely,
+  .expl-possible, .expl-unknown, .expl-not-applicable, .expl-not_applicable { border: 1px solid #999999; }
 }
+.visual-summary {
+  margin: 16px 0 20px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.visual-summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: center;
+}
+.visual-chart-box { flex: 1 1 220px; min-width: 200px; }
+.visual-chart-box svg { display: block; max-width: 100%; height: auto; }
+.visual-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 82%; color: var(--muted); }
+.visual-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.visual-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.extra-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+.extra-filter-label { display: inline-flex; align-items: center; gap: 6px; font-size: 86%; color: var(--muted); }
+.extra-filter-select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 95%;
+}
+.badge-neutral,
+.verif-unverified,
+.expl-possible,
+.expl-unknown,
+.expl-not-applicable,
+.expl-not_applicable { background: #6a737d; color: #fff; }
+.verif-verified, .verif-manually_validated, .verif-corroborated { background: #0e8a16; color: #fff; }
+.verif-manually_refuted, .verif-refuted { background: #6a737d; color: #fff; }
+.verif-needs_review { background: #dbab09; color: #24292e; }
+.quality-high, .quality-strong { background: #0e8a16; color: #fff; }
+.quality-medium, .quality-moderate { background: #dbab09; color: #24292e; }
+.quality-low, .quality-weak { background: #d93f0b; color: #fff; }
+.expl-proven { background: #b60205; color: #fff; }
+.expl-likely { background: #d93f0b; color: #fff; }
+.kind-defect { background: #57606a; color: #fff; }
+.kind-indicator, .kind-lead, .kind-coverage { background: #6e7781; color: #fff; }
+.kind-control { background: #0e8a16; color: #fff; }
 </style>
 </head>
 <body>
@@ -513,6 +563,12 @@ li { overflow-wrap: anywhere; }
 </div>
 <p>_Readiness is per observed domain only: a domain with no defect was not proven safe, and domains absent here were not exercised by this assessment (see §2 for the per-control detail)._</p>
 <p><strong>Assessment coverage:</strong> 2 of 6 assessment stages ran (inventory, static); not run: dynamic — the app was not exercised at runtime, so behaviour that only appears while it runs was not observed; mobsf — the second static engine&#x27;s independent cross-check did not run; sca — bundled libraries were not checked against known vulnerability databases; zap — network traffic was not observed through the passive proxy. A stage that did not run leaves its surfaces untested — the absence of findings there is not evidence of safety.</p>
+<section class="visual-summary" aria-label="Visual security summary">
+<div class="visual-summary-grid">
+<div class="visual-chart-box"><svg viewBox="0 0 120 76" width="160" height="100" role="img" aria-label="Risk score 100 out of 100 (no material findings)"><title>Risk score 100 out of 100 (no material findings)</title><path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#d0d7de" stroke-width="10" stroke-linecap="round"/><path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#0e8a16" stroke-width="10" stroke-linecap="round" stroke-dasharray="131.95 0.00"/><text x="60" y="54" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">100</text><text x="60" y="69" text-anchor="middle" font-size="8.5" fill="currentColor">/ 100</text></svg><div class="visual-legend"><span>no material findings</span></div></div>
+<div class="visual-chart-box"><svg viewBox="0 0 240 20" width="240" height="20" role="img" aria-label="Severity distribution: 1 finding(s)"><title>Severity distribution: 1 finding(s)</title><g><rect x="0.00" y="0" width="240.00" height="18" fill="#6a737d"><title>Info: 1</title></rect></g></svg><div class="visual-legend"><span class="visual-legend-item"><span class="visual-swatch" style="background:#b60205"></span>Critical (0)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#d93f0b"></span>High (0)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#dbab09"></span>Medium (0)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#0e8a16"></span>Low (0)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#6a737d"></span>Info (1)</span></div></div>
+<div class="visual-chart-box"><svg viewBox="0 0 250 22" width="250" height="22" role="img" aria-label="MASVS domain breakdown (1 domain(s))"><title>MASVS domain breakdown (1 domain(s))</title><text x="0" y="12" font-size="9" fill="currentColor">MASVS-PLATFORM</text><rect x="118" y="4" width="110.00" height="10" rx="2" fill="#0969da"><title>MASVS-PLATFORM: 1</title></rect><text x="232.00" y="12" font-size="9" fill="currentColor">1</text></svg></div>
+</div></section>
 <h2 id="1-summary">1. Summary</h2>
 <div class="table-wrap">
 <table>
@@ -619,6 +675,11 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <input type="search" id="finding-search" class="finding-search" placeholder="Search rule ID, title, location, CWE, or MASVS..." autocomplete="off">
 </div>
 </div>
+<div class="extra-filters js-only" role="group" aria-label="Additional filters">
+<label class="extra-filter-label" for="confidence-filter">Confidence <select id="confidence-filter" class="extra-filter-select"><option value="">All</option><option value="confirmed">Confirmed</option><option value="likely">Likely</option><option value="potential">Potential</option></select></label>
+<label class="extra-filter-label" for="masvs-filter">MASVS <select id="masvs-filter" class="extra-filter-select"><option value="">All</option></select></label>
+<label id="verification-filter-wrap" class="extra-filter-label" for="verification-filter" hidden>Verification <select id="verification-filter" class="extra-filter-select"><option value="">All</option></select></label>
+</div>
 <div class="filter-meta js-only">
 <span id="filter-status" class="filter-status" aria-live="polite"></span>
 <span class="filter-actions">
@@ -644,9 +705,9 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 </section>
 <p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>
 <h2 id="4-findings">4. Findings</h2>
-<article class="finding-card" data-triage-id="55ee1053ac405ddd" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 1. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="55ee1053ac405ddd" data-severity="informational" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-COMPONENTS 1. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="1-exported-component-inventory">1. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="1-exported-component-inventory">1. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">observation</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><span class="badge expl-not_applicable">not_applicable</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
@@ -704,9 +765,9 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 1</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<article class="finding-card" data-triage-id="c83573dae873045b" data-severity="informational" data-confidence="potential" data-search="CRYPTO-NOIV B1. Symmetric cipher used without an IV com/secaudit/fixture/clean/MainActivity.java:74 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/clean/MainActivity.java:74 ">
+<article class="finding-card" data-triage-id="c83573dae873045b" data-severity="informational" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-NOIV B1. Symmetric cipher used without an IV com/secaudit/fixture/clean/MainActivity.java:74 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/clean/MainActivity.java:74 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b1-symmetric-cipher-used-without-an-iv">B1. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-NOIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b1-symmetric-cipher-used-without-an-iv">B1. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-NOIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-NOIV</li>
@@ -747,6 +808,10 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
   var cards = Array.prototype.slice.call(document.querySelectorAll(".finding-card"));
   var toggles = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
   var search = document.getElementById("finding-search");
+  var confFilter = document.getElementById("confidence-filter");
+  var masvsFilter = document.getElementById("masvs-filter");
+  var verifFilter = document.getElementById("verification-filter");
+  var verifWrap = document.getElementById("verification-filter-wrap");
   var status = document.getElementById("filter-status");
   var emptyMsg = document.getElementById("no-matches-msg");
   var expandBtn = document.getElementById("expand-all-btn");
@@ -755,14 +820,43 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
   var countNodes = Array.prototype.slice.call(document.querySelectorAll("[data-count-for]"));
 
   var sevCounts = {};
+  var masvsDomains = {};
+  var verifStates = {};
   cards.forEach(function (card) {
     var sev = card.dataset.severity || "unknown";
     sevCounts[sev] = (sevCounts[sev] || 0) + 1;
+    var dom = (card.dataset.masvs || "").trim();
+    if (dom) {
+      masvsDomains[dom] = true;
+    }
+    var vs = (card.dataset.verification || "").trim();
+    if (vs) {
+      verifStates[vs] = true;
+    }
   });
   countNodes.forEach(function (node) {
     var sev = node.dataset.countFor || "";
     node.textContent = " (" + (sevCounts[sev] || 0) + ")";
   });
+  function populateSelect(sel, values) {
+    if (!sel) {
+      return;
+    }
+    Object.keys(values).sort().forEach(function (val) {
+      var opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = val;
+      sel.appendChild(opt);
+    });
+  }
+  populateSelect(masvsFilter, masvsDomains);
+  var verifKeys = Object.keys(verifStates);
+  if (verifKeys.length > 0) {
+    populateSelect(verifFilter, verifStates);
+    if (verifWrap) {
+      verifWrap.hidden = false;
+    }
+  }
 
   function applyFilters() {
     var toggleVals = {};
@@ -774,13 +868,19 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
       }
     });
     var query = search ? search.value.trim().toLowerCase() : "";
+    var wantConf = confFilter ? confFilter.value : "";
+    var wantMasvs = masvsFilter ? masvsFilter.value : "";
+    var wantVerif = verifFilter ? verifFilter.value : "";
     var visible = 0;
     cards.forEach(function (card) {
       var sev = card.dataset.severity || "unknown";
       var sevOk = !toggleVals[sev] || Boolean(allowed[sev]);
       var hay = (card.dataset.search || "").toLowerCase();
       var textOk = !query || hay.indexOf(query) !== -1;
-      var show = sevOk && textOk;
+      var confOk = !wantConf || (card.dataset.confidence || "") === wantConf;
+      var masvsOk = !wantMasvs || (card.dataset.masvs || "") === wantMasvs;
+      var verifOk = !wantVerif || (card.dataset.verification || "") === wantVerif;
+      var show = sevOk && textOk && confOk && masvsOk && verifOk;
       card.hidden = !show;
       if (show) {
         visible += 1;
@@ -800,6 +900,11 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
   if (search) {
     search.addEventListener("input", applyFilters);
   }
+  [confFilter, masvsFilter, verifFilter].forEach(function (sel) {
+    if (sel) {
+      sel.addEventListener("change", applyFilters);
+    }
+  });
   if (expandBtn) {
     expandBtn.addEventListener("click", function () {
       document.querySelectorAll(".finding-card details").forEach(function (d) {
@@ -825,6 +930,11 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
       if (search) {
         search.value = "";
       }
+      [confFilter, masvsFilter, verifFilter].forEach(function (sel) {
+        if (sel) {
+          sel.value = "";
+        }
+      });
       applyFilters();
     });
   }

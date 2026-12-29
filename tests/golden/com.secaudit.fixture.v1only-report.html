@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-dmVIkQ9mGo3D/0/iZQaYBkn7isIpSdUWWJOW+/f871c='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-sRkGtMHnqzV9p935X5oiRArb/zQhujvNYSOw8zN265g='; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <title>SecAudit Report - com.secaudit.fixture.v1only</title>
 <style>
 :root {
@@ -482,7 +482,57 @@ li { overflow-wrap: anywhere; }
   }
   a { text-decoration: none; color: #000; }
   nav.toc { break-inside: avoid; }
+  .visual-summary { break-inside: avoid; page-break-inside: avoid; border-color: #cccccc; background: #fff; }
+  .badge-neutral, .kind-defect, .verif-verified, .verif-manually_validated,
+  .verif-unverified, .verif-manually_refuted, .verif-needs_review,
+  .quality-high, .quality-medium, .quality-low, .expl-proven, .expl-likely,
+  .expl-possible, .expl-unknown, .expl-not-applicable, .expl-not_applicable { border: 1px solid #999999; }
 }
+.visual-summary {
+  margin: 16px 0 20px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.visual-summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  align-items: center;
+}
+.visual-chart-box { flex: 1 1 220px; min-width: 200px; }
+.visual-chart-box svg { display: block; max-width: 100%; height: auto; }
+.visual-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; font-size: 82%; color: var(--muted); }
+.visual-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.visual-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.extra-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+.extra-filter-label { display: inline-flex; align-items: center; gap: 6px; font-size: 86%; color: var(--muted); }
+.extra-filter-select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 95%;
+}
+.badge-neutral,
+.verif-unverified,
+.expl-possible,
+.expl-unknown,
+.expl-not-applicable,
+.expl-not_applicable { background: #6a737d; color: #fff; }
+.verif-verified, .verif-manually_validated, .verif-corroborated { background: #0e8a16; color: #fff; }
+.verif-manually_refuted, .verif-refuted { background: #6a737d; color: #fff; }
+.verif-needs_review { background: #dbab09; color: #24292e; }
+.quality-high, .quality-strong { background: #0e8a16; color: #fff; }
+.quality-medium, .quality-moderate { background: #dbab09; color: #24292e; }
+.quality-low, .quality-weak { background: #d93f0b; color: #fff; }
+.expl-proven { background: #b60205; color: #fff; }
+.expl-likely { background: #d93f0b; color: #fff; }
+.kind-defect { background: #57606a; color: #fff; }
+.kind-indicator, .kind-lead, .kind-coverage { background: #6e7781; color: #fff; }
+.kind-control { background: #0e8a16; color: #fff; }
 </style>
 </head>
 <body>
@@ -522,6 +572,12 @@ li { overflow-wrap: anywhere; }
 </div>
 <p>_Readiness is per observed domain only: a domain with no defect was not proven safe, and domains absent here were not exercised by this assessment (see §2 for the per-control detail)._</p>
 <p><strong>Assessment coverage:</strong> 2 of 6 assessment stages ran (inventory, static); not run: dynamic — the app was not exercised at runtime, so behaviour that only appears while it runs was not observed; mobsf — the second static engine&#x27;s independent cross-check did not run; sca — bundled libraries were not checked against known vulnerability databases; zap — network traffic was not observed through the passive proxy. A stage that did not run leaves its surfaces untested — the absence of findings there is not evidence of safety.</p>
+<section class="visual-summary" aria-label="Visual security summary">
+<div class="visual-summary-grid">
+<div class="visual-chart-box"><svg viewBox="0 0 120 76" width="160" height="100" role="img" aria-label="Risk score 5 out of 100 (critical)"><title>Risk score 5 out of 100 (critical)</title><path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#d0d7de" stroke-width="10" stroke-linecap="round"/><path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#b60205" stroke-width="10" stroke-linecap="round" stroke-dasharray="6.60 125.35"/><text x="60" y="54" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">5</text><text x="60" y="69" text-anchor="middle" font-size="8.5" fill="currentColor">/ 100</text></svg><div class="visual-legend"><span>critical</span></div></div>
+<div class="visual-chart-box"><svg viewBox="0 0 240 20" width="240" height="20" role="img" aria-label="Severity distribution: 31 finding(s)"><title>Severity distribution: 31 finding(s)</title><g><rect x="0.00" y="0" width="38.71" height="18" fill="#b60205"><title>Critical: 5</title></rect><rect x="38.71" y="0" width="108.39" height="18" fill="#d93f0b"><title>High: 14</title></rect><rect x="147.10" y="0" width="69.68" height="18" fill="#dbab09"><title>Medium: 9</title></rect><rect x="216.77" y="0" width="7.74" height="18" fill="#0e8a16"><title>Low: 1</title></rect><rect x="224.52" y="0" width="15.48" height="18" fill="#6a737d"><title>Info: 2</title></rect></g></svg><div class="visual-legend"><span class="visual-legend-item"><span class="visual-swatch" style="background:#b60205"></span>Critical (5)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#d93f0b"></span>High (14)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#dbab09"></span>Medium (9)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#0e8a16"></span>Low (1)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#6a737d"></span>Info (2)</span></div></div>
+<div class="visual-chart-box"><svg viewBox="0 0 250 102" width="250" height="102" role="img" aria-label="MASVS domain breakdown (6 domain(s))"><title>MASVS domain breakdown (6 domain(s))</title><text x="0" y="12" font-size="9" fill="currentColor">MASVS-PLATFORM</text><rect x="118" y="4" width="110.00" height="10" rx="2" fill="#0969da"><title>MASVS-PLATFORM: 9</title></rect><text x="232.00" y="12" font-size="9" fill="currentColor">9</text><text x="0" y="28" font-size="9" fill="currentColor">MASVS-NETWORK</text><rect x="118" y="20" width="97.78" height="10" rx="2" fill="#0969da"><title>MASVS-NETWORK: 8</title></rect><text x="219.78" y="28" font-size="9" fill="currentColor">8</text><text x="0" y="44" font-size="9" fill="currentColor">MASVS-STORAGE</text><rect x="118" y="36" width="73.33" height="10" rx="2" fill="#0969da"><title>MASVS-STORAGE: 6</title></rect><text x="195.33" y="44" font-size="9" fill="currentColor">6</text><text x="0" y="60" font-size="9" fill="currentColor">MASVS-CRYPTO</text><rect x="118" y="52" width="48.89" height="10" rx="2" fill="#0969da"><title>MASVS-CRYPTO: 4</title></rect><text x="170.89" y="60" font-size="9" fill="currentColor">4</text><text x="0" y="76" font-size="9" fill="currentColor">MASVS-RESILIENCE</text><rect x="118" y="68" width="36.67" height="10" rx="2" fill="#0969da"><title>MASVS-RESILIENCE: 3</title></rect><text x="158.67" y="76" font-size="9" fill="currentColor">3</text><text x="0" y="92" font-size="9" fill="currentColor">MASVS-CODE</text><rect x="118" y="84" width="12.22" height="10" rx="2" fill="#0969da"><title>MASVS-CODE: 1</title></rect><text x="134.22" y="92" font-size="9" fill="currentColor">1</text></svg></div>
+</div></section>
 <h2 id="1-summary">1. Summary</h2>
 <div class="table-wrap">
 <table>
@@ -660,6 +716,11 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <input type="search" id="finding-search" class="finding-search" placeholder="Search rule ID, title, location, CWE, or MASVS..." autocomplete="off">
 </div>
 </div>
+<div class="extra-filters js-only" role="group" aria-label="Additional filters">
+<label class="extra-filter-label" for="confidence-filter">Confidence <select id="confidence-filter" class="extra-filter-select"><option value="">All</option><option value="confirmed">Confirmed</option><option value="likely">Likely</option><option value="potential">Potential</option></select></label>
+<label class="extra-filter-label" for="masvs-filter">MASVS <select id="masvs-filter" class="extra-filter-select"><option value="">All</option></select></label>
+<label id="verification-filter-wrap" class="extra-filter-label" for="verification-filter" hidden>Verification <select id="verification-filter" class="extra-filter-select"><option value="">All</option></select></label>
+</div>
 <div class="filter-meta js-only">
 <span id="filter-status" class="filter-status" aria-live="polite"></span>
 <span class="filter-actions">
@@ -685,9 +746,9 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 </section>
 <p id="no-matches-msg" class="no-matches" hidden>No findings match the current filters.</p>
 <h2 id="4-findings">4. Findings</h2>
-<article class="finding-card" data-triage-id="0c2db8b933d62b9f" data-severity="critical" data-confidence="confirmed" data-search="CRYPTO-HARDCODED-KEY 1. Hardcoded symmetric key in code com/secaudit/fixture/VulnApp.java:90 CWE-321 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:90 ,  com/secaudit/fixture/VulnApp.java:98 ,  com/secaudit/fixture/VulnApp.java:104 ">
+<article class="finding-card" data-triage-id="0c2db8b933d62b9f" data-severity="critical" data-confidence="confirmed" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-HARDCODED-KEY 1. Hardcoded symmetric key in code com/secaudit/fixture/VulnApp.java:90 CWE-321 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:90 ,  com/secaudit/fixture/VulnApp.java:98 ,  com/secaudit/fixture/VulnApp.java:104 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">CRYPTO-HARDCODED-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-HARDCODED-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-HARDCODED-KEY</li>
@@ -733,9 +794,9 @@ SecretKey key = generator.generateKey();</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="c95685b4edd73634" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 2. Hardcoded Stripe live secret key com/secaudit/fixture/KotlinSample.java:17 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/KotlinSample.java:17 ,  com/secaudit/fixture/VulnApp.java:30 ">
+<article class="finding-card" data-triage-id="c95685b4edd73634" data-severity="critical" data-confidence="confirmed" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="SECRET-STRIPE-KEY 2. Hardcoded Stripe live secret key com/secaudit/fixture/KotlinSample.java:17 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/KotlinSample.java:17 ,  com/secaudit/fixture/VulnApp.java:30 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">SECRET-STRIPE-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
@@ -773,9 +834,9 @@ sheet.present(checkoutSession.getClientSecret());</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="aae0c674ff9efe9a" data-severity="critical" data-confidence="confirmed" data-search="SECRET-STRIPE-KEY 3. Hardcoded Stripe live secret key res/values/strings.xml:3 CWE-798 MASVS-STORAGE-2">
+<article class="finding-card" data-triage-id="aae0c674ff9efe9a" data-severity="critical" data-confidence="confirmed" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="SECRET-STRIPE-KEY 3. Hardcoded Stripe live secret key res/values/strings.xml:3 CWE-798 MASVS-STORAGE-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">SECRET-STRIPE-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">SECRET-STRIPE-KEY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
@@ -808,9 +869,9 @@ sheet.present(checkoutSession.getClientSecret());</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="09f4e7deca4025bc" data-severity="critical" data-confidence="likely" data-search="NET-TRUST-ALL 4. TLS trust manager accepts any certificate com/secaudit/fixture/VulnApp.java:52 CWE-295 MASVS-NETWORK-2  com/secaudit/fixture/VulnApp.java:52 ">
+<article class="finding-card" data-triage-id="09f4e7deca4025bc" data-severity="critical" data-confidence="likely" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="NET-TRUST-ALL 4. TLS trust manager accepts any certificate com/secaudit/fixture/VulnApp.java:52 CWE-295 MASVS-NETWORK-2  com/secaudit/fixture/VulnApp.java:52 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-TRUST-ALL</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NET-TRUST-ALL</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-TRUST-ALL</li>
@@ -848,9 +909,9 @@ ctx.init(null, null, null);</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="75ecf03082c63ef7" data-severity="critical" data-confidence="likely" data-search="WEB-SSL-ERROR 5. WebView proceeds through TLS errors com/secaudit/fixture/KotlinSample.java:21 CWE-295 MASVS-NETWORK-2  com/secaudit/fixture/KotlinSample.java:21 ,  com/secaudit/fixture/VulnApp.java:82 ">
+<article class="finding-card" data-triage-id="75ecf03082c63ef7" data-severity="critical" data-confidence="likely" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="WEB-SSL-ERROR 5. WebView proceeds through TLS errors com/secaudit/fixture/KotlinSample.java:21 CWE-295 MASVS-NETWORK-2  com/secaudit/fixture/KotlinSample.java:21 ,  com/secaudit/fixture/VulnApp.java:82 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-SSL-ERROR</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-SSL-ERROR</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-SSL-ERROR</li>
@@ -891,9 +952,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="365746f4b62583d9" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-CLEARTEXT 6. android:usesCleartextTraffic=true CWE-319 MASVS-NETWORK-1">
+<article class="finding-card" data-triage-id="365746f4b62583d9" data-severity="high" data-confidence="confirmed" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="MANIFEST-CLEARTEXT 6. android:usesCleartextTraffic=true CWE-319 MASVS-NETWORK-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-CLEARTEXT</li>
@@ -925,9 +986,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="22f7f33663d6be36" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-DEBUGGABLE 7. Application declares android:debuggable=true CWE-489 MASVS-RESILIENCE-1">
+<article class="finding-card" data-triage-id="22f7f33663d6be36" data-severity="high" data-confidence="confirmed" data-masvs="MASVS-RESILIENCE" data-verification="static_observed" data-search="MANIFEST-DEBUGGABLE 7. Application declares android:debuggable=true CWE-489 MASVS-RESILIENCE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEBUGGABLE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-DEBUGGABLE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEBUGGABLE</li>
@@ -961,9 +1022,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="9881018ad08b99d6" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 8. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="9881018ad08b99d6" data-severity="high" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-NO-PERM 8. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -998,9 +1059,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="e1064ddf86e67ee3" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 9. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="e1064ddf86e67ee3" data-severity="high" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-NO-PERM 9. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -1035,9 +1096,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="17951023056db3b2" data-severity="high" data-confidence="confirmed" data-search="MANIFEST-NETSEC-CFG 10. network_security_config weaknesses apktool/res/xml/network_security_config.xml CWE-16 MASVS-NETWORK-1">
+<article class="finding-card" data-triage-id="17951023056db3b2" data-severity="high" data-confidence="confirmed" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="MANIFEST-NETSEC-CFG 10. network_security_config weaknesses apktool/res/xml/network_security_config.xml CWE-16 MASVS-NETWORK-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-NETSEC-CFG</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-NETSEC-CFG</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NETSEC-CFG</li>
@@ -1080,9 +1141,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="eabb81fa4a55df20" data-severity="high" data-confidence="likely" data-search="CRYPTO-ECB 11. Weak cipher mode (ECB / no IV) com/secaudit/fixture/VulnApp.java:89 CWE-327 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:89 ">
+<article class="finding-card" data-triage-id="eabb81fa4a55df20" data-severity="high" data-confidence="likely" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-ECB 11. Weak cipher mode (ECB / no IV) com/secaudit/fixture/VulnApp.java:89 CWE-327 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:89 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-ECB</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-ECB</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-ECB</li>
@@ -1118,9 +1179,9 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="6e0e24057d72f247" data-severity="high" data-confidence="likely" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) com/secaudit/fixture/VulnApp.java:16 CWE-470 MASVS-RESILIENCE-2  com/secaudit/fixture/VulnApp.java:16 ,  com/secaudit/fixture/VulnApp.java:125 ">
+<article class="finding-card" data-triage-id="6e0e24057d72f247" data-severity="high" data-confidence="likely" data-masvs="MASVS-RESILIENCE" data-verification="static_observed" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) com/secaudit/fixture/VulnApp.java:16 CWE-470 MASVS-RESILIENCE-2  com/secaudit/fixture/VulnApp.java:16 ,  com/secaudit/fixture/VulnApp.java:125 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">IPC-DYNAMIC-LOAD</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">IPC-DYNAMIC-LOAD</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-DYNAMIC-LOAD</li>
@@ -1158,9 +1219,9 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="57ebe541169db407" data-severity="high" data-confidence="likely" data-search="NET-CLEARTEXT 13. Cleartext HTTP endpoint in Kotlin coroutine / suspending call com/secaudit/fixture/KotlinSample.java:28 CWE-319 MASVS-NETWORK-1  com/secaudit/fixture/KotlinSample.java:28 ">
+<article class="finding-card" data-triage-id="57ebe541169db407" data-severity="high" data-confidence="likely" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="NET-CLEARTEXT 13. Cleartext HTTP endpoint in Kotlin coroutine / suspending call com/secaudit/fixture/KotlinSample.java:28 CWE-319 MASVS-NETWORK-1  com/secaudit/fixture/KotlinSample.java:28 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="13-cleartext-http-endpoint-in-kotlin-coroutine-suspending-call">13. Cleartext HTTP endpoint in Kotlin coroutine / suspending call</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="13-cleartext-http-endpoint-in-kotlin-coroutine-suspending-call">13. Cleartext HTTP endpoint in Kotlin coroutine / suspending call</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NET-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
@@ -1194,9 +1255,9 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="fbb6b9973b943f50" data-severity="high" data-confidence="likely" data-search="NET-CLEARTEXT 14. Cleartext HTTP endpoint in code com/secaudit/fixture/KotlinSample.java:29 CWE-319 MASVS-NETWORK-1  com/secaudit/fixture/KotlinSample.java:29 ,  com/secaudit/fixture/VulnApp.java:71 ">
+<article class="finding-card" data-triage-id="fbb6b9973b943f50" data-severity="high" data-confidence="likely" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="NET-CLEARTEXT 14. Cleartext HTTP endpoint in code com/secaudit/fixture/KotlinSample.java:29 CWE-319 MASVS-NETWORK-1  com/secaudit/fixture/KotlinSample.java:29 ,  com/secaudit/fixture/VulnApp.java:71 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="14-cleartext-http-endpoint-in-code">14. Cleartext HTTP endpoint in code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">NET-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="14-cleartext-http-endpoint-in-code">14. Cleartext HTTP endpoint in code</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NET-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
@@ -1233,9 +1294,9 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="b69269ebbe06e3aa" data-severity="high" data-confidence="likely" data-search="SECRET-JWT-TOKEN 15. Hardcoded JSON Web Token (JWT) com/secaudit/fixture/VulnApp.java:31 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/VulnApp.java:31 ,  com/secaudit/fixture/VulnApp.java:130 ">
+<article class="finding-card" data-triage-id="b69269ebbe06e3aa" data-severity="high" data-confidence="likely" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="SECRET-JWT-TOKEN 15. Hardcoded JSON Web Token (JWT) com/secaudit/fixture/VulnApp.java:31 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/VulnApp.java:31 ,  com/secaudit/fixture/VulnApp.java:130 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="15-hardcoded-json-web-token-jwt">15. Hardcoded JSON Web Token (JWT)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">SECRET-JWT-TOKEN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="15-hardcoded-json-web-token-jwt">15. Hardcoded JSON Web Token (JWT)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">SECRET-JWT-TOKEN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-JWT-TOKEN</li>
@@ -1272,9 +1333,9 @@ String sessionToken = authServer.exchangeCodeForToken(authorizationCode);</code>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="3e1a7698ad5dd2c4" data-severity="high" data-confidence="likely" data-search="WEB-FILE-ACCESS 16. WebView file/universal access from file URLs enabled com/secaudit/fixture/VulnApp.java:77 CWE-79 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:77 ,  com/secaudit/fixture/VulnApp.java:78 ">
+<article class="finding-card" data-triage-id="3e1a7698ad5dd2c4" data-severity="high" data-confidence="likely" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="WEB-FILE-ACCESS 16. WebView file/universal access from file URLs enabled com/secaudit/fixture/VulnApp.java:77 CWE-79 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:77 ,  com/secaudit/fixture/VulnApp.java:78 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="16-webview-file-universal-access-from-file-urls-enabled">16. WebView file/universal access from file URLs enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-FILE-ACCESS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="16-webview-file-universal-access-from-file-urls-enabled">16. WebView file/universal access from file URLs enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-FILE-ACCESS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-FILE-ACCESS</li>
@@ -1318,9 +1379,9 @@ settings.setAllowUniversalAccessFromFileURLs(false);</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="77a1e0a93b827304" data-severity="high" data-confidence="likely" data-search="WEB-JS-BRIDGE 17. JavaScript bridge exposed to WebView com/secaudit/fixture/VulnApp.java:79 CWE-749 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:79 ">
+<article class="finding-card" data-triage-id="77a1e0a93b827304" data-severity="high" data-confidence="likely" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="WEB-JS-BRIDGE 17. JavaScript bridge exposed to WebView com/secaudit/fixture/VulnApp.java:79 CWE-749 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:79 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="17-javascript-bridge-exposed-to-webview">17. JavaScript bridge exposed to WebView</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-JS-BRIDGE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="17-javascript-bridge-exposed-to-webview">17. JavaScript bridge exposed to WebView</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-JS-BRIDGE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-JS-BRIDGE</li>
@@ -1358,9 +1419,9 @@ webView.addJavascriptInterface(new AuditedBridge(), &quot;Native&quot;);</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="e97fcceaba151b52" data-severity="high" data-confidence="likely" data-search="WEB-SSL-ERROR 18. Insecure WebViewClient object expression in Kotlin com/secaudit/fixture/KotlinSample.java:19 CWE-295 MASVS-NETWORK-2  com/secaudit/fixture/KotlinSample.java:19 ">
+<article class="finding-card" data-triage-id="e97fcceaba151b52" data-severity="high" data-confidence="likely" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="WEB-SSL-ERROR 18. Insecure WebViewClient object expression in Kotlin com/secaudit/fixture/KotlinSample.java:19 CWE-295 MASVS-NETWORK-2  com/secaudit/fixture/KotlinSample.java:19 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="18-insecure-webviewclient-object-expression-in-kotlin">18. Insecure WebViewClient object expression in Kotlin</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-SSL-ERROR</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="18-insecure-webviewclient-object-expression-in-kotlin">18. Insecure WebViewClient object expression in Kotlin</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-SSL-ERROR</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-SSL-ERROR</li>
@@ -1398,9 +1459,9 @@ public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError e
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="20f90f3f3284d588" data-severity="high" data-confidence="likely" data-search="WEB-UNIVERSAL-FILE-ACCESS 19. WebView universal file access enabled com/secaudit/fixture/VulnApp.java:78 CWE-79 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:78 ">
+<article class="finding-card" data-triage-id="20f90f3f3284d588" data-severity="high" data-confidence="likely" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="WEB-UNIVERSAL-FILE-ACCESS 19. WebView universal file access enabled com/secaudit/fixture/VulnApp.java:78 CWE-79 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:78 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="19-webview-universal-file-access-enabled">19. WebView universal file access enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><code class="pill-id">WEB-UNIVERSAL-FILE-ACCESS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="19-webview-universal-file-access-enabled">19. WebView universal file access enabled</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-UNIVERSAL-FILE-ACCESS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-UNIVERSAL-FILE-ACCESS</li>
@@ -1433,9 +1494,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="d8526e6316448ba4" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-ALLOWBACKUP 20. android:allowBackup=true (data extractable via backup transport) CWE-530 MASVS-STORAGE-1">
+<article class="finding-card" data-triage-id="d8526e6316448ba4" data-severity="medium" data-confidence="confirmed" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="MANIFEST-ALLOWBACKUP 20. android:allowBackup=true (data extractable via backup transport) CWE-530 MASVS-STORAGE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="20-android-allowbackup-true-data-extractable-via-backup-transport">20. android:allowBackup=true (data extractable via backup transport)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-ALLOWBACKUP</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="20-android-allowbackup-true-data-extractable-via-backup-transport">20. android:allowBackup=true (data extractable via backup transport)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-ALLOWBACKUP</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-ALLOWBACKUP</li>
@@ -1469,9 +1530,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="35e9a1b021488914" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-DEEPLINK 21. Deep link / App Link handler on exported component AndroidManifest.xml CWE-939 MASVS-PLATFORM-3">
+<article class="finding-card" data-triage-id="35e9a1b021488914" data-severity="medium" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-DEEPLINK 21. Deep link / App Link handler on exported component AndroidManifest.xml CWE-939 MASVS-PLATFORM-3">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="21-deep-link-app-link-handler-on-exported-component">21. Deep link / App Link handler on exported component</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-DEEPLINK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="21-deep-link-app-link-handler-on-exported-component">21. Deep link / App Link handler on exported component</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-DEEPLINK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEEPLINK</li>
@@ -1513,9 +1574,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="4dcbb9e7687a5b9e" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 22. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="4dcbb9e7687a5b9e" data-severity="medium" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-NO-PERM 22. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="22-exported-component-without-permission-guard">22. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="22-exported-component-without-permission-guard">22. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -1550,9 +1611,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="8fb4d79cae9ffd9b" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-NO-PERM 23. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="8fb4d79cae9ffd9b" data-severity="medium" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-NO-PERM 23. Exported component without permission guard AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="23-exported-component-without-permission-guard">23. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="23-exported-component-without-permission-guard">23. Exported component without permission guard</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-EXPORTED-NO-PERM</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
@@ -1587,9 +1648,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="16ca73df3d027117" data-severity="medium" data-confidence="confirmed" data-search="MANIFEST-V1-ONLY-SIGNING 24. APK signed with legacy v1 JAR scheme only APK signature CWE-345 MASVS-RESILIENCE-1">
+<article class="finding-card" data-triage-id="16ca73df3d027117" data-severity="medium" data-confidence="confirmed" data-masvs="MASVS-RESILIENCE" data-verification="static_observed" data-search="MANIFEST-V1-ONLY-SIGNING 24. APK signed with legacy v1 JAR scheme only APK signature CWE-345 MASVS-RESILIENCE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="24-apk-signed-with-legacy-v1-jar-scheme-only">24. APK signed with legacy v1 JAR scheme only</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-V1-ONLY-SIGNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="24-apk-signed-with-legacy-v1-jar-scheme-only">24. APK signed with legacy v1 JAR scheme only</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-V1-ONLY-SIGNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-V1-ONLY-SIGNING</li>
@@ -1614,9 +1675,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="63464efe9df86404" data-severity="medium" data-confidence="likely" data-search="CRYPTO-LEGACY 25. Legacy/deprecated cipher or hash com/secaudit/fixture/VulnApp.java:121 CWE-327 MASVS-CRYPTO-2  com/secaudit/fixture/VulnApp.java:121 ">
+<article class="finding-card" data-triage-id="63464efe9df86404" data-severity="medium" data-confidence="likely" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-LEGACY 25. Legacy/deprecated cipher or hash com/secaudit/fixture/VulnApp.java:121 CWE-327 MASVS-CRYPTO-2  com/secaudit/fixture/VulnApp.java:121 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="25-legacy-deprecated-cipher-or-hash">25. Legacy/deprecated cipher or hash</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">CRYPTO-LEGACY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="25-legacy-deprecated-cipher-or-hash">25. Legacy/deprecated cipher or hash</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-LEGACY</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-LEGACY</li>
@@ -1647,9 +1708,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="1d2a161a811a08b8" data-severity="medium" data-confidence="likely" data-search="NATIVE-CLEARTEXT 26. Cleartext HTTP endpoint in native code lib/arm64-v8a/libnative-test.so CWE-319 MASVS-NETWORK-1  lib/arm64-v8a/libnative-test.so ">
+<article class="finding-card" data-triage-id="1d2a161a811a08b8" data-severity="medium" data-confidence="likely" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="NATIVE-CLEARTEXT 26. Cleartext HTTP endpoint in native code lib/arm64-v8a/libnative-test.so CWE-319 MASVS-NETWORK-1  lib/arm64-v8a/libnative-test.so ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="26-cleartext-http-endpoint-in-native-code">26. Cleartext HTTP endpoint in native code</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">NATIVE-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="26-cleartext-http-endpoint-in-native-code">26. Cleartext HTTP endpoint in native code</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NATIVE-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NATIVE-CLEARTEXT</li>
@@ -1675,9 +1736,9 @@ webSettings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="3dc428d291ec4590" data-severity="medium" data-confidence="likely" data-search="STORE-EXTERNAL 27. Data written to world-readable external storage com/secaudit/fixture/VulnApp.java:150 CWE-312 MASVS-STORAGE-1  com/secaudit/fixture/VulnApp.java:150 ,  com/secaudit/fixture/VulnApp.java:156 ">
+<article class="finding-card" data-triage-id="3dc428d291ec4590" data-severity="medium" data-confidence="likely" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="STORE-EXTERNAL 27. Data written to world-readable external storage com/secaudit/fixture/VulnApp.java:150 CWE-312 MASVS-STORAGE-1  com/secaudit/fixture/VulnApp.java:150 ,  com/secaudit/fixture/VulnApp.java:156 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="27-data-written-to-world-readable-external-storage">27. Data written to world-readable external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-EXTERNAL</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="27-data-written-to-world-readable-external-storage">27. Data written to world-readable external storage</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">STORE-EXTERNAL</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
@@ -1714,9 +1775,9 @@ File exported = new File(getExternalFilesDir(null), &quot;exports/session.json&q
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="b4c2f4a551be6e94" data-severity="medium" data-confidence="likely" data-search="STORE-PLAINTEXT 28. Sensitive value written to SharedPreferences, DataStore, or private file without encryption com/secaudit/fixture/VulnApp.java:148 CWE-312 MASVS-STORAGE-1  com/secaudit/fixture/VulnApp.java:148 ,  com/secaudit/fixture/VulnApp.java:148 ,  com/secaudit/fixture/VulnApp.java:148 ,  com/secaudit/fixture/VulnApp.java:156 ">
+<article class="finding-card" data-triage-id="b4c2f4a551be6e94" data-severity="medium" data-confidence="likely" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="STORE-PLAINTEXT 28. Sensitive value written to SharedPreferences, DataStore, or private file without encryption com/secaudit/fixture/VulnApp.java:148 CWE-312 MASVS-STORAGE-1  com/secaudit/fixture/VulnApp.java:148 ,  com/secaudit/fixture/VulnApp.java:148 ,  com/secaudit/fixture/VulnApp.java:148 ,  com/secaudit/fixture/VulnApp.java:156 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="28-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">28. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><code class="pill-id">STORE-PLAINTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="28-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">28. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">STORE-PLAINTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> STORE-PLAINTEXT</li>
@@ -1757,9 +1818,9 @@ prefs.edit().putString(KEY_SESSION_STATE,
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="525e0095611ab0f8" data-severity="low" data-confidence="confirmed" data-search="MANIFEST-SDK 29. Weak SDK levels or missing latest-platform protections CWE-1104 MASVS-CODE-1">
+<article class="finding-card" data-triage-id="525e0095611ab0f8" data-severity="low" data-confidence="confirmed" data-masvs="MASVS-CODE" data-verification="static_observed" data-search="MANIFEST-SDK 29. Weak SDK levels or missing latest-platform protections CWE-1104 MASVS-CODE-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="29-weak-sdk-levels-or-missing-latest-platform-protections">29. Weak SDK levels or missing latest-platform protections</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-SDK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="29-weak-sdk-levels-or-missing-latest-platform-protections">29. Weak SDK levels or missing latest-platform protections</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-SDK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-SDK</li>
@@ -1789,9 +1850,9 @@ prefs.edit().putString(KEY_SESSION_STATE,
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="6090295a7c0f43c0" data-severity="informational" data-confidence="confirmed" data-search="MANIFEST-EXPORTED-COMPONENTS 30. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
+<article class="finding-card" data-triage-id="6090295a7c0f43c0" data-severity="informational" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-COMPONENTS 30. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="30-exported-component-inventory">30. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="30-exported-component-inventory">30. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">observation</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><span class="badge expl-not_applicable">not_applicable</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
@@ -1818,9 +1879,9 @@ prefs.edit().putString(KEY_SESSION_STATE,
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="15e0e2aaf9306305" data-severity="informational" data-confidence="confirmed" data-search="NATIVE-KEYSTORE 31. Hardware keystore integration indicator in native library lib/arm64-v8a/libnative-test.so CWE-922 MASVS-CRYPTO-1  lib/arm64-v8a/libnative-test.so ">
+<article class="finding-card" data-triage-id="15e0e2aaf9306305" data-severity="informational" data-confidence="confirmed" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="NATIVE-KEYSTORE 31. Hardware keystore integration indicator in native library lib/arm64-v8a/libnative-test.so CWE-922 MASVS-CRYPTO-1  lib/arm64-v8a/libnative-test.so ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="31-hardware-keystore-integration-indicator-in-native-library">31. Hardware keystore integration indicator in native library</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><code class="pill-id">NATIVE-KEYSTORE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="31-hardware-keystore-integration-indicator-in-native-library">31. Hardware keystore integration indicator in native library</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NATIVE-KEYSTORE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NATIVE-KEYSTORE</li>
@@ -1884,9 +1945,9 @@ prefs.edit().putString(KEY_SESSION_STATE,
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 18</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<article class="finding-card" data-triage-id="e570be1441e49f51" data-severity="critical" data-confidence="potential" data-search="SECRET-ASSIGN B1. Hardcoded credential-shaped literal com/secaudit/fixture/KotlinSample.java:17 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/KotlinSample.java:17 ,  com/secaudit/fixture/VulnApp.java:30 ,  com/secaudit/fixture/VulnApp.java:31 ,  com/secaudit/fixture/VulnApp.java:32 ">
+<article class="finding-card" data-triage-id="e570be1441e49f51" data-severity="critical" data-confidence="potential" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="SECRET-ASSIGN B1. Hardcoded credential-shaped literal com/secaudit/fixture/KotlinSample.java:17 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/KotlinSample.java:17 ,  com/secaudit/fixture/VulnApp.java:30 ,  com/secaudit/fixture/VulnApp.java:31 ,  com/secaudit/fixture/VulnApp.java:32 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b1-hardcoded-credential-shaped-literal">B1. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-potential">potential</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b1-hardcoded-credential-shaped-literal">B1. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-critical">Critical</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
@@ -1925,9 +1986,9 @@ String serviceValue = authenticatedSession.getServiceCredential();</code></pre><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="fcf510ebc94272ec" data-severity="high" data-confidence="potential" data-search="CRYPTO-KEYSTORE B2. Key material stored outside Android Keystore com/secaudit/fixture/VulnApp.java:90 CWE-922 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:90 ,  com/secaudit/fixture/VulnApp.java:98 ,  com/secaudit/fixture/VulnApp.java:104 ">
+<article class="finding-card" data-triage-id="fcf510ebc94272ec" data-severity="high" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-KEYSTORE B2. Key material stored outside Android Keystore com/secaudit/fixture/VulnApp.java:90 CWE-922 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:90 ,  com/secaudit/fixture/VulnApp.java:98 ,  com/secaudit/fixture/VulnApp.java:104 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b2-key-material-stored-outside-android-keystore">B2. Key material stored outside Android Keystore</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-KEYSTORE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b2-key-material-stored-outside-android-keystore">B2. Key material stored outside Android Keystore</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-KEYSTORE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-KEYSTORE</li>
@@ -1967,9 +2028,9 @@ SecretKey key = (SecretKey) keyStore.getKey(&quot;session_key&quot;, null);</cod
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="aed247fb8bd81848" data-severity="high" data-confidence="potential" data-search="CRYPTO-STATICIV B3. Hardcoded IV / salt in crypto setup com/secaudit/fixture/VulnApp.java:104 CWE-1204 MASVS-CRYPTO-2  com/secaudit/fixture/VulnApp.java:104 ">
+<article class="finding-card" data-triage-id="aed247fb8bd81848" data-severity="high" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-STATICIV B3. Hardcoded IV / salt in crypto setup com/secaudit/fixture/VulnApp.java:104 CWE-1204 MASVS-CRYPTO-2  com/secaudit/fixture/VulnApp.java:104 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b3-hardcoded-iv-salt-in-crypto-setup">B3. Hardcoded IV / salt in crypto setup</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-STATICIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b3-hardcoded-iv-salt-in-crypto-setup">B3. Hardcoded IV / salt in crypto setup</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-STATICIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
@@ -2010,9 +2071,9 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="eb31e1a14fc64905" data-severity="high" data-confidence="potential" data-search="IPC-EXEC B4. Runtime command execution com/secaudit/fixture/VulnApp.java:142 CWE-78 MASVS-PLATFORM-1  com/secaudit/fixture/VulnApp.java:142 ">
+<article class="finding-card" data-triage-id="eb31e1a14fc64905" data-severity="high" data-confidence="potential" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="IPC-EXEC B4. Runtime command execution com/secaudit/fixture/VulnApp.java:142 CWE-78 MASVS-PLATFORM-1  com/secaudit/fixture/VulnApp.java:142 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b4-runtime-command-execution">B4. Runtime command execution</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXEC</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b4-runtime-command-execution">B4. Runtime command execution</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">IPC-EXEC</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
@@ -2045,9 +2106,9 @@ Process process = new ProcessBuilder(&quot;/system/bin/ping&quot;, &quot;-c&quot
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="0685bae967e98340" data-severity="high" data-confidence="potential" data-search="SECRET-ASSIGN B5. Hardcoded credential-shaped literal assets/config.json:3 CWE-798 MASVS-STORAGE-2">
+<article class="finding-card" data-triage-id="0685bae967e98340" data-severity="high" data-confidence="potential" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="SECRET-ASSIGN B5. Hardcoded credential-shaped literal assets/config.json:3 CWE-798 MASVS-STORAGE-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b5-hardcoded-credential-shaped-literal">B5. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b5-hardcoded-credential-shaped-literal">B5. Hardcoded credential-shaped literal</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
@@ -2079,9 +2140,9 @@ String serviceValue = authenticatedSession.getServiceCredential();</code></pre><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="1a2133801faa043c" data-severity="high" data-confidence="potential" data-search="SECRET-ASSIGN B6. Hardcoded credential in Kotlin companion object com/secaudit/fixture/KotlinSample.java:15 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/KotlinSample.java:15 ">
+<article class="finding-card" data-triage-id="1a2133801faa043c" data-severity="high" data-confidence="potential" data-masvs="MASVS-STORAGE" data-verification="static_observed" data-search="SECRET-ASSIGN B6. Hardcoded credential in Kotlin companion object com/secaudit/fixture/KotlinSample.java:15 CWE-798 MASVS-STORAGE-2  com/secaudit/fixture/KotlinSample.java:15 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b6-hardcoded-credential-in-kotlin-companion-object">B6. Hardcoded credential in Kotlin companion object</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b6-hardcoded-credential-in-kotlin-companion-object">B6. Hardcoded credential in Kotlin companion object</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">SECRET-ASSIGN</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
@@ -2115,9 +2176,9 @@ String serviceValue = authenticatedSession.getServiceCredential();</code></pre><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="8c13171b2fcf3882" data-severity="medium" data-confidence="potential" data-search="CRYPTO-STATICIV B7. Hardcoded initialization vector in Kotlin (byteArrayOf) com/secaudit/fixture/KotlinSample.java:18 CWE-1204 MASVS-CRYPTO-2  com/secaudit/fixture/KotlinSample.java:18 ">
+<article class="finding-card" data-triage-id="8c13171b2fcf3882" data-severity="medium" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-STATICIV B7. Hardcoded initialization vector in Kotlin (byteArrayOf) com/secaudit/fixture/KotlinSample.java:18 CWE-1204 MASVS-CRYPTO-2  com/secaudit/fixture/KotlinSample.java:18 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b7-hardcoded-initialization-vector-in-kotlin-bytearrayof">B7. Hardcoded initialization vector in Kotlin (byteArrayOf)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-STATICIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b7-hardcoded-initialization-vector-in-kotlin-bytearrayof">B7. Hardcoded initialization vector in Kotlin (byteArrayOf)</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-STATICIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
@@ -2156,9 +2217,9 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="8e073b9119fbc546" data-severity="medium" data-confidence="potential" data-search="IPC-EXPLICIT-INTENT B8. Untrusted Intent extra consumed without validation com/secaudit/fixture/VulnApp.java:111 CWE-20 MASVS-PLATFORM-3  com/secaudit/fixture/VulnApp.java:111 ,  com/secaudit/fixture/VulnApp.java:113 ">
+<article class="finding-card" data-triage-id="8e073b9119fbc546" data-severity="medium" data-confidence="potential" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="IPC-EXPLICIT-INTENT B8. Untrusted Intent extra consumed without validation com/secaudit/fixture/VulnApp.java:111 CWE-20 MASVS-PLATFORM-3  com/secaudit/fixture/VulnApp.java:111 ,  com/secaudit/fixture/VulnApp.java:113 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b8-untrusted-intent-extra-consumed-without-validation">B8. Untrusted Intent extra consumed without validation</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">IPC-EXPLICIT-INTENT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b8-untrusted-intent-extra-consumed-without-validation">B8. Untrusted Intent extra consumed without validation</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">IPC-EXPLICIT-INTENT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
@@ -2198,9 +2259,9 @@ webView.loadUrl(target);</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="1ecf2a073a52afea" data-severity="medium" data-confidence="potential" data-search="LOG-SENSITIVE B9. Possibly sensitive data written to logcat com/secaudit/fixture/VulnApp.java:129 CWE-532 MASVS-PRIVACY-1  com/secaudit/fixture/VulnApp.java:129 ,  com/secaudit/fixture/VulnApp.java:130 ">
+<article class="finding-card" data-triage-id="1ecf2a073a52afea" data-severity="medium" data-confidence="potential" data-masvs="MASVS-PRIVACY" data-verification="static_observed" data-search="LOG-SENSITIVE B9. Possibly sensitive data written to logcat com/secaudit/fixture/VulnApp.java:129 CWE-532 MASVS-PRIVACY-1  com/secaudit/fixture/VulnApp.java:129 ,  com/secaudit/fixture/VulnApp.java:130 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b9-possibly-sensitive-data-written-to-logcat">B9. Possibly sensitive data written to logcat</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">LOG-SENSITIVE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b9-possibly-sensitive-data-written-to-logcat">B9. Possibly sensitive data written to logcat</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">LOG-SENSITIVE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> LOG-SENSITIVE</li>
@@ -2238,9 +2299,9 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="7365dc2b0823007e" data-severity="medium" data-confidence="potential" data-search="NATIVE-CLEARTEXT B10. Cleartext IP address endpoint in native library lib/arm64-v8a/libnative-test.so CWE-319 MASVS-NETWORK-1  lib/arm64-v8a/libnative-test.so ">
+<article class="finding-card" data-triage-id="7365dc2b0823007e" data-severity="medium" data-confidence="potential" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="NATIVE-CLEARTEXT B10. Cleartext IP address endpoint in native library lib/arm64-v8a/libnative-test.so CWE-319 MASVS-NETWORK-1  lib/arm64-v8a/libnative-test.so ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b10-cleartext-ip-address-endpoint-in-native-library">B10. Cleartext IP address endpoint in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">NATIVE-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b10-cleartext-ip-address-endpoint-in-native-library">B10. Cleartext IP address endpoint in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NATIVE-CLEARTEXT</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NATIVE-CLEARTEXT</li>
@@ -2267,9 +2328,9 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="3fb594b06e6cf6ef" data-severity="medium" data-confidence="potential" data-search="NATIVE-CRYPTO-ECB B11. ECB cipher mode pattern in native library lib/arm64-v8a/libnative-test.so CWE-327 MASVS-CRYPTO-1  lib/arm64-v8a/libnative-test.so ">
+<article class="finding-card" data-triage-id="3fb594b06e6cf6ef" data-severity="medium" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="NATIVE-CRYPTO-ECB B11. ECB cipher mode pattern in native library lib/arm64-v8a/libnative-test.so CWE-327 MASVS-CRYPTO-1  lib/arm64-v8a/libnative-test.so ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b11-ecb-cipher-mode-pattern-in-native-library">B11. ECB cipher mode pattern in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">NATIVE-CRYPTO-ECB</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b11-ecb-cipher-mode-pattern-in-native-library">B11. ECB cipher mode pattern in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NATIVE-CRYPTO-ECB</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NATIVE-CRYPTO-ECB</li>
@@ -2295,9 +2356,9 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="9688a113f66c9f3f" data-severity="medium" data-confidence="potential" data-search="NATIVE-CRYPTO-STATIC-IV B12. Hardcoded initialization vector pattern in native library lib/arm64-v8a/libnative-test.so CWE-1204 MASVS-CRYPTO-2  lib/arm64-v8a/libnative-test.so ">
+<article class="finding-card" data-triage-id="9688a113f66c9f3f" data-severity="medium" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="NATIVE-CRYPTO-STATIC-IV B12. Hardcoded initialization vector pattern in native library lib/arm64-v8a/libnative-test.so CWE-1204 MASVS-CRYPTO-2  lib/arm64-v8a/libnative-test.so ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b12-hardcoded-initialization-vector-pattern-in-native-library">B12. Hardcoded initialization vector pattern in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">NATIVE-CRYPTO-STATIC-IV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b12-hardcoded-initialization-vector-pattern-in-native-library">B12. Hardcoded initialization vector pattern in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NATIVE-CRYPTO-STATIC-IV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NATIVE-CRYPTO-STATIC-IV</li>
@@ -2323,9 +2384,9 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="5379ca30d2861175" data-severity="medium" data-confidence="potential" data-search="NATIVE-CRYPTO-WEAK B13. Weak or legacy cryptographic primitive in native library lib/arm64-v8a/libnative-test.so CWE-327 MASVS-CRYPTO-2  lib/arm64-v8a/libnative-test.so ">
+<article class="finding-card" data-triage-id="5379ca30d2861175" data-severity="medium" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="NATIVE-CRYPTO-WEAK B13. Weak or legacy cryptographic primitive in native library lib/arm64-v8a/libnative-test.so CWE-327 MASVS-CRYPTO-2  lib/arm64-v8a/libnative-test.so ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b13-weak-or-legacy-cryptographic-primitive-in-native-library">B13. Weak or legacy cryptographic primitive in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">NATIVE-CRYPTO-WEAK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b13-weak-or-legacy-cryptographic-primitive-in-native-library">B13. Weak or legacy cryptographic primitive in native library</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">NATIVE-CRYPTO-WEAK</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> NATIVE-CRYPTO-WEAK</li>
@@ -2351,9 +2412,9 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="fee311ed4b738ffb" data-severity="medium" data-confidence="potential" data-search="PRIV-BROADCAST B14. Sensitive data broadcast without permission com/secaudit/fixture/VulnApp.java:67 CWE-927 MASVS-PRIVACY-1  com/secaudit/fixture/VulnApp.java:67 ">
+<article class="finding-card" data-triage-id="fee311ed4b738ffb" data-severity="medium" data-confidence="potential" data-masvs="MASVS-PRIVACY" data-verification="static_observed" data-search="PRIV-BROADCAST B14. Sensitive data broadcast without permission com/secaudit/fixture/VulnApp.java:67 CWE-927 MASVS-PRIVACY-1  com/secaudit/fixture/VulnApp.java:67 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b14-sensitive-data-broadcast-without-permission">B14. Sensitive data broadcast without permission</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><code class="pill-id">PRIV-BROADCAST</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b14-sensitive-data-broadcast-without-permission">B14. Sensitive data broadcast without permission</h3><span class="finding-meta-pills"><span class="badge sev-medium">Medium</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">PRIV-BROADCAST</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> PRIV-BROADCAST</li>
@@ -2389,9 +2450,9 @@ sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="3d55678bc6523130" data-severity="low" data-confidence="potential" data-search="WEB-JS-ENABLED B15. JavaScript enabled in WebView com/secaudit/fixture/VulnApp.java:76 CWE-749 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:76 ">
+<article class="finding-card" data-triage-id="3d55678bc6523130" data-severity="low" data-confidence="potential" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="WEB-JS-ENABLED B15. JavaScript enabled in WebView com/secaudit/fixture/VulnApp.java:76 CWE-749 MASVS-PLATFORM-2  com/secaudit/fixture/VulnApp.java:76 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b15-javascript-enabled-in-webview">B15. JavaScript enabled in WebView</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-potential">potential</span><code class="pill-id">WEB-JS-ENABLED</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b15-javascript-enabled-in-webview">B15. JavaScript enabled in WebView</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-JS-ENABLED</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> WEB-JS-ENABLED</li>
@@ -2426,9 +2487,9 @@ webSettings.setJavaScriptEnabled(false);</code></pre></details>
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="b9ccdc9a597dca71" data-severity="informational" data-confidence="potential" data-search="CRYPTO-NOIV B16. Symmetric cipher used without an IV com/secaudit/fixture/VulnApp.java:95 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:95 ,  com/secaudit/fixture/VulnApp.java:103 ">
+<article class="finding-card" data-triage-id="b9ccdc9a597dca71" data-severity="informational" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-NOIV B16. Symmetric cipher used without an IV com/secaudit/fixture/VulnApp.java:95 CWE-329 MASVS-CRYPTO-1  com/secaudit/fixture/VulnApp.java:95 ,  com/secaudit/fixture/VulnApp.java:103 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b16-symmetric-cipher-used-without-an-iv">B16. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">CRYPTO-NOIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b16-symmetric-cipher-used-without-an-iv">B16. Symmetric cipher used without an IV</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">CRYPTO-NOIV</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> CRYPTO-NOIV</li>
@@ -2464,9 +2525,9 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="8a067567764c2362" data-severity="informational" data-confidence="potential" data-search="MANIFEST-FLAG-SECURE B17. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
+<article class="finding-card" data-triage-id="8a067567764c2362" data-severity="informational" data-confidence="potential" data-masvs="MASVS-PRIVACY" data-verification="static_observed" data-search="MANIFEST-FLAG-SECURE B17. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b17-no-flag-secure-protection-on-activity">B17. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-FLAG-SECURE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b17-no-flag-secure-protection-on-activity">B17. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-FLAG-SECURE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
@@ -2504,9 +2565,9 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="419b554ca2812dca" data-severity="informational" data-confidence="potential" data-search="MANIFEST-NO-PINNING B18. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
+<article class="finding-card" data-triage-id="419b554ca2812dca" data-severity="informational" data-confidence="potential" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="MANIFEST-NO-PINNING B18. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b18-no-certificate-pinning-declared">B18. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><code class="pill-id">MANIFEST-NO-PINNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b18-no-certificate-pinning-declared">B18. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-NO-PINNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
@@ -2554,6 +2615,10 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
   var cards = Array.prototype.slice.call(document.querySelectorAll(".finding-card"));
   var toggles = Array.prototype.slice.call(document.querySelectorAll(".sev-toggle"));
   var search = document.getElementById("finding-search");
+  var confFilter = document.getElementById("confidence-filter");
+  var masvsFilter = document.getElementById("masvs-filter");
+  var verifFilter = document.getElementById("verification-filter");
+  var verifWrap = document.getElementById("verification-filter-wrap");
   var status = document.getElementById("filter-status");
   var emptyMsg = document.getElementById("no-matches-msg");
   var expandBtn = document.getElementById("expand-all-btn");
@@ -2562,14 +2627,43 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
   var countNodes = Array.prototype.slice.call(document.querySelectorAll("[data-count-for]"));
 
   var sevCounts = {};
+  var masvsDomains = {};
+  var verifStates = {};
   cards.forEach(function (card) {
     var sev = card.dataset.severity || "unknown";
     sevCounts[sev] = (sevCounts[sev] || 0) + 1;
+    var dom = (card.dataset.masvs || "").trim();
+    if (dom) {
+      masvsDomains[dom] = true;
+    }
+    var vs = (card.dataset.verification || "").trim();
+    if (vs) {
+      verifStates[vs] = true;
+    }
   });
   countNodes.forEach(function (node) {
     var sev = node.dataset.countFor || "";
     node.textContent = " (" + (sevCounts[sev] || 0) + ")";
   });
+  function populateSelect(sel, values) {
+    if (!sel) {
+      return;
+    }
+    Object.keys(values).sort().forEach(function (val) {
+      var opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = val;
+      sel.appendChild(opt);
+    });
+  }
+  populateSelect(masvsFilter, masvsDomains);
+  var verifKeys = Object.keys(verifStates);
+  if (verifKeys.length > 0) {
+    populateSelect(verifFilter, verifStates);
+    if (verifWrap) {
+      verifWrap.hidden = false;
+    }
+  }
 
   function applyFilters() {
     var toggleVals = {};
@@ -2581,13 +2675,19 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
       }
     });
     var query = search ? search.value.trim().toLowerCase() : "";
+    var wantConf = confFilter ? confFilter.value : "";
+    var wantMasvs = masvsFilter ? masvsFilter.value : "";
+    var wantVerif = verifFilter ? verifFilter.value : "";
     var visible = 0;
     cards.forEach(function (card) {
       var sev = card.dataset.severity || "unknown";
       var sevOk = !toggleVals[sev] || Boolean(allowed[sev]);
       var hay = (card.dataset.search || "").toLowerCase();
       var textOk = !query || hay.indexOf(query) !== -1;
-      var show = sevOk && textOk;
+      var confOk = !wantConf || (card.dataset.confidence || "") === wantConf;
+      var masvsOk = !wantMasvs || (card.dataset.masvs || "") === wantMasvs;
+      var verifOk = !wantVerif || (card.dataset.verification || "") === wantVerif;
+      var show = sevOk && textOk && confOk && masvsOk && verifOk;
       card.hidden = !show;
       if (show) {
         visible += 1;
@@ -2607,6 +2707,11 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
   if (search) {
     search.addEventListener("input", applyFilters);
   }
+  [confFilter, masvsFilter, verifFilter].forEach(function (sel) {
+    if (sel) {
+      sel.addEventListener("change", applyFilters);
+    }
+  });
   if (expandBtn) {
     expandBtn.addEventListener("click", function () {
       document.querySelectorAll(".finding-card details").forEach(function (d) {
@@ -2632,6 +2737,11 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));</code></pre></de
       if (search) {
         search.value = "";
       }
+      [confFilter, masvsFilter, verifFilter].forEach(function (sel) {
+        if (sel) {
+          sel.value = "";
+        }
+      });
       applyFilters();
     });
   }

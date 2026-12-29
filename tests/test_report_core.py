@@ -3190,5 +3190,165 @@ class TestExecutiveNavAndCompareSection(unittest.TestCase):
             self.assertIn(href, ids)
 
 
+class TestHtmlVisualSummaryAndBadges(unittest.TestCase):
+    """Inline SVG visual summary, semantics badges, extra filters, and CSP/XSS invariants."""
+
+    def _ctx(self, **extra):
+        ctx = {
+            "pkg": "com.example.visual",
+            "version": "1.0",
+            "apk": "app.apk",
+            "sha": "0" * 64,
+            "ts": "2026-01-01T00:00:00Z",
+            "honesty_note": "note",
+            "sev_table": "| High | 0 |",
+            "score": 72,
+            "rating": "acceptable",
+            "coverage": "| static | ran |",
+            "masvs_table": "| unmapped | 0 |",
+            "positives": "- none",
+            "zap_scope": "observed",
+        }
+        ctx.update(extra)
+        return ctx
+
+    def test_svg_renders_cleanly_for_zero_and_populated_findings(self):
+        html_empty = R.render_html([], context=self._ctx(score=100, rating="no material findings"))
+        self.assertIn('class="visual-summary"', html_empty)
+        self.assertIn('role="img"', html_empty)
+        self.assertIn("No findings", html_empty)
+        self.assertNotIn("NaN", html_empty)
+
+        findings = [
+            {
+                "rule_id": "NET-CLEARTEXT",
+                "title": "Cleartext HTTP",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": "MASVS-NETWORK-1",
+                "location": "AndroidManifest.xml:10",
+                "evidence": "usesCleartextTraffic=true",
+            },
+            {
+                "rule_id": "CRYPTO-ECB",
+                "title": "AES/ECB",
+                "severity": "medium",
+                "confidence": "likely",
+                "masvs": "MASVS-CRYPTO-1",
+                "location": "C.java:4",
+                "evidence": "AES/ECB",
+            },
+        ]
+        html_pop = R.render_html(findings, context=self._ctx(findings="\n".join(R._block(f, i) for i, f in enumerate(findings, 1))))
+        self.assertIn("Risk score 72 out of 100", html_pop)
+        self.assertIn("MASVS-NETWORK", html_pop)
+        self.assertIn("MASVS-CRYPTO", html_pop)
+        self.assertIn('data-masvs="MASVS-NETWORK"', html_pop)
+        self.assertIn('id="confidence-filter"', html_pop)
+        self.assertIn('id="masvs-filter"', html_pop)
+        self.assertIn('id="verification-filter"', html_pop)
+        self.assertNotIn("NaN", html_pop)
+
+    def test_score_clamping_handles_nan_inf_and_out_of_range(self):
+        from lib import report_render_html as RH
+
+        self.assertIsNone(RH._clamp_score(None))
+        self.assertIsNone(RH._clamp_score(float("nan")))
+        self.assertIsNone(RH._clamp_score(float("inf")))
+        self.assertIsNone(RH._clamp_score(True))
+        self.assertEqual(RH._clamp_score(-10), 0)
+        self.assertEqual(RH._clamp_score(150), 100)
+
+    def test_csp_preserves_default_src_none_and_exact_script_hash(self):
+        import base64
+        import hashlib
+        from lib import report_render_html as RH
+
+        html_out = R.render_html([], context=self._ctx())
+        expected_hash = base64.b64encode(
+            hashlib.sha256(RH._FILTER_SCRIPT.encode("utf-8")).digest()
+        ).decode("ascii")
+        self.assertIn("default-src 'none'", html_out)
+        self.assertIn(f"script-src 'sha256-{expected_hash}'", html_out)
+        for forbidden in ("innerHTML", "outerHTML", "document.write", "eval("):
+            self.assertNotIn(forbidden, RH._FILTER_SCRIPT)
+
+    def test_semantics_badges_and_unknown_neutral_fallback(self):
+        findings = [
+            {
+                "rule_id": "NET-CLEARTEXT",
+                "title": "Cleartext HTTP",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": "MASVS-NETWORK-1",
+                "location": "AndroidManifest.xml:10",
+                "evidence": "ev",
+                "finding_kind": "defect",
+                "verification_state": "manually_validated",
+                "evidence_quality": {"level": "high", "summary": "direct call"},
+                "exploitability": "proven",
+                "remediation": "Disable cleartext traffic.",
+                "verify": "Confirm TLS-only connections.",
+            },
+            {
+                "rule_id": "CUSTOM-UNKNOWN",
+                "title": "Unknown semantics",
+                "severity": "low",
+                "confidence": "likely",
+                "masvs": "MASVS-PLATFORM-1",
+                "location": "X.java:1",
+                "evidence": "ev",
+                "verification_state": "custom_state",
+            },
+        ]
+        html_out = R.render_html(
+            findings,
+            context=self._ctx(findings="\n".join(R._block(f, i) for i, f in enumerate(findings, 1))),
+        )
+        self.assertIn('<span class="badge kind-defect">defect</span>', html_out)
+        self.assertIn('<span class="badge verif-manually_validated">manually_validated</span>', html_out)
+        self.assertIn('<span class="badge quality-high">high</span>', html_out)
+        self.assertIn('<span class="badge expl-proven">proven</span>', html_out)
+        self.assertIn('<span class="badge badge-neutral">custom_state</span>', html_out)
+        self.assertIn('data-verification="manually_validated"', html_out)
+        self.assertNotIn('data-verification="Confirm TLS-only connections."', html_out)
+
+    def test_xss_payloads_strictly_escaped_in_svg_badges_and_data_attrs(self):
+        import re
+
+        xss = '<img src=x onerror="alert(1)">'
+        findings = [
+            {
+                "rule_id": f"RULE-{xss}",
+                "title": f"Title {xss}",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": f"MASVS-CUSTOM-{xss}",
+                "location": "X.java:1",
+                "evidence": "ev",
+                "verification_state": xss,
+                "evidence_quality": {"level": xss},
+                "exploitability": xss,
+            }
+        ]
+        html_out = R.render_html(
+            findings,
+            context=self._ctx(
+                rating=xss,
+                findings="\n".join(R._block(f, i) for i, f in enumerate(findings, 1)),
+            ),
+        )
+        self.assertNotIn('<img src=x onerror="alert(1)">', html_out)
+        self.assertNotIn("<script>alert(1)</script>", html_out)
+        # Strip quoted attribute values so escaped text inside aria-label/data-*
+        # is not confused with an actual HTML event-handler attribute.
+        tags_only = re.sub(r'="[^"]*"', '=""', html_out)
+        self.assertIsNone(re.search(r"<[a-zA-Z][^>]*\son[a-z]+\s*=", tags_only))
+        # Long/unrecognized MASVS labels are truncated in SVG text (full escaped label kept in <title>).
+        self.assertIn("\u2026</text>", html_out)
+        for cls in ("verif-unverified", "expl-possible", "expl-unknown", "expl-not-applicable", "expl-not_applicable"):
+            self.assertIn(f".{cls}", html_out)
+
+
 if __name__ == "__main__":
     unittest.main()
