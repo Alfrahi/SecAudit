@@ -793,7 +793,9 @@ class TestFacadePrivateReExportTax(unittest.TestCase):
     # is public ``EVENT_CAP_LIMIT``, so it costs no private surface.)
     PINNED_PRIVATE_COUNTS = {
         "lib.common": 18,
-        "lib.report": 46,
+        # 47: render_app and unit tests share report_render_md's private
+        # _build_finding_anchors helper through the facade.
+        "lib.report": 47,
         # 31: static's fold/merge adjusters share static_common's private
         # occurrence-prose rewriter, its file-count extractor, and the
         # suffix helper (one home for the evidence format).
