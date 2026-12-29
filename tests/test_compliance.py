@@ -41,17 +41,23 @@ class TestComplianceMappings(unittest.TestCase):
             fw: {c["id"] for c in MT.load_catalog(f"compliance/{fw}.json")["controls"]}
             for fw in RRC.COMPLIANCE_FRAMEWORKS
         }
+        valid_owasp = {
+            c["id"] for c in MT.load_catalog("owasp_mobile_top10.json")["categories"]
+        }
         tax_doc = MT.load_catalog("rule_taxonomy.json")
-        rules = tax_doc["rules"]
-        self.assertGreater(len(rules), 0)
-        for rid, entry in rules.items():
-            comp = entry.get("compliance")
-            self.assertIsInstance(comp, dict, f"{rid} missing compliance mapping")
-            for fw in RRC.COMPLIANCE_FRAMEWORKS:
-                cids = comp.get(fw)
-                self.assertIsInstance(cids, list, f"{rid} missing compliance[{fw}]")
-                for cid in cids:
-                    self.assertIn(cid, valid_by_fw[fw], f"{rid} has invalid {fw} control {cid!r}")
+        for section in ("rules", "ios_rules"):
+            rules = tax_doc[section]
+            self.assertGreater(len(rules), 0, f"{section} must not be empty")
+            for rid, entry in rules.items():
+                owasp = entry.get("owasp_top10_category")
+                self.assertIn(owasp, valid_owasp, f"{section}.{rid} has invalid owasp_top10_category {owasp!r}")
+                comp = entry.get("compliance")
+                self.assertIsInstance(comp, dict, f"{section}.{rid} missing compliance mapping")
+                for fw in RRC.COMPLIANCE_FRAMEWORKS:
+                    cids = comp.get(fw)
+                    self.assertIsInstance(cids, list, f"{section}.{rid} missing compliance[{fw}]")
+                    for cid in cids:
+                        self.assertIn(cid, valid_by_fw[fw], f"{section}.{rid} has invalid {fw} control {cid!r}")
 
     def test_enabled_compliance_frameworks_validates_and_warns(self):
         with mock.patch.object(C, "warn") as warn_mock:
