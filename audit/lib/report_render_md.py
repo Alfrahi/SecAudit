@@ -28,8 +28,9 @@ from .report_render_common import (
     _REMEX_INSECURE_LABEL,
     _REMEX_INTRO_PREFIX,
     _REMEX_SECURE_LABEL,
-    _prose_code,
     _branding_fields,
+    _heading_slug,
+    _prose_code,
     _resolve_finding_cvss,
     cvss_enabled,
     redact_finding,
@@ -54,7 +55,7 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 {framework}{engagement}{branding_header}
 _{honesty_note}_
 
-{executive_summary}## 1. Summary
+{executive_summary}{compare_section}## 1. Summary
 
 | Severity | Count |
 |---|---|
@@ -124,7 +125,7 @@ IOS_TEMPLATE = """# Security Assessment Report — {pkg}
 {framework}{engagement}{branding_header}
 _{honesty_note}_
 
-{executive_summary}## 1. Summary
+{executive_summary}{compare_section}## 1. Summary
 
 | Severity | Count |
 |---|---|
@@ -759,7 +760,12 @@ def _exec_priority_sort_key(f: dict) -> tuple:
     )
 
 
-def _exec_priority_item(f: dict, *, use_heuristic_cvss: bool = False) -> str:
+def _exec_priority_item(
+    f: dict,
+    *,
+    use_heuristic_cvss: bool = False,
+    anchor: str | None = None,
+) -> str:
     """One priority-action bullet for the executive summary.
 
     A single Markdown list item by contract: the HTML converter folds
@@ -780,10 +786,15 @@ def _exec_priority_item(f: dict, *, use_heuristic_cvss: bool = False) -> str:
     title = _clean_cell(f.get("title"))
     if title in ("n/a", ""):
         title = "Untitled finding"
+    if anchor:
+        link_label = title.replace("[", "").replace("]", "").replace("*", "")
+        heading_part = f"**[{link_label}](#{anchor})**"
+    else:
+        heading_part = f"**{title}**"
     # The bits are each built from fixed vocabulary, cleaned prose, numeric
     # scores, or code-spanned vectors already; a second _clean_cell pass here
     # would strip the vector's backtick span, so they join directly.
-    line = f"- **{title}** ({_clean_cell(rid)}) — " + ", ".join(bits)
+    line = f"- {heading_part} ({_clean_cell(rid)}) — " + ", ".join(bits)
     loc = _prose_code(f.get("location"))
     if loc:
         line += f" — `{loc}`"
@@ -893,6 +904,7 @@ def executive_summary(
     cfg: C.Config | dict | None = None,
     *,
     max_priority_items: int = _PRIORITY_ITEMS_SHOWN,
+    finding_anchors: dict[int, str] | None = None,
 ) -> str:
     """Render the executive summary section for non-developer stakeholders.
 
@@ -936,7 +948,14 @@ def executive_summary(
         shown = ranked[:max(1, int(max_priority_items))]
         lines.append("**Priority actions:**")
         lines.append("")
-        lines.extend(_exec_priority_item(f, use_heuristic_cvss=use_h_cvss) for f in shown)
+        lines.extend(
+            _exec_priority_item(
+                f,
+                use_heuristic_cvss=use_h_cvss,
+                anchor=(finding_anchors.get(id(f)) if finding_anchors else None),
+            )
+            for f in shown
+        )
         if len(primary) > len(shown):
             lines.append("")
             lines.append(f"_{len(primary) - len(shown)} further finding(s) are itemised in §4._")
@@ -1275,6 +1294,106 @@ def _remediation_example_block(f: dict) -> str:
     return "\n".join(parts)
 
 
+def _block_title(f: dict) -> str:
+    """Compute the rendered §4 heading title (without index prefix) for a redacted finding."""
+    reach_val = str(f.get("reachability") or "").strip()
+    reach_note = str(f.get("reachability_annotation") or "").strip()
+    reach_suffix = ""
+    if reach_val == "permission_not_declared":
+        reach_msg = reach_note
+        if not reach_msg:
+            rid = _canonical_rule_id(str(f.get("rule_id") or ""))
+            req = RC.PERMISSION_REQUIREMENTS.get(rid)
+            if req:
+                req_perms, _ = req
+                short_names = " or ".join(p.split(".")[-1] for p in req_perms)
+                reach_msg = f"(unreachable at runtime — no {short_names} declared)"
+        reach_msg = _clean_prose(reach_msg)
+        if reach_msg:
+            reach_suffix = f" {reach_msg}"
+    clean_title = _clean_cell(f.get("title"))
+    if clean_title in ("n/a", ""):
+        clean_title = "Untitled finding"
+    return f"{clean_title}{reach_suffix}"
+
+
+_PRE_FINDING_SLUGS: tuple[str, ...] = (
+    "executive-summary",
+    "comparison-with-previous-run",
+    "1-summary",
+    "1-1-stage-coverage",
+    "2-coverage-by-masvs-control",
+    "3-positive-controls-public-configuration",
+    "4-findings",
+)
+
+
+def _build_finding_anchors(primary: list[dict]) -> dict[int, str]:
+    """Build ``{id(finding): heading_slug}`` matching ``_block()`` headings in §4.
+
+    Pre-seeds ``seen`` with the fixed headings emitted ahead of §4 so a
+    finding whose numbered title collides with an earlier section heading
+    (e.g. finding ``#1`` titled ``Summary``) receives the same deduplicated
+    slug as the HTML renderer.
+    """
+    seen: dict[str, int] = {slug: 1 for slug in _PRE_FINDING_SLUGS}
+    anchors: dict[int, str] = {}
+    for idx, f in enumerate(primary, 1):
+        if not isinstance(f, dict):
+            continue
+        rf = redact_finding(f)
+        anchors[id(f)] = _heading_slug(f"{idx}. {_block_title(rf)}", seen)
+    return anchors
+
+
+def render_compare_summary_markdown(diff: dict | None) -> str:
+    """Render a concise Markdown diff summary right after the Executive Summary.
+
+    Returns ``""`` when *diff* is ``None`` or not a mapping, keeping default
+    reports byte-identical when ``--compare`` is not used.
+    """
+    if not isinstance(diff, dict) or not diff:
+        return ""
+    s_raw = diff.get("summary")
+    summary = s_raw if isinstance(s_raw, dict) else {}
+    lines = [
+        "## Comparison with previous run",
+        "",
+        "| Metric | Count |",
+        "|---|---|",
+    ]
+    for label, key in (
+        ("New", "new"),
+        ("Fixed", "fixed"),
+        ("Regressed", "regressed"),
+        ("Improved", "improved"),
+        ("Unchanged", "unchanged"),
+        ("Unmeasured", "unmeasured"),
+    ):
+        val = summary.get(key, 0)
+        count = int(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0
+        lines.append(f"| {label} | {count} |")
+    delta_raw = diff.get("score_delta")
+    if isinstance(delta_raw, (int, float)) and not isinstance(delta_raw, bool):
+        delta = int(delta_raw)
+        sign = "+" if delta > 0 else ""
+        lines.append("")
+        lines.append(f"**Score delta:** {sign}{delta}")
+    churn = diff.get("identity_churn")
+    if isinstance(churn, list) and churn:
+        lines.append("")
+        lines.append(f"**Identity churn:** {len(churn)} finding(s)")
+    stage_changes = diff.get("stage_coverage_changes")
+    if isinstance(stage_changes, list) and stage_changes:
+        lines.append("")
+        lines.append("**Stage coverage changes:**")
+        for entry in stage_changes[:10]:
+            lines.append(f"- {_clean_prose(entry)}")
+    lines.append("")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
            label_prefix: str = "", heading_level: int = 3, review: dict | None = None) -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
@@ -1486,24 +1605,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
     if rt_bridges:
         lines.append(f"- **Runtime WebView Bridges:** {', '.join(_CODE_SPAN + _prose_code(b) + _CODE_SPAN for b in rt_bridges[:5])}")
     metadata = ("\n" + "\n".join(lines)) if lines else ""
-    reach_suffix = ""
-    if reach_val == "permission_not_declared":
-        reach_msg = reach_note
-        if not reach_msg:
-            rid = _canonical_rule_id(str(f.get("rule_id") or ""))
-            req = RC.PERMISSION_REQUIREMENTS.get(rid)
-            if req:
-                req_perms, _ = req
-                short_names = " or ".join(p.split(".")[-1] for p in req_perms)
-                reach_msg = f"(unreachable at runtime — no {short_names} declared)"
-        # The suffix lands inside the block heading, above all bullets.
-        reach_msg = _clean_prose(reach_msg)
-        if reach_msg:
-            reach_suffix = f" {reach_msg}"
-    clean_title = _clean_cell(f.get("title"))
-    if clean_title in ("n/a", ""):
-        clean_title = "Untitled finding"
-    title = f"{clean_title}{reach_suffix}"
+    title = _block_title(f)
     note_line = f"\n- **Note:** {_clean_prose(f.get('note'))}" if f.get("note") else ""
     remex_block = _remediation_example_block(f)
     alias_line = (f"\n- **Also Reported As:** {', '.join(map(_clean_prose, f['also_reported_as']))}"
@@ -1565,6 +1667,7 @@ class _SafeDict(dict):
         "masvs_population_note",
         "identity_lines",
         "executive_summary",
+        "compare_section",
         "branding_header",
         "branding_footer",
         "owasp_top10_section",
@@ -1597,6 +1700,7 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "coverage",
     "score_explanation",
     "executive_summary",
+    "compare_section",
     "owasp_top10_section",
     "compliance_section",
     "cvss_disclaimer",
@@ -1645,6 +1749,11 @@ def render_markdown(findings: list[dict], context: dict | None = None,
         # renders stay byte-identical.
         if "owasp_top10_section" not in safe_ctx:
             safe_ctx["owasp_top10_section"] = render_owasp_top10_markdown(findings, cfg=cfg)
+        if "compare_section" not in safe_ctx:
+            diff_raw = context.get("compare_diff")
+            safe_ctx["compare_section"] = render_compare_summary_markdown(
+                diff_raw if isinstance(diff_raw, dict) else None
+            )
         if "compliance_section" not in safe_ctx:
             safe_ctx["compliance_section"] = render_compliance_markdown(findings, cfg=cfg)
         if "cvss_disclaimer" not in safe_ctx:

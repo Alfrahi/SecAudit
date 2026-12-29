@@ -905,8 +905,11 @@ li { overflow-wrap: anywhere; }
 }"""
 
 
+_INTERNAL_ANCHOR_RE = re.compile(r"\[([^\]\n]+)\]\(#([a-z0-9-]+)\)")
+
+
 def _inline_html(text: str) -> str:
-    """Escape HTML and apply safe inline bold/code formatting without nesting inside code spans."""
+    """Escape HTML and apply safe inline bold/code/anchor formatting without nesting inside code spans."""
     parts = re.split(r"(`[^`\n]*`)", text)
     rendered: list[str] = []
     for part in parts:
@@ -914,16 +917,13 @@ def _inline_html(text: str) -> str:
             rendered.append(f"<code>{html.escape(part[1:-1])}</code>")
         else:
             escaped = html.escape(part)
+            escaped = _INTERNAL_ANCHOR_RE.sub(r'<a href="#\2">\1</a>', escaped)
             escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
             rendered.append(escaped)
     return "".join(rendered)
 
 
-def _heading_slug(text: str, seen: dict[str, int]) -> str:
-    base = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
-    cnt = seen.get(base, 0) + 1
-    seen[base] = cnt
-    return base if cnt == 1 else f"{base}-{cnt}"
+from .report_render_common import _heading_slug  # noqa: E402, F401
 
 
 def _strip_code_ticks(text: str) -> str:
