@@ -115,11 +115,17 @@ def _validate_sarif(doc: Any) -> list[str]:
     )
 
 
-def render_sarif(findings: list[dict], context: dict | None = None) -> str:
+def render_sarif(
+    findings: list[dict],
+    context: dict | None = None,
+    *,
+    cfg: C.Config | dict | None = None,
+) -> str:
     """Render findings (and any Appendix B leads) into SARIF 2.1.0 JSON format."""
     return _sarif_mod.render_sarif(
         findings,
         context=context,
+        cfg=cfg,
         validate_fn=_validate_sarif,
     )
 
@@ -156,9 +162,9 @@ def render(
     if fmt_norm in ("markdown", "md"):
         return render_markdown(norm_findings, context=context, cfg=cfg)
     elif fmt_norm == "json":
-        return render_json(norm_findings, context=context, compact=compact_json)
+        return render_json(norm_findings, context=context, compact=compact_json, cfg=cfg)
     elif fmt_norm == "sarif":
-        return render_sarif(norm_findings, context=context)
+        return render_sarif(norm_findings, context=context, cfg=cfg)
     elif fmt_norm == "html":
         return render_html(norm_findings, context=context, cfg=cfg)
     raise ValueError(

@@ -927,7 +927,7 @@ def build_json_report_doc(
             coverage_profile,
             required=None if vm.required_stages is None else list(vm.required_stages),
         )
-    return json.loads(render_json(primary, context=context, compact=compact_json))
+    return json.loads(render_json(primary, context=context, compact=compact_json, cfg=c))
 
 
 # Provenance label appended to SUMMARY.md rows and coverage notes that were

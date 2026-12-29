@@ -269,11 +269,10 @@ discrepancy and fix the right doc — don't silently pick one.
   mirrored in both config surfaces) selects versioned compliance mapping
   catalogs (`pci_dss`, `gdpr`, `soc2`) under `audit/lib/catalog/compliance/`
   with per-rule mappings in `rule_taxonomy.json:rules[*].compliance`
-  (Android/shared rules; `ios_rules` not yet mapped). Currently gates
-  the library helpers (`enabled_compliance_frameworks()`,
-  `compliance_summary()`, `render_compliance_markdown()` in
-  `audit/lib/report_render_common.py`), not yet wired into the default format
-  renderers.
+  (Android/shared rules; `ios_rules` not yet mapped). Wired into the Markdown
+  (and HTML) and JSON renderers via `enabled_compliance_frameworks()`,
+  `compliance_summary()`, and `render_compliance_markdown()` in
+  `audit/lib/report_render_common.py`; omitted when empty.
 - Heuristic CVSS v3.1 & OWASP Mobile Top 10 overlays: `report.cvss_enabled`
   and `report.owasp_top10_enabled` (both default `false`, mirrored in both
   config surfaces) gate additive heuristic CVSS v3.1 base-score estimates
@@ -281,8 +280,10 @@ discrepancy and fix the right doc — don't silently pick one.
   authoritative CVSS scores) and the OWASP Mobile Top 10 (2024) M1–M10 catalog
   overlay (`audit/lib/catalog/owasp_mobile_top10.json`,
   `rule_taxonomy.json:owasp_top10_category`,
-  `audit/lib/report_render_common.py:render_owasp_top10_markdown()`). Currently
-  library helpers only (not yet wired into the default format renderers).
+  `audit/lib/report_render_common.py:render_owasp_top10_markdown()`). Wired
+  into the Markdown (and HTML), JSON, and (for heuristic CVSS) SARIF renderers;
+  heuristic scores never overwrite upstream CVSS and are marked with
+  `cvss_heuristic: true` / `CVSS_HEURISTIC_DISCLAIMER`.
 - Context-aware rule suppression: `scan.suppression` (`enabled`,
   `test_source_patterns`, `placeholder_value_patterns`, `public_key_allowlist`;
   default enabled, mirrored in both config surfaces and included in the scan

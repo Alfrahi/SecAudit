@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 
 from . import common as C
 from . import schema as SC
-from .report_common import _clean_cell, _clean_prose
+from .report_common import _clean_cell, _clean_prose, _is_positive
 
 # Single inline-code delimiter used to wrap cleaned values in report prose.
 _CODE_SPAN = "`"
@@ -195,6 +195,52 @@ def _logo_data_uri(cfg: C.Config | dict | None = None) -> str:
             return f"data:{mime};base64,{encoded}"
     C.warn(f"branding logo must be a PNG or JPEG file, rendering without it: {C.redact(raw)}")
     return ""
+
+
+# --- Opt-in heuristic CVSS v3.1 overlay -----------------------------------
+
+def cvss_enabled(cfg: C.Config | dict | None = None) -> bool:
+    """Return True only when ``report.cvss_enabled`` is strictly ``True``."""
+    rep = C.as_config(cfg).get("report", {})
+    return isinstance(rep, dict) and rep.get("cvss_enabled", False) is True
+
+
+def _resolve_finding_cvss(
+    f: dict,
+    *,
+    use_heuristic: bool = False,
+) -> tuple[float | None, str | None, bool]:
+    """Return ``(score, vector, is_heuristic)`` without mutating *f*."""
+    score, vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    if score is not None:
+        return score, vec, False
+    if not use_heuristic or not isinstance(f, dict) or _is_positive(f):
+        return None, None, False
+    from . import report_score as _RS
+
+    h = _RS.compute_cvss_base(f)
+    if not isinstance(h, dict):
+        return None, None, False
+    h_score = h.get("base_score")
+    h_vec = h.get("vector")
+    if isinstance(h_score, (int, float)) and not isinstance(h_score, bool):
+        return float(h_score), (str(h_vec) if h_vec else None), True
+    return None, None, False
+
+
+def _with_heuristic_cvss(f: dict, *, use_heuristic: bool) -> tuple[dict, bool]:
+    """Return ``(finding_copy_or_orig, heuristic_applied)`` without mutating *f*."""
+    if not use_heuristic or not isinstance(f, dict) or _is_positive(f):
+        return f, False
+    score, vec, is_h = _resolve_finding_cvss(f, use_heuristic=True)
+    if not is_h or score is None:
+        return f, False
+    out = dict(f)
+    out["cvss"] = score
+    if vec:
+        out["cvss_vector"] = vec
+    out["cvss_heuristic"] = True
+    return out, True
 
 
 # --- Opt-in OWASP Mobile Top 10 (M1-M10) overlay --------------------------

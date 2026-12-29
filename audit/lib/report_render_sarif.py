@@ -14,9 +14,9 @@ from typing import Any, Callable
 
 from . import common as C
 from . import remediation_examples as REMEX
-from . import schema as SC
 from .report_common import _is_positive, _sources
-from .report_render_common import redact_finding
+from .report_render_common import _resolve_finding_cvss, cvss_enabled, redact_finding
+from .report_score import CVSS_HEURISTIC_DISCLAIMER
 
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
@@ -176,6 +176,7 @@ def _sarif_rule_metadata(
     platform: str = "",
     cvss_score: float | None = None,
     cvss_vector: str | None = None,
+    cvss_heuristic: bool = False,
 ) -> dict[str, Any]:
     """Build a SARIF reportingDescriptor with helpUri, tags, and MASVS relationship."""
     title = str(f.get("title", rule_id))
@@ -225,6 +226,8 @@ def _sarif_rule_metadata(
         rule_props["cvss"] = cvss_score
     if cvss_vector is not None:
         rule_props["cvss-vector"] = cvss_vector
+    if cvss_heuristic and cvss_score is not None:
+        rule_props["cvss_heuristic"] = True
     rule_entry: dict[str, Any] = {
         "id": rule_id,
         "name": re.sub(r"[^A-Za-z0-9_]+", "_", title).strip("_") or rule_id,
@@ -410,9 +413,12 @@ def render_sarif(
     findings: list[dict],
     context: dict | None = None,
     *,
+    cfg: C.Config | dict | None = None,
     validate_fn: Callable[[Any], list[str]] | None = None,
 ) -> str:
     """Render findings (and any Appendix B leads) into SARIF 2.1.0 JSON format."""
+    use_heuristic_cvss = cvss_enabled(cfg)
+    any_heuristic_cvss = False
     sev_map = {
         "critical": "error",
         "high": "error",
@@ -524,34 +530,44 @@ def render_sarif(
     # reportingDescriptor advertise a weaker level than the results below it.
     # Aggregate over *every* combined result - including the leads and
     # suppressions appended above - then emit each descriptor once.
-    worst_by_rule: dict[str, tuple[str, str, float | None, str | None]] = {}
+    worst_by_rule: dict[str, tuple[str, str, float | None, str | None, bool]] = {}
     for raw_f, _is_lead in combined:
         rid = str(raw_f.get("rule_id") or "UNKNOWN")
         sev = str(raw_f.get("severity", "info")).lower()
         # Same derivation the result entry below uses, so a descriptor can
         # never claim a weaker level than one of its own results.
         level = "note" if _is_positive(raw_f) else sev_map.get(sev, "note")
-        f_cvss, f_vec = SC.resolve_cvss_pair(raw_f.get("cvss"), raw_f.get("cvss_vector"))
+        f_cvss, f_vec, f_cvss_h = _resolve_finding_cvss(
+            raw_f, use_heuristic=use_heuristic_cvss
+        )
         cur = worst_by_rule.get(rid)
         if cur is None:
-            worst_by_rule[rid] = (sev, level, f_cvss, f_vec)
+            worst_by_rule[rid] = (sev, level, f_cvss, f_vec, f_cvss_h)
         else:
-            w_sev, w_lvl, w_cvss, w_vec = cur
+            w_sev, w_lvl, w_cvss, w_vec, w_cvss_h = cur
             sev_rank = C.SEV_ORDER.get(sev, 0)
             w_sev_rank = C.SEV_ORDER.get(w_sev, 0)
             if sev_rank > w_sev_rank:
-                w_sev, w_lvl, w_cvss, w_vec = sev, level, f_cvss, f_vec
+                w_sev, w_lvl, w_cvss, w_vec, w_cvss_h = sev, level, f_cvss, f_vec, f_cvss_h
             elif sev_rank == w_sev_rank:
                 if f_cvss is not None and (w_cvss is None or f_cvss > w_cvss):
-                    w_cvss, w_vec = f_cvss, f_vec
+                    w_cvss, w_vec, w_cvss_h = f_cvss, f_vec, f_cvss_h
                 elif (
                     f_cvss is not None
                     and f_cvss == w_cvss
+                    and not f_cvss_h
+                    and w_cvss_h
+                ):
+                    w_cvss, w_vec, w_cvss_h = f_cvss, f_vec, False
+                elif (
+                    f_cvss is not None
+                    and f_cvss == w_cvss
+                    and f_cvss_h == w_cvss_h
                     and f_vec is not None
                     and (w_vec is None or f_vec < w_vec)
                 ):
-                    w_vec = f_vec
-            worst_by_rule[rid] = (w_sev, w_lvl, w_cvss, w_vec)
+                    w_vec, w_cvss_h = f_vec, f_cvss_h
+            worst_by_rule[rid] = (w_sev, w_lvl, w_cvss, w_vec, w_cvss_h)
 
     for raw_f, is_lead in combined:
         f = redact_finding(raw_f)
@@ -573,8 +589,8 @@ def render_sarif(
         level = "note" if is_pos else sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
-            worst_sev, worst_level, worst_cvss, worst_vec = worst_by_rule.get(
-                rule_id, (sev, level, None, None)
+            worst_sev, worst_level, worst_cvss, worst_vec, worst_cvss_h = worst_by_rule.get(
+                rule_id, (sev, level, None, None, False)
             )
             sarif_rules[rule_id] = _sarif_rule_metadata(
                 f,
@@ -585,6 +601,7 @@ def render_sarif(
                 platform=ctx_platform,
                 cvss_score=worst_cvss,
                 cvss_vector=worst_vec,
+                cvss_heuristic=worst_cvss_h,
             )
 
         locations: list[dict[str, Any]] = []
@@ -743,7 +760,11 @@ def render_sarif(
         rt_urls_prop = [C.redact(str(u)) for u in (f.get("runtime_webview_urls") or []) if str(u).strip()][:5]
         rt_bridges_prop = [C.redact(str(b)) for b in (f.get("runtime_webview_bridges") or []) if str(b).strip()][:5]
 
-        res_cvss, res_cvss_vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+        res_cvss, res_cvss_vec, res_cvss_h = _resolve_finding_cvss(
+            f, use_heuristic=use_heuristic_cvss
+        )
+        if res_cvss_h and res_cvss is not None:
+            any_heuristic_cvss = True
         props: dict[str, Any] = {
             "severity": sev,
             "confidence": conf,
@@ -758,6 +779,8 @@ def render_sarif(
             props["cvss"] = res_cvss
         if res_cvss_vec is not None:
             props["cvss-vector"] = res_cvss_vec
+        if res_cvss_h and res_cvss is not None:
+            props["cvss_heuristic"] = True
         # Optional finding-v1.1 semantics metadata, exposed additively so a
         # SARIF consumer can filter defect/indicator/control/coverage rows
         # exactly like the JSON finding fields.  Exploitability appears only
@@ -887,6 +910,8 @@ def render_sarif(
     # healthy run stays byte-identical to earlier output.
     if health and not health.get("integrity_ok", True):
         run_props["artefact_health"] = health
+    if any_heuristic_cvss:
+        run_props["cvss_disclaimer"] = CVSS_HEURISTIC_DISCLAIMER
 
     run_obj: dict[str, Any] = {
         "tool": {
