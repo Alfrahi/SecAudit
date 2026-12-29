@@ -7,10 +7,20 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from . import common as C
 from . import remediation_examples as REMEX
 from . import schema as SC
-from .report_render_common import _ensure_canonical_v1, redact_finding
-from .report_score import SCORE_LEGEND, posture_grade
+from .report_render_common import (
+    _ensure_canonical_v1,
+    _with_heuristic_cvss,
+    compliance_summary,
+    cvss_enabled,
+    enabled_compliance_frameworks,
+    owasp_top10_enabled,
+    owasp_top10_summary,
+    redact_finding,
+)
+from .report_score import CVSS_HEURISTIC_DISCLAIMER, SCORE_LEGEND, posture_grade
 
 _MARKDOWN_CONTEXT_KEYS = frozenset({
     "sev_table",
@@ -38,6 +48,9 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
     "sbom_section",
     "analyst_review_section",
     "appendix_b",
+    "owasp_top10_section",
+    "compliance_section",
+    "cvss_disclaimer",
 })
 
 _NON_METADATA_CONTEXT_KEYS = frozenset({
@@ -105,9 +118,21 @@ def render_json(
     context: dict | None = None,
     *,
     compact: bool = False,
+    cfg: C.Config | dict | None = None,
 ) -> str:
     """Render findings and metadata into machine-readable JSON format."""
     raw_ctx = context or {}
+    use_heuristic_cvss = cvss_enabled(cfg)
+    any_heuristic_cvss = False
+
+    def _emit_finding(raw_f: dict) -> dict:
+        nonlocal any_heuristic_cvss
+        norm_f = _ensure_canonical_v1(raw_f)
+        norm_f, applied = _with_heuristic_cvss(norm_f, use_heuristic=use_heuristic_cvss)
+        if applied:
+            any_heuristic_cvss = True
+        return redact_finding(norm_f)
+
     excluded = _NON_METADATA_CONTEXT_KEYS | (_MARKDOWN_CONTEXT_KEYS if compact else frozenset())
     ctx = {
         k: v for k, v in raw_ctx.items()
@@ -132,7 +157,7 @@ def render_json(
     if "score_legend" not in ctx and has_score_basis:
         ctx["score_legend"] = SCORE_LEGEND
     redacted_ctx = redact_finding(ctx)
-    redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
+    redacted_findings = [_emit_finding(f) for f in findings]
     doc: dict[str, Any] = {
         "schema_version": SC.SCHEMA_VERSION,
         **({"compact": True} if compact else {}),
@@ -141,12 +166,12 @@ def render_json(
     }
     if compact:
         doc["suppressed"] = [
-            redact_finding(_ensure_canonical_v1(f))
+            _emit_finding(f)
             for f in (raw_ctx.get("suppressed_findings") or [])
             if isinstance(f, dict)
         ]
         doc["leads"] = [
-            redact_finding(_ensure_canonical_v1(f))
+            _emit_finding(f)
             for f in (raw_ctx.get("potential_leads") or [])
             if isinstance(f, dict)
         ]
@@ -158,9 +183,9 @@ def render_json(
         doc["coverage"] = redact_finding(cov_data)
     else:
         if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
-            doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
+            doc["suppressed"] = [_emit_finding(f) for f in raw_ctx["suppressed_findings"]]
         if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
-            doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
+            doc["leads"] = [_emit_finding(f) for f in raw_ctx["potential_leads"]]
         # Unconditional in both modes (mirrors the compact branch) so the
         # lead-count contract does not depend on the caller's context shape.
         doc["leads_folded_count"] = int(raw_ctx.get("folded_lead_count") or 0)
@@ -174,12 +199,12 @@ def render_json(
         if isinstance(f, dict)
     ]
     doc["sdk_findings"] = [
-        redact_finding(_ensure_canonical_v1(f))
+        _emit_finding(f)
         for f in (raw_ctx.get("sdk_findings_list") or [])
         if isinstance(f, dict)
     ]
     doc["refuted_findings"] = [
-        redact_finding(_ensure_canonical_v1(f))
+        _emit_finding(f)
         for f in (raw_ctx.get("refuted_findings_list") or [])
         if isinstance(f, dict)
     ]
@@ -212,6 +237,19 @@ def render_json(
     )
     if examples:
         doc["remediation_examples"] = redact_finding(examples)
+    # Opt-in OWASP Mobile Top 10 (2024), compliance framework mappings, and
+    # heuristic CVSS disclaimer: omitted entirely when disabled so default
+    # payloads stay byte-identical.
+    if owasp_top10_enabled(cfg):
+        doc["owasp_top10"] = C.redact_data(owasp_top10_summary(findings))
+    comp_fws = enabled_compliance_frameworks(cfg)
+    if comp_fws:
+        doc["compliance"] = {
+            fw: redact_finding(compliance_summary(findings, fw))
+            for fw in comp_fws
+        }
+    if any_heuristic_cvss:
+        doc["cvss_disclaimer"] = CVSS_HEURISTIC_DISCLAIMER
     if compact:
         return json.dumps(doc, separators=(",", ":"), default=str)
     return json.dumps(doc, indent=2, default=str)

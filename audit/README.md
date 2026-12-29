@@ -873,10 +873,10 @@ machine-specific absolute paths.
     "bundle_max_artefact_bytes": 67108864, // per-artefact evidence-bundle cap (oversized artefacts are skipped and named)
     "deterministic": false,           // opt-in: pin the report's own timestamps (SOURCE_DATE_EPOCH / source_date_epoch)
     "source_date_epoch": 0,           // pinned UTC POSIX timestamp for deterministic mode; 0 = unset
-    "cvss_enabled": false,            // opt-in heuristic CVSS v3.1 base-score helper flag (not authoritative CVSS; library helper only)
-    "owasp_top10_enabled": false,     // opt-in OWASP Mobile Top 10 (M1-M10) overlay helper flag (library helper only)
+    "cvss_enabled": false,            // opt-in heuristic CVSS v3.1 base-score fallback (not authoritative CVSS; marked heuristic, never overwrites upstream CVSS)
+    "owasp_top10_enabled": false,     // opt-in OWASP Mobile Top 10 (M1-M10) overlay in Markdown/HTML and JSON reports
     "verification_enabled": false,    // opt-in manual verification sidecar merge (work/<slug>/verification.json)
-    "compliance_frameworks": [],      // opt-in compliance overlay helper flag: pci_dss, gdpr, soc2 (library helper only)
+    "compliance_frameworks": [],      // opt-in compliance overlay tables in Markdown/HTML and JSON reports: pci_dss, gdpr, soc2
     "branding": {                     // opt-in assessor branding; every field empty = a neutral, client-safe report
       "organization_name": "",        // byline ("Prepared by:") in the MD/HTML/PDF header
       "footer_text": "",              // footer at the end of MD/HTML/PDF

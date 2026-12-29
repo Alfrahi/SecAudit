@@ -30,9 +30,19 @@ from .report_render_common import (
     _REMEX_SECURE_LABEL,
     _prose_code,
     _branding_fields,
+    _resolve_finding_cvss,
+    cvss_enabled,
     redact_finding,
+    render_compliance_markdown,
+    render_owasp_top10_markdown,
 )
-from .report_score import SCORE_LEGEND, _sdk_findings_cap, _thirdparty_weight, posture_grade
+from .report_score import (
+    CVSS_HEURISTIC_DISCLAIMER,
+    SCORE_LEGEND,
+    _sdk_findings_cap,
+    _thirdparty_weight,
+    posture_grade,
+)
 
 TEMPLATE = """# Security Assessment Report — {pkg}
 
@@ -70,14 +80,14 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
 the app (for example `CertificatePinner` or encrypted DataStore in use)._
-
+{owasp_top10_section}{compliance_section}
 ## 3. Positive controls / public configuration
 
 {positives}
 
 ## 4. Findings
 
-{findings}
+{cvss_disclaimer}{findings}
 {third_party}
 {reachability_summary}{endpoint_section}
 ## 5. Methodology
@@ -140,14 +150,14 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
 the app (for example encrypted Mach-O binary or biometric Keychain ACLs in use)._
-
+{owasp_top10_section}{compliance_section}
 ## 3. Positive controls / public configuration
 
 {positives}
 
 ## 4. Findings
 
-{findings}
+{cvss_disclaimer}{findings}
 {third_party}
 {reachability_summary}{endpoint_section}
 ## 5. Methodology
@@ -749,7 +759,7 @@ def _exec_priority_sort_key(f: dict) -> tuple:
     )
 
 
-def _exec_priority_item(f: dict) -> str:
+def _exec_priority_item(f: dict, *, use_heuristic_cvss: bool = False) -> str:
     """One priority-action bullet for the executive summary.
 
     A single Markdown list item by contract: the HTML converter folds
@@ -761,10 +771,11 @@ def _exec_priority_item(f: dict) -> str:
     sev = str(f.get("severity", "info"))
     sev_label = C.SEV_LABEL.get(sev, sev)
     conf = str(f.get("confidence", "potential"))
-    cvss, vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    cvss, vec, is_h = _resolve_finding_cvss(f, use_heuristic=use_heuristic_cvss)
     bits = [f"{sev_label} severity", f"{_clean_prose(conf)} confidence"]
     if cvss is not None:
-        bits.append(f"CVSS {cvss:.1f}" + (f" (`{_prose_code(vec)}`)" if vec else ""))
+        h_tag = " heuristic" if is_h else ""
+        bits.append(f"CVSS {cvss:.1f}{h_tag}" + (f" (`{_prose_code(vec)}`)" if vec else ""))
     rid = _prose_code(f.get("rule_id"))
     title = _clean_cell(f.get("title"))
     if title in ("n/a", ""):
@@ -920,11 +931,12 @@ def executive_summary(
         if C.SEV_ORDER.get(str(f.get("severity", "info")), 0) > C.SEV_ORDER["info"]
     ]
     ranked = sorted(actionable, key=_exec_priority_sort_key)
+    use_h_cvss = cvss_enabled(cfg)
     if ranked:
         shown = ranked[:max(1, int(max_priority_items))]
         lines.append("**Priority actions:**")
         lines.append("")
-        lines.extend(_exec_priority_item(f) for f in shown)
+        lines.extend(_exec_priority_item(f, use_heuristic_cvss=use_h_cvss) for f in shown)
         if len(primary) > len(shown):
             lines.append("")
             lines.append(f"_{len(primary) - len(shown)} further finding(s) are itemised in §4._")
@@ -1305,9 +1317,10 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         longest_run = max((len(m.group(0)) for m in re.finditer(r"`+", snip)), default=0)
         fence = "`" * max(3, longest_run + 1)
         snip = f"\n{fence}text\n{snip}\n{fence}"
-    cvss_val, cvss_vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    cvss_val, cvss_vec, is_h_cvss = _resolve_finding_cvss(f, use_heuristic=cvss_enabled(cfg))
     if cvss_val is not None:
-        cve = f" (CVSS {cvss_val:.1f}, `{_prose_code(cvss_vec)}`)" if cvss_vec else f" (CVSS {cvss_val:.1f})"
+        h_tag = " heuristic" if is_h_cvss else ""
+        cve = f" (CVSS {cvss_val:.1f}{h_tag}, `{_prose_code(cvss_vec)}`)" if cvss_vec else f" (CVSS {cvss_val:.1f}{h_tag})"
     else:
         cve = ""
     cap = _evidence_locations_cap(cfg=cfg)
@@ -1554,6 +1567,9 @@ class _SafeDict(dict):
         "executive_summary",
         "branding_header",
         "branding_footer",
+        "owasp_top10_section",
+        "compliance_section",
+        "cvss_disclaimer",
     })
 
     def __missing__(self, key: str) -> str:
@@ -1581,7 +1597,20 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "coverage",
     "score_explanation",
     "executive_summary",
+    "owasp_top10_section",
+    "compliance_section",
+    "cvss_disclaimer",
 })
+
+
+def _any_heuristic_cvss(findings: list[dict], cfg: C.Config | dict | None = None) -> bool:
+    if not cvss_enabled(cfg):
+        return False
+    return any(
+        isinstance(f, dict)
+        and _resolve_finding_cvss(f, use_heuristic=True)[2]
+        for f in findings
+    )
 
 
 def render_markdown(findings: list[dict], context: dict | None = None,
@@ -1611,9 +1640,37 @@ def render_markdown(findings: list[dict], context: dict | None = None,
         # a run's configuration did not ask for.  Unset fields render nothing.
         safe_ctx["branding_header"] = _branding_header(cfg)
         safe_ctx["branding_footer"] = _branding_footer(cfg)
+        # Opt-in report overlays (OWASP Top 10, compliance mappings, and the
+        # heuristic CVSS disclaimer): empty strings when disabled so default
+        # renders stay byte-identical.
+        if "owasp_top10_section" not in safe_ctx:
+            safe_ctx["owasp_top10_section"] = render_owasp_top10_markdown(findings, cfg=cfg)
+        if "compliance_section" not in safe_ctx:
+            safe_ctx["compliance_section"] = render_compliance_markdown(findings, cfg=cfg)
+        if "cvss_disclaimer" not in safe_ctx:
+            leads_raw = context.get("potential_leads")
+            leads_list = leads_raw if isinstance(leads_raw, list) else []
+            sdk_raw = context.get("sdk_findings_list")
+            sdk_list = sdk_raw if isinstance(sdk_raw, list) else []
+            if (
+                _any_heuristic_cvss(findings, cfg=cfg)
+                or _any_heuristic_cvss(leads_list, cfg=cfg)
+                or _any_heuristic_cvss(sdk_list, cfg=cfg)
+            ):
+                safe_ctx["cvss_disclaimer"] = f"_{CVSS_HEURISTIC_DISCLAIMER}_\n\n"
+            else:
+                safe_ctx["cvss_disclaimer"] = ""
         tmpl = IOS_TEMPLATE if str(safe_ctx.get("platform") or "").strip().lower() == "ios" else TEMPLATE
         return tmpl.format_map(_SafeDict(safe_ctx))
     lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]
+    if _any_heuristic_cvss(findings, cfg=cfg):
+        lines.extend([f"_{CVSS_HEURISTIC_DISCLAIMER}_", ""])
+    owasp_md = render_owasp_top10_markdown(findings, cfg=cfg)
+    if owasp_md:
+        lines.append(owasp_md)
+    comp_md = render_compliance_markdown(findings, cfg=cfg)
+    if comp_md:
+        lines.append(comp_md)
     for i, f in enumerate(findings, 1):
         lines.append(_block(f, i, cfg=cfg))
     return "\n".join(lines)
