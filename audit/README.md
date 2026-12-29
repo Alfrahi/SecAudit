@@ -3965,6 +3965,7 @@ sha256}]`). The manifest format is unchanged by the additions below.
 ## Accepted risks (baseline)
 
 `audit/baseline.json` (schema v2) records risks the client formally accepted.
+Manage entries with `./sec-audit suppress {add,remove,list,validate}` or edit the JSON directly.
 A matched finding is removed from the risk score and the severity tables but is
 still listed — with its scope, expiry, and sign-off — in Section 7 of the
 report, so nothing is hidden:
@@ -4587,7 +4588,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3662 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3669 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

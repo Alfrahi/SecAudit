@@ -565,3 +565,152 @@ def migrate_baseline(
         result["_example"] = data["_example"]
     result["suppressions"] = out_entries
     return result
+
+
+def _load_baseline_document(path: Path) -> dict[str, Any]:
+    """Load an existing baseline JSON document strictly, refusing symlinks or corrupt JSON."""
+    p = Path(path)
+    if p.is_symlink():
+        raise ValueError(f"refusing to read symlinked baseline file: {p}")
+    if not p.exists():
+        return {"version": 2, "suppressions": []}
+    if not p.is_file():
+        raise ValueError(f"baseline path is not a regular file: {p}")
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"cannot read baseline file {p}: {type(exc).__name__}") from exc
+    if not isinstance(doc, dict):
+        raise ValueError(f"baseline root must be a JSON object: {p}")
+    entries = doc.get("suppressions")
+    if entries is None:
+        doc["suppressions"] = []
+    elif not isinstance(entries, list):
+        raise ValueError(f"baseline 'suppressions' must be a JSON array: {p}")
+    return doc
+
+
+def list_suppressions(path: Path | None = None) -> list[dict[str, Any]]:
+    """Return all suppression entries from *path* (default: ``audit/baseline.json``)."""
+    target = Path(path) if path is not None else C.baseline_path()
+    doc = _load_baseline_document(target)
+    return [dict(e) for e in doc["suppressions"] if isinstance(e, dict)]
+
+
+def add_suppression(
+    path: Path | None = None,
+    *,
+    rule_id: str = "",
+    reason: str = "",
+    package: str = "",
+    finding_id: str = "",
+    entity: str = "",
+    by: str = "",
+    expires: str = "",
+    date: str = "",
+) -> dict[str, Any]:
+    """Validate and append one suppression entry to *path* atomically."""
+    target = Path(path) if path is not None else C.baseline_path()
+    doc = _load_baseline_document(target)
+    entry: dict[str, Any] = {}
+    fid = str(finding_id or "").strip()
+    rid = str(rule_id or "").strip()
+    pkg = str(package or "").strip()
+    ent = str(entity or "").strip()
+    rsn = str(reason or "").strip()
+    who = str(by or "").strip()
+    exp = str(expires or "").strip()
+    dt = str(date or "").strip() or datetime.date.today().isoformat()
+    if fid:
+        entry["finding_id"] = fid
+    if rid:
+        entry["rule_id"] = rid
+    if ent:
+        entry["entity"] = ent
+    if pkg:
+        entry["package"] = pkg
+    if exp:
+        entry["expires"] = exp
+    entry["reason"] = rsn
+    if who:
+        entry["by"] = who
+    entry["date"] = dt
+    errors = C.validate_suppression_entry(entry, known_rules=_known_rule_ids())
+    if errors:
+        raise ValueError("; ".join(errors))
+    suppressions = doc.setdefault("suppressions", [])
+    for existing in suppressions:
+        if not isinstance(existing, dict):
+            continue
+        raw_ex_ent = existing.get("entity")
+        ex_ent = (
+            str(raw_ex_ent.get("id") or "").strip()
+            if isinstance(raw_ex_ent, dict)
+            else str(raw_ex_ent or "").strip()
+        )
+        if (
+            str(existing.get("finding_id") or "").strip() == fid
+            and str(existing.get("rule_id") or "").strip().lower() == rid.lower()
+            and str(existing.get("package") or "").strip() == pkg
+            and ex_ent == ent
+        ):
+            raise ValueError("matching suppression entry already exists")
+    suppressions.append(entry)
+    doc.setdefault("version", 2)
+    C.write_json(target, doc)
+    return entry
+
+
+def remove_suppression(
+    path: Path | None = None,
+    *,
+    rule_id: str = "",
+    package: str | None = None,
+    finding_id: str = "",
+) -> int:
+    """Remove matching suppression entries from *path* and return the removed count."""
+    target = Path(path) if path is not None else C.baseline_path()
+    fid = str(finding_id or "").strip()
+    rid = str(rule_id or "").strip().lower()
+    if not fid and not rid:
+        raise ValueError("remove requires --rule-id or --finding-id")
+    doc = _load_baseline_document(target)
+    kept: list[Any] = []
+    removed = 0
+    for existing in doc["suppressions"]:
+        if not isinstance(existing, dict):
+            kept.append(existing)
+            continue
+        match = True
+        if fid:
+            match = str(existing.get("finding_id") or "").strip() == fid
+        if match and rid:
+            match = str(existing.get("rule_id") or "").strip().lower() == rid
+        if match and package is not None:
+            match = str(existing.get("package") or "").strip() == str(package).strip()
+        if match:
+            removed += 1
+        else:
+            kept.append(existing)
+    if removed:
+        doc["suppressions"] = kept
+        C.write_json(target, doc)
+    return removed
+
+
+def validate_baseline_file(path: Path | None = None, *, must_exist: bool = False) -> list[str]:
+    """Validate a baseline JSON file strictly and return all warnings/errors."""
+    target = Path(path) if path is not None else C.baseline_path()
+    if must_exist and not target.exists() and not target.is_symlink():
+        raise ValueError(f"baseline file not found: {target}")
+    doc = _load_baseline_document(target)
+    warnings = C.validate_baseline_data(doc, known_rules=_known_rule_ids())
+    for idx, entry in enumerate(doc["suppressions"]):
+        if not isinstance(entry, dict):
+            continue
+        if not str(entry.get("reason") or "").strip():
+            warnings.append(f"baseline entry [{idx}] missing required non-empty 'reason'")
+        raw_date = entry.get("date")
+        if raw_date is not None and str(raw_date).strip() != "" and C.parse_iso_date(raw_date) is None:
+            warnings.append(f"baseline entry [{idx}] invalid date '{raw_date}'; expected YYYY-MM-DD")
+    return warnings

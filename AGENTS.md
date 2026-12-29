@@ -61,6 +61,7 @@ discrepancy and fix the right doc — don't silently pick one.
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy] [--proxy-engine zap|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]`,
   `patch-gadget [--apk X] --gadget-so SO [--arch ARCH] [--host HOST] [--port N] [--on-load wait|resume] [--no-inject-smali]`,
   `verify --apk X --finding-id ID --state {verified,refuted,needs-review} [--exploitability {proven,likely,unknown,not-applicable}] [--reason TEXT] [--by NAME] [--entity TEXT] [--rule-id ID]`,
+  `suppress {add,remove,list,validate} [--file PATH] ...`,
   `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
   `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
   Every stage also accepts the global `--config/--work-dir/--reports-dir` and
@@ -119,7 +120,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3662 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3669 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted

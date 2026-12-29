@@ -20,6 +20,7 @@ Usage:
   ./sec-audit zap export [--out DIR] [--apk X]   # export passive alerts
   ./sec-audit patch-gadget --apk X --gadget-so SO   # re-sign an APK with Frida-Gadget
   ./sec-audit verify    --apk X --finding-id ID --state S  # record manual verification
+  ./sec-audit suppress  {add,remove,list,validate}  # manage baseline.json suppressions
   ./sec-audit report    [--apk X] [--fail-on SEV]   # render reports
   ./sec-audit clean     [--apk X] [--yes]   # drop intermediate work/ artefacts
   ./sec-audit completion {bash,zsh,fish}    # emit a static shell completion script
@@ -349,6 +350,27 @@ def build_parser() -> argparse.ArgumentParser:
     ver.add_argument("--by", dest="verified_by", default="", help="reviewer identifier")
     ver.add_argument("--entity", default="", help="optional entity fallback key for relocated findings")
     ver.add_argument("--rule-id", default="", help="optional rule_id fallback key for relocated findings")
+    sup = add("suppress", "manage accepted-risk suppressions in baseline.json")
+    sup_sub = sup.add_subparsers(dest="suppress_action", required=True, metavar="{add,remove,list,validate}")
+    sup_add = sup_sub.add_parser("add", help="add a validated suppression entry", parents=[common_p_sub])
+    sup_add.add_argument("--file", default=None, help="baseline JSON path (default: audit/baseline.json)")
+    sup_add.add_argument("--rule-id", default="", help="canonical rule ID")
+    sup_add.add_argument("--finding-id", default="", help="instance finding_id (recommended)")
+    sup_add.add_argument("--entity", default="", help="optional entity identifier")
+    sup_add.add_argument("--package", default="", help="optional package scope")
+    sup_add.add_argument("--reason", required=True, help="justification for accepting the risk")
+    sup_add.add_argument("--by", dest="suppressed_by", default="", help="approver identifier")
+    sup_add.add_argument("--expires", default="", help="optional review expiry date (YYYY-MM-DD)")
+    sup_add.add_argument("--date", default="", help="entry date (YYYY-MM-DD; default: today)")
+    sup_rm = sup_sub.add_parser("remove", help="remove matching suppression entries", parents=[common_p_sub])
+    sup_rm.add_argument("--file", default=None, help="baseline JSON path (default: audit/baseline.json)")
+    sup_rm.add_argument("--rule-id", default="", help="canonical rule ID to remove")
+    sup_rm.add_argument("--finding-id", default="", help="instance finding_id to remove")
+    sup_rm.add_argument("--package", default=None, help="optional package scope filter")
+    sup_ls = sup_sub.add_parser("list", help="list all suppression entries", parents=[common_p_sub])
+    sup_ls.add_argument("--file", default=None, help="baseline JSON path (default: audit/baseline.json)")
+    sup_val = sup_sub.add_parser("validate", help="validate baseline.json entries", parents=[common_p_sub])
+    sup_val.add_argument("--file", default=None, help="baseline JSON path (default: audit/baseline.json)")
     cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
     cl.add_argument("--yes", "-y", action="store_true",
                     help="skip the confirmation prompt")
@@ -2072,6 +2094,68 @@ def _run_verify(args: argparse.Namespace, cfg: C.Config | dict) -> int:
     return 0
 
 
+def _run_suppress(args: argparse.Namespace) -> int:
+    """Dispatch ``sec-audit suppress {add,remove,list,validate}``."""
+    from lib import report_baseline as RB
+
+    action = getattr(args, "suppress_action", "")
+    file_arg = getattr(args, "file", None)
+    target = Path(file_arg) if file_arg else C.baseline_path()
+    try:
+        if action == "add":
+            entry = RB.add_suppression(
+                target,
+                rule_id=str(getattr(args, "rule_id", "") or ""),
+                reason=str(getattr(args, "reason", "") or ""),
+                package=str(getattr(args, "package", "") or ""),
+                finding_id=str(getattr(args, "finding_id", "") or ""),
+                entity=str(getattr(args, "entity", "") or ""),
+                by=str(getattr(args, "suppressed_by", "") or ""),
+                expires=str(getattr(args, "expires", "") or ""),
+                date=str(getattr(args, "date", "") or ""),
+            )
+            label = entry.get("finding_id") or entry.get("rule_id")
+            C.ok(f"added suppression '{label}' to {target}")
+            return 0
+        if action == "remove":
+            removed = RB.remove_suppression(
+                target,
+                rule_id=str(getattr(args, "rule_id", "") or ""),
+                package=getattr(args, "package", None),
+                finding_id=str(getattr(args, "finding_id", "") or ""),
+            )
+            if removed == 0:
+                C.warn(f"no matching suppression entries removed from {target}")
+                return 1
+            C.ok(f"removed {removed} suppression entry(ies) from {target}")
+            return 0
+        if action == "list":
+            entries = RB.list_suppressions(target)
+            if not entries:
+                print(f"No suppression entries in {target}")
+                return 0
+            for idx, e in enumerate(entries, 1):
+                scope = e.get("finding_id") or e.get("rule_id") or "?"
+                pkg = f" [{e['package']}]" if e.get("package") else ""
+                exp = f" (expires {e['expires']})" if e.get("expires") else ""
+                reason = e.get("reason") or ""
+                print(f"{idx}. {scope}{pkg}{exp}: {reason}")
+            return 0
+        if action == "validate":
+            issues = RB.validate_baseline_file(target, must_exist=bool(file_arg))
+            if issues:
+                for msg in issues:
+                    print(f"[WARN] {msg}")
+                return 1
+            C.ok(f"baseline OK: {target}")
+            return 0
+        C.err(f"unknown suppress action: {action}")
+        return 2
+    except ValueError as exc:
+        C.err(f"suppress: {exc}")
+        return 2
+
+
 def main(argv=None) -> int:
     C.configure_tmp_dir()
     args = build_parser().parse_args(argv)
@@ -2152,11 +2236,13 @@ def _main_impl(args) -> int:
         apks = []
     elif args.cmd == "setup":
         apks = []
+    elif args.cmd == "suppress":
+        apks = []
     elif args.cmd == "plugins" and getattr(args, "list", False):
         apks = []
 
     if (
-        args.cmd not in ("preflight", "setup", "verify", "zap", "clean", "start", "patch-gadget")
+        args.cmd not in ("preflight", "setup", "verify", "suppress", "zap", "clean", "start", "patch-gadget")
         and not (args.cmd == "plugins" and getattr(args, "list", False))
         and not (args.cmd == "dynamic" and getattr(args, "pkg", None))
         and not apks
@@ -2182,6 +2268,9 @@ def _main_impl(args) -> int:
 
     if args.cmd == "verify":
         return _run_verify(args, cfg=cfg)
+
+    if args.cmd == "suppress":
+        return _run_suppress(args)
 
     if service:
         if service == "zap":

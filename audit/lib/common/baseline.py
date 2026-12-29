@@ -198,3 +198,34 @@ def validate_baseline_data(
 
     warnings.extend(check_rule_id_typos(valid_entries, known_rules))
     return warnings
+
+
+def validate_suppression_entry(
+    entry: object,
+    *,
+    known_rules: set[str] | frozenset[str] | None = None,
+) -> list[str]:
+    """Validate a single baseline suppression entry and return error strings.
+
+    Requires a JSON object with ``finding_id`` or ``rule_id``, a non-empty
+    ``reason``, valid ISO dates for ``date`` and ``expires`` when provided,
+    and checks ``rule_id`` against ``known_rules`` when supplied.
+    """
+    errors: list[str] = []
+    if not isinstance(entry, dict):
+        return [f"baseline entry must be an object, got {type(entry).__name__}"]
+    fid = str(entry.get("finding_id") or "").strip()
+    rid = str(entry.get("rule_id") or "").strip()
+    if not fid and not rid:
+        errors.append("baseline entry must specify 'finding_id' or 'rule_id'")
+    reason = str(entry.get("reason") or "").strip()
+    if not reason:
+        errors.append("baseline entry requires a non-empty 'reason'")
+    for date_key in ("date", "expires"):
+        raw_d = entry.get(date_key)
+        if raw_d is not None and str(raw_d).strip() != "":
+            if parse_iso_date(raw_d) is None:
+                errors.append(f"baseline entry invalid {date_key} date '{raw_d}'; expected YYYY-MM-DD")
+    if rid and known_rules:
+        errors.extend(check_rule_id_typos([entry], known_rules))
+    return errors

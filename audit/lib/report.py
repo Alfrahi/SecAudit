@@ -58,9 +58,13 @@ from .report_baseline import (
     _entity_matches_entry,
     _entry_label,
     _expired_baseline_entries,
+    add_suppression,
     apply_baseline,
+    list_suppressions,
     load_baseline,
     migrate_baseline,
+    remove_suppression,
+    validate_baseline_file,
 )
 from .report_arbitrate import (
     NO_CONFIRM_ON_INFO_RULES,
@@ -1542,6 +1546,7 @@ __all__ = [
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
+    "add_suppression", "list_suppressions", "remove_suppression", "validate_baseline_file",
     "load_findings_with_diagnostics",
     "load_endpoint_evidence",
     "build_history_doc",

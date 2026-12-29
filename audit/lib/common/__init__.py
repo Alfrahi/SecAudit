@@ -59,6 +59,7 @@ from .baseline import (
     check_rule_id_typos,
     parse_iso_date,
     validate_baseline_data,
+    validate_suppression_entry,
 )
 from .cache import (
     _atomic_write_json,
@@ -253,7 +254,7 @@ __all__ = [
     "touch_cache_entry", "evict_cache_lru", "clear_cache",
     # baseline
     "baseline_path", "parse_iso_date", "check_rule_id_typos",
-    "validate_baseline_data", "PLUGIN_RULE_ID_PREFIXES",
+    "validate_baseline_data", "validate_suppression_entry", "PLUGIN_RULE_ID_PREFIXES",
     "DYNAMIC_PLUGIN_RULE_ID_PREFIXES", "DYNAMIC_PLUGIN_ID_SHAPES",
     # misc
     "SEV_ORDER", "CONF_ORDER", "SEV_LABEL", "max_sev", "finding_sort_key", "evidence_locations_cap",
