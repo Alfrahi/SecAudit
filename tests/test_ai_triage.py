@@ -1035,8 +1035,8 @@ class TestResponseSecretCanaries(unittest.TestCase):
         self.assertIn("[REDACTED]", rec["hypothesis"])
 
     def test_secret_on_the_citation_line_never_renders(self):
-        # Even a hostile citation line carrying a secret is stripped from the
-        # prose before rendering; the identifiers themselves still validate.
+        # A hostile citation line carrying a secret is rejected as unexpected
+        # content and stripped before rendering so the secret never appears.
         with exec_tempdir() as td:
             bin_path = Path(td) / "stub"
             line = _citation_line() + f" token={MULTIWORD_SECRET}"
@@ -1182,3 +1182,46 @@ class TestNoAuthority(unittest.TestCase):
             return doc
 
         self.assertEqual(_strip(on), _strip(off))
+
+
+class TestAiGraduationHardening(unittest.TestCase):
+    """Strict citation-line validation and boolean-gate hardening."""
+
+    def test_non_bool_truthy_values_do_not_enable_gates(self):
+        with mock.patch.dict(
+            os.environ,
+            {AI.EXPERIMENTAL_ENV: "1", AI.REMOTE_ENV: "1"},
+            clear=False,
+        ):
+            for bad in (1, ["yes"], {"enabled": True}, 0.5):
+                self.assertFalse(AI.is_enabled({"ai": {"enabled": bad}}))
+                self.assertFalse(
+                    AI.allow_remote({"plugins": {"ai": {"allow_remote": bad}}})
+                )
+
+    def test_strict_citation_rejects_trailing_unexpected_tokens(self):
+        lead = _lead()
+        fid = lead["finding_id"]
+        evref = AI.evidence_ref(lead)
+        answer = f"Check log level first.\nCitation: finding={fid} evidence={evref} extra=deadbeef01234567"
+        prose, reason = AI._cited_answer(answer, fid, evref)
+        self.assertIsNone(prose)
+        self.assertIn("unexpected content", reason)
+
+    def test_strict_citation_accepts_reversed_order_and_trailing_period(self):
+        lead = _lead()
+        fid = lead["finding_id"]
+        evref = AI.evidence_ref(lead)
+        for line in (
+            f"Citation: evidence={evref}, finding={fid}.",
+            f"Citation: finding={fid},evidence={evref}",
+            f"Citation: finding={fid};evidence={evref}",
+            f"Citation: evidence={evref},finding={fid}",
+        ):
+            prose, reason = AI._cited_answer(f"Check log level first.\n{line}", fid, evref)
+            self.assertEqual(prose, "Check log level first.", line)
+            self.assertEqual(reason, "", line)
+        bad_nl = f"Check log level first.\nCitation: finding={fid} evidence={evref}\n"
+        self.assertEqual(AI._cited_answer(bad_nl, fid, evref)[0], "Check log level first.")
+        # Direct regex check: trailing newline must not match \Z.
+        self.assertIsNone(AI._CITATION_STRICT_LINE_RE.match(f"finding={fid} evidence={evref}\n"))

@@ -1,4 +1,4 @@
-"""Optional AI triage assistance for analyst leads (experimental, opt-in).
+"""Optional AI triage assistance for analyst leads (opt-in, non-authoritative).
 
 The module generates *hypotheses* about potential findings so an analyst can
 prioritise manual review.  It never changes what a finding is: AI output is
@@ -85,10 +85,17 @@ _PROMPT_INSTRUCTIONS = (
     "any other identifier, and never an invented one."
 )
 
-# The citation contract: the model must repeat the lead's own identifiers.
+# The citation contract: the model must repeat the lead's own identifiers
+# with no extra tokens or invented references on the citation line.
 _CITATION_LINE_RE = re.compile(r"(?i)(?<![A-Za-z0-9_])citation\s*:\s*([^\n]+)")
 _CITATED_FINDING_RE = re.compile(r"(?i)\bfinding\s*[=:]\s*([0-9a-fA-F]{8,64})(?![0-9A-Za-z_-])")
 _CITATED_EVIDENCE_RE = re.compile(r"(?i)\bevidence\s*[=:]\s*([0-9a-fA-F]{8,64})(?![0-9A-Za-z_-])")
+_CITATION_STRICT_LINE_RE = re.compile(
+    r"(?i)^[ \t]*(?:"
+    r"finding[ \t]*[=:][ \t]*[0-9a-fA-F]{8,64}(?:[ \t]*[,;][ \t]*|[ \t]+)evidence[ \t]*[=:][ \t]*[0-9a-fA-F]{8,64}"
+    r"|evidence[ \t]*[=:][ \t]*[0-9a-fA-F]{8,64}(?:[ \t]*[,;][ \t]*|[ \t]+)finding[ \t]*[=:][ \t]*[0-9a-fA-F]{8,64}"
+    r")[ \t]*[.;]?[ \t]*\Z"
+)
 
 
 def _section(cfg: C.Config | dict | None = None) -> dict[str, Any]:
@@ -103,7 +110,7 @@ def is_enabled(cfg: C.Config | dict | None = None) -> bool:
     if isinstance(val, str):
         enabled = val.strip().lower() in ("1", "true", "yes", "on")
     else:
-        enabled = bool(val)
+        enabled = val is True
     if not enabled:
         return False
     return os.environ.get(EXPERIMENTAL_ENV, "").strip() == "1"
@@ -115,7 +122,7 @@ def allow_remote(cfg: C.Config | dict | None = None) -> bool:
     if isinstance(val, str):
         cfg_ok = val.strip().lower() in ("1", "true", "yes", "on")
     else:
-        cfg_ok = bool(val)
+        cfg_ok = val is True
     if not cfg_ok:
         return False
     return os.environ.get(REMOTE_ENV, "").strip() == "1"
@@ -487,6 +494,9 @@ def _cited_answer(answer: str, fid: str, evref: str) -> tuple[str | None, str]:
     if len(evidence_matches) != 1 or evidence_matches[0].lower() != evref:
         return None, ("model answer did not cite the lead's evidence reference; "
                       "unsupported claims are discarded")
+    if not _CITATION_STRICT_LINE_RE.match(cited_line):
+        return None, ("model answer carried unexpected content on its citation line; "
+                      "unsupported claims are discarded")
     # Every citation line is contract scaffolding, not prose: strip them all
     # so a restated or superseded citation can never reach the report text.
     prose = answer
@@ -603,7 +613,7 @@ def render_appendix(leads: list[dict[str, Any]], *, cfg: C.Config | dict | None 
     if not records:
         return ""
     lines = [
-        "\n### AI triage hypotheses (experimental, non-authoritative)\n",
+        "\n### AI triage hypotheses (opt-in, non-authoritative)\n",
         f"_{AI_LABEL} outputs are unverified model guesses generated for "
         "triage prioritisation only. They are not evidence, are not counted in "
         "the score, and cannot suppress or promote a finding. Each hypothesis "

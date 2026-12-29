@@ -119,7 +119,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3650 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3653 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -697,7 +697,8 @@ below, in a fresh process.
   before scoring; the risk score
   uses per-severity caps so repetition cannot saturate it.
 - Environment gates (all opt-in, none default-on): `SECAUDIT_EXPERIMENTAL=1`
-  unlocks the `"experimental": true` plugin manifests (flowdroid, capa, ghidra)
+  unlocks `ai.enabled: true` (strict boolean or `"1"/"true"/"yes"/"on"`;
+  non-bool truthy values stay off) and the `"experimental": true` plugin manifests (flowdroid, capa, ghidra)
   on top of their config keys; `SECAUDIT_AI_REMOTE=1` plus
   `plugins.ai.allow_remote: true` unlocks a remote AI triage endpoint (HTTPS,
   loopback excepted, TLS always verified); `SECAUDIT_LOG_TS=1` prepends

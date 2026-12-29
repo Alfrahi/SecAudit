@@ -51,7 +51,7 @@ attacked or probed.
 29. [Emulator notes](#emulator-notes)
 30. [Confidence & honesty policy](#confidence--honesty-policy)
 31. [Disk usage](#disk-usage)
-32. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
+32. [Optional AI triage (opt-in, non-authoritative)](#optional-ai-triage-opt-in-non-authoritative)
 33. [Fixture apps](#fixture-apps)
 34. [Parser mutation campaign](#parser-mutation-campaign)
 35. [Tests](#tests)
@@ -4328,7 +4328,7 @@ attempts leave small per-boot emulator logs at the `work/` root
 kept by `clean`). Nothing
 outside `work/` (no `reports/`, no `.frida/`, no `.mobsf/`) is touched.
 
-## Optional AI triage (experimental, opt-in)
+## Optional AI triage (opt-in, non-authoritative)
 
 `audit/lib/ai.py` can draft *hypotheses* about the unverified leads in
 Appendix B so an analyst can prioritise manual review. It is an assistant, not
@@ -4587,7 +4587,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3650 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3653 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
