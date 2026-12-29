@@ -2153,6 +2153,19 @@ def scan_code(src: Path, target_sdk: int | None = None,
     if include_sdk_sources is None:
         include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
     skip = c.get("scan.skip_thirdparty_paths", [])
+    # Opt-in taint engine (scan.taint_analysis): settings are read once; a
+    # disabled or malformed section yields None and the scan below stays pure
+    # regex, byte-for-byte unchanged.  The import is local because
+    # static_flows imports this module at its own module level.
+    taint_cfg: dict | None = None
+    taint_failed = False
+    if c.get("scan.taint_analysis.enabled", False) is True:
+        try:
+            from . import static_flows as SF
+            taint_cfg = SF.taint_engine_settings(c)
+        except Exception as exc:
+            C.warn(f"taint analysis disabled for this scan ({type(exc).__name__}: {exc})")
+            taint_cfg = None
     findings: list[RM.Finding] = []
     files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
@@ -2247,6 +2260,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
         blanked_text: str | None = None
         iv_scope_cache: dict[tuple[str, int, int], list[SAST.Assignment]] = {}
         iv_scope_index: SAST.ScopeIndex | None = None
+        taint_scope_index: SAST.ScopeIndex | None = None
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -2593,6 +2607,38 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     c_conf = "potential"
                     context_bucket = f"{context_bucket}:test_code" if context_bucket else "test_code"
 
+                # Taint context is additive evidence for rules that opted in
+                # (a "taint": True key on the rule entry): it never changes
+                # severity, confidence, or whether the regex hit survives.
+                # Any engine failure degrades to the regex-only result.
+                taint_info: dict | None = None
+                if taint_cfg is not None and entry.get("taint"):
+                    try:
+                        if blanked_text is None:
+                            blanked_text = _blank_comments_and_strings(text)
+                        if taint_scope_index is None:
+                            taint_scope_index = SAST.build_scope_index(text, preblanked=blanked_text)
+                        mspan = SAST.extract_enclosing_method(
+                            text, m.start(), premasked=comment_mask,
+                            preblanked=blanked_text, scope_index=taint_scope_index,
+                        )
+                        if mspan is not None:
+                            taint_info = SF.taint_context_for_match(
+                                text, (mspan.body_start, mspan.body_end), m.start(), m.end(),
+                                premasked=comment_mask, preblanked=blanked_text,
+                                rel=rel,
+                                max_hops=taint_cfg["max_hops"],
+                                max_statements=taint_cfg["max_statements"],
+                            )
+                    except Exception as exc:
+                        taint_info = None
+                        if not taint_failed:
+                            C.warn(
+                                f"taint analysis failed ({type(exc).__name__}: {exc}); "
+                                "continuing with regex-only results"
+                            )
+                            taint_failed = True
+
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = _clean_code_snippet(text, m.start(), m.end())
                 if ctx_idx is None:
@@ -2618,6 +2664,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     "cls": ctx_cls,
                     "method": ctx_method,
                     "smali_class": ctx_smali,
+                    "taint": taint_info,
                 })
     comment_only_occ = 0
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
@@ -2654,6 +2701,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 item["smali_class"] = ln["smali_class"]
             if ln.get("confidence"):
                 item["confidence"] = ln["confidence"]
+            if ln.get("taint"):
+                item["taint"] = ln["taint"]
             loc_entries.append(item)
         extra = {
             "occurrences": len(locs),
@@ -2683,6 +2732,25 @@ def scan_code(src: Path, target_sdk: int | None = None,
             k = locs[0].get("key")
             if k:
                 extra["key"] = k
+        # Taint summary for opted-in rules: additive evidence only — the
+        # shortest reaching path is reported, never a confidence promotion.
+        tainted_hits = [ln for ln in locs if ln.get("taint")]
+        if tainted_hits:
+            tainted = [ln["taint"] for ln in tainted_hits if ln["taint"].get("is_tainted")]
+            if tainted:
+                best_taint = min(
+                    tainted,
+                    key=lambda t: (int(t.get("hops") or 0), len(t.get("taint_path") or [])),
+                )
+                extra["taint"] = {
+                    "is_tainted": True,
+                    "occurrences_tainted": len(tainted),
+                    "hops": int(best_taint.get("hops") or 0),
+                    "taint_path": list(best_taint.get("taint_path") or []),
+                    "sink": dict(best_taint.get("sink") or {}),
+                }
+            else:
+                extra["taint"] = {"is_tainted": False, "occurrences_tainted": 0}
         # Aggregate the weakest defensible occurrence confidence; the first
         # location's value never decides for the whole group.
         conf = (

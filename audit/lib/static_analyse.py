@@ -33,6 +33,10 @@ def _rules_digest() -> str:
             r.get("glob", ""),
             r.get("regex", ""),
             r.get("min_target_sdk"),
+            # The taint-aware opt-in changes what evidence an opted-in rule
+            # carries when the engine is enabled; a warm cache must not keep
+            # serving pre-opt-in findings without it.
+            bool(r.get("taint", False)),
         )
         for r in (RC.RULES + RC.NATIVE_RULES + RC.SMALI_RULES)
     ]
@@ -101,6 +105,10 @@ def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
         "max_source_file_bytes": _effective_source_file_cap(c),
         "secrets": dict(c.get("scan.secrets", {}) or {}),
         "crossplatform": dict(c.get("scan.crossplatform", {}) or {}),
+        # Opt-in taint engine: enabled/bounds changes alter the additive
+        # evidence opted-in rules carry, so the full-reuse path must not
+        # serve a cached artefact computed under different settings.
+        "taint_analysis": dict(c.get("scan.taint_analysis", {}) or {}),
         "graph_enabled": bool(c.get("scan.graph_enabled", True)),
         "graph_max_nodes": c.get("scan.graph_max_nodes", 500),
         "graph_max_edges": c.get("scan.graph_max_edges", 2000),

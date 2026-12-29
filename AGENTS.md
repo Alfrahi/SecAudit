@@ -118,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3578 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3599 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -249,6 +249,17 @@ discrepancy and fix the right doc — don't silently pick one.
   and conflict flagging (`needs_review`, never promotes confidence from merging
   alone), `dynamic/` (facade + hooks/events/exercise/session/run modules) frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
+- Taint-aware rule opt-in: `scan.taint_analysis` (`enabled`/`max_hops`/
+  `max_statements`, default off, mirrored in both config surfaces) gates the
+  bounded intra-procedural taint engine in `static_flows.py`
+  (`taint_context_for_match`, `taint_engine_settings`). A rule opts in with
+  `"taint": true` in its rule dict and receives `is_tainted`/`taint_path`
+  evidence per match — additive only: never a suppression, never a confidence
+  promotion, and any engine failure warns once and degrades to the regex-only
+  result. No shipped rule opts in, so the default state is behaviourally
+  identical to the engine being absent. `static_scan_code` imports
+  `static_flows` lazily (the latter imports the former at module level) — do
+  not turn that into a module-level import.
 - `report.py` and `static.py` are **facades** over split sub-modules
   (`report_{common,baseline,arbitrate,load,score,diff,render,view}.py` and
   `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,crossplatform,graph,flows,webview,analyse}.py`).

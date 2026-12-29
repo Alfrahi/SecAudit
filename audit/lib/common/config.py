@@ -225,6 +225,10 @@ KNOWN_CONFIG_SCHEMA = {
         "graph_max_edges": (int,),
         "secrets": (dict,),
         "crossplatform": (dict,),
+        # Opt-in intra-procedural taint engine for rules that declare
+        # taint-aware matching; the inner keys are validated below (like
+        # scan.crossplatform), so the subtree is declared opaque here.
+        "taint_analysis": (dict,),
     },
     "native": {
         "enabled": (bool,),
@@ -800,6 +804,19 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"scan.crossplatform.dotnet_semantic expected boolean, got {xplat_cfg['dotnet_semantic']!r}"
                 )
+        taint_cfg = scan_cfg.get("taint_analysis")
+        if isinstance(taint_cfg, dict):
+            if "enabled" in taint_cfg and not isinstance(taint_cfg["enabled"], bool):
+                warnings.append(
+                    f"scan.taint_analysis.enabled expected boolean, got {type(taint_cfg['enabled']).__name__}"
+                )
+            for tk in ("max_hops", "max_statements"):
+                if tk in taint_cfg and taint_cfg[tk] is not None:
+                    tv = taint_cfg[tk]
+                    if isinstance(tv, bool) or not isinstance(tv, int) or tv < 0:
+                        warnings.append(
+                            f"scan.taint_analysis.{tk} expected non-negative integer, got {tv!r}"
+                        )
 
     dyn_cfg = cfg.get("dynamic")
     if isinstance(dyn_cfg, dict):
@@ -1061,6 +1078,18 @@ def default_config() -> dict:
                 # assemblies (bounded ECMA-335 metadata/IL parsing); the
                 # string-level extractors always run regardless of this flag.
                 "dotnet_semantic": True,
+            },
+            # Opt-in intra-procedural taint engine for rules that declare
+            # taint-aware matching ("taint": True in the rule table): bounded
+            # untrusted-input -> sink propagation within a single method
+            # (max_hops assignment hops, max_statements extraction bound),
+            # additive evidence only — it never suppresses a regex finding,
+            # never promotes confidence, and degrades to the regex-only
+            # result on any engine error.
+            "taint_analysis": {
+                "enabled": False,
+                "max_hops": 5,
+                "max_statements": 200,
             },
         },
         "native": {"enabled": True},

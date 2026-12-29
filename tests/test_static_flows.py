@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -20,7 +21,9 @@ from lib import common as C  # noqa: E402
 from lib import report as R  # noqa: E402
 from lib import rules_manifest as RM  # noqa: E402
 from lib import static as S  # noqa: E402
+from lib import static_ast as SAST  # noqa: E402
 from lib import static_flows as SF  # noqa: E402
+from lib import static_scan_code as SCN  # noqa: E402
 
 
 def _write_tree(base: Path, files: dict[str, str]) -> None:
@@ -1729,3 +1732,418 @@ class TestSameClassFlowSummaries(unittest.TestCase):
         self.assertNotIn("helper_chain", model["flows"][0])
         self.assertGreaterEqual(model["summary"]["same_class_summary_facts"], 1)
         self.assertEqual(findings[0].extra["flow_scope"], "same_method")
+
+
+# ---------------------------------------------------------------------------
+# Opt-in intra-procedural taint engine (scan.taint_analysis)
+# ---------------------------------------------------------------------------
+
+
+def _method_span(src: str, header: str) -> tuple[int, int]:
+    """Body span (between the braces) of the method whose header contains *header*."""
+    open_b = src.index("{", src.index(header))
+    close_b = src.index("\n  }", open_b)
+    return open_b + 1, close_b
+
+
+def _ctx(src: str, header: str, needle: str, **kw):
+    masked, blanked = SAST.prepare_views(src)
+    start = src.index(needle)
+    return SF.taint_context_for_match(
+        src, _method_span(src, header), start, start + len(needle), rel="x.java", **kw
+    )
+
+
+class TestTaintEngine(unittest.TestCase):
+    """Bounded intra-procedural taint tracking for opted-in rule matches."""
+
+    def test_source_reaches_sink_within_method(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.database.sqlite.SQLiteDatabase db, android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("url");\n'
+            '    String q = "SELECT * FROM t WHERE u=\'" + u + "\'";\n'
+            "    db.rawQuery(q, null);\n"
+            "  }\n"
+            "}\n"
+        )
+        ctx = _ctx(src, "void f", "rawQuery")
+        self.assertIsNotNone(ctx)
+        self.assertTrue(ctx["is_tainted"])
+        self.assertEqual(ctx["hops"], 1)
+        self.assertEqual(ctx["source"]["var"], "u")
+        self.assertEqual(ctx["source"]["read"], 'getStringExtra("url")')
+        self.assertEqual(ctx["sink"]["kind"], "sql_execution")
+        self.assertEqual(ctx["sink"]["line"], src.count("\n", 0, src.index("rawQuery")) + 1)
+        steps = ctx["taint_path"]
+        self.assertEqual([s["step"] for s in steps], ["source", "propagate"])
+        self.assertEqual(steps[1]["from_var"], "u")
+        self.assertEqual(steps[1]["var"], "q")
+
+    def test_propagation_through_chained_and_call_return_assignments(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.database.sqlite.SQLiteDatabase db, android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("x");\n'
+            "    String a = u;\n"
+            "    String b = a.trim();\n"
+            "    Log.d(\"TAG\", b);\n"
+            "  }\n"
+            "}\n"
+        )
+        ctx = _ctx(src, "void f", "Log.d")
+        self.assertTrue(ctx["is_tainted"])
+        self.assertEqual(ctx["hops"], 2)
+        self.assertEqual([s["var"] for s in ctx["taint_path"]], ["u", "a", "b"])
+        self.assertEqual(ctx["sink"]["kind"], "log_output")
+
+    def test_propagation_stops_at_hop_limit(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void h(android.database.sqlite.SQLiteDatabase db, android.content.Intent i) {\n"
+            '    String a = i.getStringExtra("x");\n'
+            "    String b = a;\n"
+            "    String c = b;\n"
+            "    String d = c;\n"
+            "    String e = d;\n"
+            "    String g = e;\n"
+            "    db.rawQuery(g, null);\n"
+            "  }\n"
+            "}\n"
+        )
+        self.assertFalse(_ctx(src, "void h", "rawQuery", max_hops=4)["is_tainted"])
+        ctx = _ctx(src, "void h", "rawQuery", max_hops=5)
+        self.assertTrue(ctx["is_tainted"])
+        self.assertEqual(ctx["hops"], 5)
+
+    def test_max_statements_bound_stops_derivation(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void h(android.database.sqlite.SQLiteDatabase db, android.content.Intent i) {\n"
+            '    String a = i.getStringExtra("x");\n'
+            "    String b = a;\n"
+            "    db.rawQuery(b, null);\n"
+            "  }\n"
+            "}\n"
+        )
+        # Zero extractable statements: the seed variable is still matched by
+        # direct reference, but no derived variable may carry the taint.
+        self.assertFalse(_ctx(src, "void h", "rawQuery", max_hops=9, max_statements=0)["is_tainted"])
+        self.assertTrue(_ctx(src, "void h", "rawQuery", max_hops=9, max_statements=2)["is_tainted"])
+
+    def test_inline_untrusted_read_in_sink_arguments(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.content.Intent i) {\n"
+            '    Log.d("TAG", i.getStringExtra("x"));\n'
+            "  }\n"
+            "}\n"
+        )
+        ctx = _ctx(src, "void f", "Log.d")
+        self.assertTrue(ctx["is_tainted"])
+        self.assertEqual(ctx["hops"], 0)
+        self.assertEqual(ctx["source"]["read"], 'getStringExtra("x")')
+
+    def test_non_tainted_flow_is_not_flagged(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.database.sqlite.SQLiteDatabase db, android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("x");\n'
+            '    db.rawQuery("SELECT * FROM t", null);\n'
+            "    Log.d(\"TAG\", \"plain literal\");\n"
+            "  }\n"
+            "}\n"
+        )
+        # Same method holds a seed, but the matched calls reference none.
+        self.assertFalse(_ctx(src, "void f", "rawQuery")["is_tainted"])
+        self.assertFalse(_ctx(src, "void f", "Log.d")["is_tainted"])
+
+    def test_validated_flow_is_suppressed(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.webkit.WebView wv, android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("url");\n'
+            '    if (u.startsWith("https://")) {\n'
+            "      wv.loadUrl(u);\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        ctx = _ctx(src, "void f", "loadUrl")
+        self.assertFalse(ctx["is_tainted"])
+
+    def test_parameterized_sql_selection_args_stay_silent(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.database.sqlite.SQLiteDatabase db, android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("x");\n'
+            '    db.rawQuery("SELECT * FROM t WHERE c=?", new String[]{u});\n'
+            "  }\n"
+            "}\n"
+        )
+        ctx = _ctx(src, "void f", "rawQuery")
+        self.assertIsNotNone(ctx)
+        self.assertFalse(ctx["is_tainted"])
+
+    def test_match_without_method_or_seeds_returns_none(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  String field = String.valueOf(1);\n"
+            "  void f() {\n"
+            '    Log.d("TAG", "nothing untrusted here");\n'
+            "  }\n"
+            "}\n"
+        )
+        # A method with no untrusted read seeds no taint: None, not a verdict.
+        self.assertIsNone(_ctx(src, "void f", "Log.d"))
+        # A match outside every method body has no context either.
+        masked, _blanked = SAST.prepare_views(src)
+        start = src.index("String.valueOf")
+        self.assertIsNone(SF.taint_context_for_match(
+            src, (src.index("void f") + 7, src.index("Log.d")), start, start + 5, rel="x.java",
+        ))
+
+    def test_invalid_bounds_raise(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("x");\n'
+            "    Log.d(\"TAG\", u);\n"
+            "  }\n"
+            "}\n"
+        )
+        with self.assertRaises(ValueError):
+            _ctx(src, "void f", "Log.d", max_hops=-1)
+        with self.assertRaises(ValueError):
+            _ctx(src, "void f", "Log.d", max_statements=-1)
+
+    def test_settings_default_to_disabled_and_fall_back_on_bad_bounds(self):
+        self.assertIsNone(SF.taint_engine_settings(C.Config({})))
+        self.assertIsNone(SF.taint_engine_settings(C.Config({"scan": {"taint_analysis": {"enabled": False}}})))
+        on = SF.taint_engine_settings(C.Config({
+            "scan": {"taint_analysis": {"enabled": True, "max_hops": 2, "max_statements": 10}},
+        }))
+        self.assertEqual(on, {"enabled": True, "max_hops": 2, "max_statements": 10})
+        malformed = SF.taint_engine_settings(C.Config({
+            "scan": {"taint_analysis": {"enabled": True, "max_hops": "x", "max_statements": None}},
+        }))
+        self.assertEqual(
+            malformed,
+            {"enabled": True, "max_hops": SF.DEFAULT_TAINT_MAX_HOPS,
+             "max_statements": SF.DEFAULT_TAINT_MAX_STATEMENTS},
+        )
+
+
+_TAINT_PROBE_RULE = {
+    "id": "TAINT-PROBE",
+    "title": "Taint probe",
+    "severity": "medium",
+    "masvs": "MASVS-PLATFORM-1",
+    "cwe": "",
+    "glob": "*",
+    "confidence": "potential",
+    "regex": r"\bmySink\s*\(",
+    "note": "probe rule for engine integration",
+    "taint": True,
+}
+
+
+def _probe_entry(**extra):
+    entry = dict(_TAINT_PROBE_RULE)
+    entry.update(extra)
+    entry["regex_c"] = re.compile(entry["regex"])
+    return entry
+
+
+class TestTaintScanIntegration(unittest.TestCase):
+    """scan_code plumbing: opted-in rules receive taint evidence, nothing else changes."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        src = self.root / "src" / "com" / "demo" / "t"
+        src.mkdir(parents=True)
+        (src / "Main.java").write_text(
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("x");\n'
+            "    mySink(u);\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+    def _scan(self, cfg=None, entry=None):
+        with mock.patch.object(SCN.RC, "COMPILED", [entry or _probe_entry()]):
+            return S.scan_code(self.root / "src", app_package="com.demo.t", cfg=cfg)
+
+    def _taint_cfg(self, enabled: bool):
+        return C.Config({"scan": {"taint_analysis": {
+            "enabled": enabled, "max_hops": 5, "max_statements": 200,
+        }}})
+
+    def test_opted_in_rule_receives_taint_context(self):
+        findings = self._scan(cfg=self._taint_cfg(True))
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        t = f.extra.get("taint")
+        self.assertIsInstance(t, dict)
+        self.assertTrue(t["is_tainted"])
+        self.assertEqual(t["occurrences_tainted"], 1)
+        self.assertEqual(t["hops"], 0)
+        self.assertTrue(t["taint_path"])
+        self.assertEqual(t["taint_path"][0]["read"], 'getStringExtra("x")')
+        loc = f.extra["locations"][0]
+        self.assertTrue(loc["taint"]["is_tainted"])
+
+    def test_disabled_by_default_produces_no_change(self):
+        default_findings = self._scan()  # no taint config at all
+        disabled_findings = self._scan(cfg=self._taint_cfg(False))
+        self.assertEqual(len(default_findings), 1)
+        self.assertEqual(len(disabled_findings), 1)
+        # Identical findings, and neither carries taint evidence.
+        self.assertNotIn("taint", default_findings[0].extra)
+        self.assertNotIn("taint", disabled_findings[0].extra)
+        self.assertEqual(default_findings[0].extra, disabled_findings[0].extra)
+        self.assertNotIn("taint", disabled_findings[0].extra["locations"][0])
+
+    def test_enabled_engine_without_opt_in_leaves_findings_unchanged(self):
+        baseline = self._scan(cfg=self._taint_cfg(True), entry=_probe_entry(taint=False))
+        self.assertEqual(len(baseline), 1)
+        self.assertNotIn("taint", baseline[0].extra)
+        self.assertNotIn("taint", baseline[0].extra["locations"][0])
+
+    def test_engine_failure_degrades_to_regex_result(self):
+        with mock.patch(
+            "lib.static_flows.taint_context_for_match",
+            side_effect=RuntimeError("boom"),
+        ):
+            with mock.patch("lib.common.warn") as warn_mock:
+                findings = self._scan(cfg=self._taint_cfg(True))
+        # The regex finding survives, without taint evidence.
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn("taint", findings[0].extra)
+        self.assertNotIn("taint", findings[0].extra["locations"][0])
+        self.assertTrue(warn_mock.called)
+        self.assertIn("taint analysis failed", str(warn_mock.call_args))
+
+    def test_no_seed_method_yields_no_taint_block(self):
+        src = self.root / "src" / "com" / "demo" / "t" / "Clean.java"
+        src.write_text(
+            "package com.demo.t;\n"
+            "public class Clean {\n"
+            "  void g() {\n"
+            "    mySink(\"literal only\");\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        with mock.patch.object(SCN.RC, "COMPILED", [_probe_entry()]):
+            findings = S.scan_code(self.root / "src", app_package="com.demo.t", cfg=self._taint_cfg(True))
+        # Same rule, same bucket: both files' hits group into one finding.
+        self.assertEqual(len(findings), 1)
+        locs = {Path(loc["file"]).name: loc for loc in findings[0].extra["locations"]}
+        self.assertEqual(set(locs), {"Main.java", "Clean.java"})
+        self.assertTrue(locs["Main.java"]["taint"]["is_tainted"])
+        # A match the engine has no context for adds no taint block at all.
+        self.assertNotIn("taint", locs["Clean.java"])
+
+    def test_receiver_chain_and_constructor_sinks_are_identified(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void run(android.content.Intent i) throws Exception {\n"
+            '    String cmd = i.getStringExtra("cmd");\n'
+            "    Runtime.getRuntime().exec(cmd);\n"
+            "    new ProcessBuilder(cmd);\n"
+            "  }\n"
+            "}\n"
+        )
+        rt_ctx = _ctx(src, "void run", "exec")
+        pb_ctx = _ctx(src, "void run", "ProcessBuilder")
+        self.assertIsNotNone(rt_ctx)
+        self.assertTrue(rt_ctx["is_tainted"])
+        self.assertEqual(rt_ctx["sink"]["kind"], "command_exec")
+        self.assertIsNotNone(pb_ctx)
+        self.assertTrue(pb_ctx["is_tainted"])
+        self.assertEqual(pb_ctx["sink"]["kind"], "command_exec")
+
+    def test_cache_digests_track_taint_config_and_rule_opt_in(self):
+        from lib import static_analyse as SA
+
+        off_cfg = C.Config({"scan": {"taint_analysis": {"enabled": False, "max_hops": 5, "max_statements": 200}}})
+        on_cfg = C.Config({"scan": {"taint_analysis": {"enabled": True, "max_hops": 5, "max_statements": 200}}})
+        self.assertNotEqual(
+            SA._scan_config_digest(off_cfg, include_sdk_scan=False),
+            SA._scan_config_digest(on_cfg, include_sdk_scan=False),
+        )
+        base_rules = [dict(_TAINT_PROBE_RULE, taint=False)]
+        opt_in_rules = [dict(_TAINT_PROBE_RULE, taint=True)]
+        with mock.patch.object(SA.RC, "RULES", base_rules), \
+             mock.patch.object(SA.RC, "NATIVE_RULES", []), \
+             mock.patch.object(SA.RC, "SMALI_RULES", []):
+            d_off = SA._rules_digest()
+        with mock.patch.object(SA.RC, "RULES", opt_in_rules), \
+             mock.patch.object(SA.RC, "NATIVE_RULES", []), \
+             mock.patch.object(SA.RC, "SMALI_RULES", []):
+            d_on = SA._rules_digest()
+        self.assertNotEqual(d_off, d_on)
+
+    def test_literal_only_and_zero_arg_calls_keep_boundary(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f(android.webkit.WebView wv, android.content.Intent i) {\n"
+            '    String u = i.getStringExtra("url");\n'
+            '    wv.loadUrl("https://example.com");\n'
+            "    foo(u, bar());\n"
+            "  }\n"
+            "}\n"
+        )
+        lit_ctx = _ctx(src, "void f", "loadUrl")
+        self.assertIsNotNone(lit_ctx)
+        self.assertFalse(lit_ctx["is_tainted"])
+        self.assertEqual(lit_ctx["sink"]["kind"], "webview_load")
+        zero_ctx = _ctx(src, "void f", "bar")
+        self.assertIsNotNone(zero_ctx)
+        self.assertFalse(zero_ctx["is_tainted"])
+        self.assertEqual(zero_ctx["sink"], {})
+
+    def test_string_literal_does_not_seed_taint(self):
+        src = (
+            "package com.demo.t;\n"
+            "public class Main {\n"
+            "  void f() {\n"
+            '    String msg = "debug: getStringExtra(foo)";\n'
+            '    Log.d("TAG", msg);\n'
+            "  }\n"
+            "}\n"
+        )
+        self.assertIsNone(_ctx(src, "void f", "Log.d"))
+
+    def test_non_boolean_enabled_string_does_not_enable_engine(self):
+        self.assertIsNone(
+            SF.taint_engine_settings(C.Config({"scan": {"taint_analysis": {"enabled": "false"}}}))
+        )
+        self.assertIsNone(
+            SF.taint_engine_settings(C.Config({"scan": {"taint_analysis": {"enabled": "true"}}}))
+        )
+        findings = self._scan(
+            cfg=C.Config({"scan": {"taint_analysis": {"enabled": "false", "max_hops": 5, "max_statements": 200}}})
+        )
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn("taint", findings[0].extra)
+
+

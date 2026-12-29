@@ -68,6 +68,14 @@ Deliberate boundaries (flow evidence, not a taint engine):
 The flow model is persisted in ``static.json`` under ``focused_flows`` and the
 occurrences are grouped into ``CHAIN-*`` findings whose ``code_flows`` render
 as SARIF ``codeFlows``.
+
+A second, separately gated consumer of the same bounded primitives lives at the
+end of this module: an opt-in intra-procedural taint engine
+(``scan.taint_analysis``) that rules opt into per rule entry.  It answers one
+question for a rule match — does untrusted input reach the enclosing call or
+statement within the same method — and is additive evidence only: it never
+suppresses a regex finding, never promotes confidence, and degrades to the
+regex-only result on any engine error.
 """
 from __future__ import annotations
 
@@ -441,6 +449,51 @@ def _read_call_text(text: str, match_start: int, limit: int = 200) -> str:
     return C.redact(text[match_start:end].strip())[:limit]
 
 
+def _collect_taint_seeds(
+    masked: str,
+    m_start: int,
+    m_end: int,
+    source_re: re.Pattern[str],
+    *,
+    blanked: str | None = None,
+) -> tuple[dict[str, list[dict[str, Any]]], list[tuple[int, int, str]]]:
+    """Seed taint facts for one method body from *source_re* read sites.
+
+    Returns ``(var_reads, inline_reads)`` with method-body-relative offsets:
+    variables assigned from an untrusted read become named taint origins,
+    while a read with no assignment target (spelled directly inside a sink
+    argument) is returned as an inline read.  A seed's ``end`` is the end of
+    the whole read call, so the validation window between read and sink
+    excludes the read's own arguments (an extra key literal, for example).
+    Matches are searched on the string-blanked view so literals cannot seed
+    taint; text snippets and line numbers come from *masked*, which preserves
+    source lines and raw read text.
+    """
+    body = masked[m_start:m_end]
+    search_body = (
+        blanked[m_start:m_end]
+        if blanked is not None
+        else SAST.prepare_views(body, masked=body)[1]
+    )
+    var_reads: dict[str, list[dict[str, Any]]] = {}
+    inline_reads: list[tuple[int, int, str]] = []
+    for rm in source_re.finditer(search_body):
+        read_text = _read_call_text(body, rm.start())
+        read_line = masked.count("\n", 0, m_start + rm.start()) + 1
+        open_p = search_body.find("(", rm.start())
+        close_p = _matching_paren(search_body, open_p) if open_p != -1 else -1
+        call_end = (close_p + 1) if close_p != -1 else rm.end()
+        vars_assigned = _tainted_vars_for(masked, m_start, m_start + rm.start())
+        if vars_assigned:
+            for var in vars_assigned:
+                var_reads.setdefault(var, []).append({
+                    "start": rm.start(), "end": call_end, "line": read_line, "read": read_text,
+                })
+        else:
+            inline_reads.append((rm.start(), call_end, read_text))
+    return var_reads, inline_reads
+
+
 def _entrypoints_of(node: dict[str, Any]) -> list[str]:
     eps = [str(e) for e in (node.get("entrypoints") or []) if str(e).strip()]
     return eps[:_MAX_ENTRYPOINTS]
@@ -502,6 +555,7 @@ def _propagate_taint_facts(
     var_reads: dict[str, list[dict[str, Any]]],
     *,
     max_hops: int,
+    max_statements: int | None = None,
     val_calls: list[tuple[int, tuple[int, int] | None]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """Propagate taint facts across bounded intra-procedural assignments.
@@ -513,10 +567,18 @@ def _propagate_taint_facts(
     never leak to the enclosing scope. Facts are deduplicated per assignment site
     ``(var, origin_line, origin_var, assign_start, assign_ctx)`` keeping the
     shortest hop count so diamond graphs stay bounded while later unvalidated
-    re-taints remain reachable.
+    re-taints remain reachable.  ``max_statements`` optionally caps how many
+    statements of the method body are scanned for assignment extraction
+    (``None`` keeps the extractor's own default bound).
     """
     if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 0:
         raise ValueError(f"max_hops must be a non-negative int, got {max_hops!r}")
+    if max_statements is not None and (
+        isinstance(max_statements, bool) or not isinstance(max_statements, int) or max_statements < 0
+    ):
+        raise ValueError(
+            f"max_statements must be a non-negative int or None, got {max_statements!r}"
+        )
     facts_by_var: dict[str, list[dict[str, Any]]] = {}
     best_hops: dict[tuple[str, int, str, int, tuple[int, int] | None], int] = {}
     seed_ranges: set[tuple[str, int, int]] = set()
@@ -548,8 +610,12 @@ def _propagate_taint_facts(
     if hop_cap == 0 or not frontier:
         return facts_by_var
 
+    assign_kwargs: dict[str, Any] = {}
+    if max_statements is not None:
+        assign_kwargs["max_statements"] = max_statements
     assignments = SAST.extract_assignments(
         body, 0, len(body), premasked=body, preblanked=blanked, skip_nested_types=False,
+        **assign_kwargs,
     )
     if not assignments:
         return facts_by_var
@@ -1031,22 +1097,7 @@ def _method_occurrences(
     # argument).  A seed's ``end`` is the end of the whole read call, so the
     # validation window between read and sink excludes the read's own
     # arguments (an extra key literal, for example).
-    var_reads: dict[str, list[dict[str, Any]]] = {}
-    inline_reads: list[tuple[int, int, str]] = []
-    for rm in _UNTRUSTED_READ_RE.finditer(body):
-        read_text = _read_call_text(body, rm.start())
-        read_line = raw_text.count("\n", 0, m_start + rm.start()) + 1
-        open_p = body.find("(", rm.start())
-        close_p = _matching_paren(body, open_p) if open_p != -1 else -1
-        call_end = (close_p + 1) if close_p != -1 else rm.end()
-        vars_assigned = _tainted_vars_for(masked, m_start, m_start + rm.start())
-        if vars_assigned:
-            for var in vars_assigned:
-                var_reads.setdefault(var, []).append({
-                    "start": rm.start(), "end": call_end, "line": read_line, "read": read_text,
-                })
-        else:
-            inline_reads.append((rm.start(), call_end, read_text))
+    var_reads, inline_reads = _collect_taint_seeds(masked, m_start, m_end, _UNTRUSTED_READ_RE)
 
     occurrences: list[dict[str, Any]] = []
     if not var_reads and not inline_reads:
@@ -1766,3 +1817,385 @@ def flow_findings(flows: dict[str, Any] | None, cfg: C.Config | dict | None = No
             extra=extra,
         ))
     return out
+
+
+# --------------------------------------------------------------------------
+# Opt-in intra-procedural taint engine (config-gated, rule opt-in)
+#
+# The focused component-to-sink model above is component-boundary flow
+# *evidence*; this engine answers a narrower question for individual rules
+# that opt in (a ``"taint": True`` key on the rule table entry): does
+# untrusted input reach the call (or statement) a rule match sits in, within
+# the enclosing method, without an intervening scheme/host validation?  It is
+# disabled by default (``scan.taint_analysis.enabled``), strictly additive
+# (it never suppresses a regex finding and never promotes confidence), and
+# fail-open: an engine error must degrade to the regex-only result, never
+# abort the stage.  The source and sink identification is deliberately kept
+# separate from the focused-flow tables above so enabling the engine cannot
+# change the ``CHAIN-*`` model.
+# --------------------------------------------------------------------------
+
+DEFAULT_TAINT_MAX_HOPS = 5
+DEFAULT_TAINT_MAX_STATEMENTS = 200
+_MAX_TAINT_PATH_STEPS = 24
+_TAINT_CALL_LOOKBACK = 4000
+_TAINT_STMT_WINDOW = 800
+
+# Engine sources: the focused-flow untrusted reads plus parameter and file
+# reads.  Kept separate from ``_UNTRUSTED_READ_RE`` so the focused
+# component-to-sink flow model is unchanged by the engine.
+_TAINT_SOURCE_RE = re.compile(
+    r'\bget[A-Za-z0-9_]*Extra\s*\('
+    r'|\bgetExtras\s*\(\s*\)'
+    r'|\bgetDataString\s*\(\s*\)'
+    r'|\bgetData\s*\(\s*\)'
+    r'|\bgetQueryParameter\s*\('
+    r'|\bgetParameter\s*\('
+    r'|\bopenFileInput\s*\('
+    r'|\bopenInputStream\s*\('
+)
+
+# Engine sink scopes: the focused-flow sink catalog (same calls, same
+# first-argument-only inspection for SQL text) plus log output and key/IV
+# material constructors.  Derived from ``_SINK_CATALOG`` so both engines agree
+# on the shared sink vocabulary and its argument scoping.
+_TAINT_SINK_SCOPES: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    *[(kind, pattern, scope) for kind, _sev, pattern, scope in _SINK_CATALOG],
+    ("log_output", re.compile(r'\bLog\s*\.\s*(?:v|d|i|w|e|wtf)\s*\('), "all"),
+    ("key_material", _KEY_MATERIAL_RE, "all"),
+)
+
+
+def taint_engine_settings(cfg: C.Config | dict | None = None) -> dict[str, Any] | None:
+    """Effective ``scan.taint_analysis`` settings, or ``None`` when disabled.
+
+    The engine is opt-in: a missing section or ``enabled: false`` disables it
+    and every caller must treat ``None`` as "taint analysis off, regex-only
+    behaviour".  Bound values that are not non-negative ints fall back to the
+    documented defaults instead of raising, so a typo'd config value can never
+    abort the static stage.
+    """
+    c = C.as_config(cfg)
+    section = c.get("scan.taint_analysis")
+    if not isinstance(section, dict) or section.get("enabled", False) is not True:
+        return None
+    hops = section.get("max_hops")
+    if isinstance(hops, bool) or not isinstance(hops, int) or hops < 0:
+        hops = DEFAULT_TAINT_MAX_HOPS
+    stmts = section.get("max_statements")
+    if isinstance(stmts, bool) or not isinstance(stmts, int) or stmts < 0:
+        stmts = DEFAULT_TAINT_MAX_STATEMENTS
+    return {"enabled": True, "max_hops": hops, "max_statements": stmts}
+
+
+def _head_start(blanked_body: str, open_rel: int) -> int:
+    """Start offset of the call-name chain immediately before an open parenthesis.
+
+    Consumes a preceding ``.name`` chain (``Log.d(``, ``db.rawQuery(``),
+    ``name(...)`` receiver-call segments (``Runtime.getRuntime().exec(``) —
+    each consumed group stops at its own ``(``, so the walk can never step
+    into an enclosing argument list — and a preceding standalone ``new``
+    keyword (constructor sinks), so the head text matches the same catalog
+    patterns the focused-flow model matches against whole bodies.
+    """
+    i = open_rel
+    while i > 0 and blanked_body[i - 1].isspace():
+        i -= 1
+    end = i
+    while i > 0 and (blanked_body[i - 1].isalnum() or blanked_body[i - 1] in "_$"):
+        i -= 1
+    if i == end:
+        return open_rel
+    for _ in range(8):
+        j = i
+        while j > 0 and blanked_body[j - 1].isspace():
+            j -= 1
+        if j <= 0 or blanked_body[j - 1] != ".":
+            break
+        k = j - 1
+        while k > 0 and blanked_body[k - 1].isspace():
+            k -= 1
+        if k > 0 and blanked_body[k - 1] == ")":
+            # ``.name(...)`` receiver call: consume the balanced group and the
+            # callee name before it, then keep walking.
+            p_close = k - 1
+            depth = 0
+            p_open = p_close
+            floor2 = max(0, p_close - _TAINT_CALL_LOOKBACK)
+            while p_open >= floor2:
+                ch2 = blanked_body[p_open]
+                if ch2 == ")":
+                    depth += 1
+                elif ch2 == "(":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                p_open -= 1
+            if p_open < floor2 or depth != 0:
+                break
+            while p_open > 0 and blanked_body[p_open - 1].isspace():
+                p_open -= 1
+            name_end = p_open
+            while p_open > 0 and (blanked_body[p_open - 1].isalnum() or blanked_body[p_open - 1] in "_$"):
+                p_open -= 1
+            if p_open == name_end:
+                break
+            i = p_open
+            continue
+        seg_end = j - 1
+        k2 = seg_end
+        while k2 > 0 and (blanked_body[k2 - 1].isalnum() or blanked_body[k2 - 1] in "_$"):
+            k2 -= 1
+        if k2 == seg_end:
+            break
+        i = k2
+    # A standalone ``new`` keyword belongs to the head (constructor sinks).
+    j = i
+    while j > 0 and blanked_body[j - 1].isspace():
+        j -= 1
+    if (
+        j >= 3
+        and blanked_body[j - 3:j] == "new"
+        and (j == 3 or not (blanked_body[j - 4].isalnum() or blanked_body[j - 4] in "_$"))
+    ):
+        i = j - 3
+    return i
+
+
+def _sink_scope_for_head(head_text: str) -> tuple[str, str]:
+    """``(sink kind, argument scope)`` for a call-head text, or ``("", "all")``."""
+    for kind, pattern, scope in _TAINT_SINK_SCOPES:
+        if pattern.search(head_text):
+            return kind, scope
+    return "", "all"
+
+
+def _enclosing_paren(blanked_body: str, pos: int) -> int | None:
+    """Offset of the innermost unmatched ``(`` before *pos* within the lookback bound.
+
+    The scan is linear and bounded so a pathological statement cannot turn one
+    match's context computation into an unbounded walk.
+    """
+    depth = 0
+    lo = max(0, pos - _TAINT_CALL_LOOKBACK)
+    i = pos - 1
+    while i >= lo:
+        ch = blanked_body[i]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            if depth == 0:
+                return i
+            depth -= 1
+        i -= 1
+    return None
+
+
+def _match_sink_window(
+    blanked_body: str,
+    match_start: int,
+    match_end: int,
+) -> tuple[list[tuple[int, int]], int, str, str]:
+    """Reference window for a rule match: its sink call's arguments or its statement.
+
+    Returns ``(spans, limit, sink_kind, sink_call)``.  ``limit`` is the offset
+    taint facts must be established before (the sink call head, or the
+    statement start for non-call matches); ``sink_call`` is the redacted head
+    text of an identified catalog sink (``""`` otherwise).  A match that ends
+    at a call parenthesis is treated as (part of) that call's head; otherwise
+    the innermost enclosing call wins; with neither, the enclosing statement
+    is the window.
+    """
+    open_rel: int | None = None
+    k = match_end - 1
+    while k >= match_start and blanked_body[k].isspace():
+        k -= 1
+    if k >= match_start and blanked_body[k] == "(":
+        open_rel = k
+    else:
+        j = match_end
+        while j < len(blanked_body) and blanked_body[j].isspace():
+            j += 1
+        if j < len(blanked_body) and blanked_body[j] == "(":
+            open_rel = j
+        else:
+            open_rel = _enclosing_paren(blanked_body, match_start)
+    if open_rel is not None:
+        close_rel = _matching_paren(blanked_body, open_rel)
+        if close_rel != -1:
+            head = _head_start(blanked_body, open_rel)
+            kind, scope = _sink_scope_for_head(blanked_body[head:open_rel + 1])
+            call_text = blanked_body[head:open_rel].strip()
+            # Never fall through to the enclosing statement window for a
+            # matched call: an empty or literal-only argument list carries no
+            # taint, while still preserving its sink identity.
+            if not blanked_body[open_rel + 1:close_rel].strip():
+                return [], head, kind, call_text
+            if scope == "first":
+                spans = [(open_rel + 1, _first_arg_end(blanked_body, open_rel, close_rel))]
+            else:
+                spans = [(open_rel + 1, close_rel)]
+            return spans, head, kind, call_text
+    stmt_start = 0
+    for ch in (";", "{", "}"):
+        stmt_start = max(stmt_start, blanked_body.rfind(ch, 0, match_start) + 1)
+    stmt_end = blanked_body.find(";", match_end)
+    if stmt_end == -1 or stmt_end - match_end > _TAINT_STMT_WINDOW:
+        stmt_end = min(len(blanked_body), match_end + _TAINT_STMT_WINDOW)
+    return [(stmt_start, stmt_end)], stmt_start, "", ""
+
+
+def _sink_desc(
+    sink_kind: str,
+    sink_call: str,
+    blanked_body: str,
+    head_rel: int,
+    line_offset: int,
+) -> dict[str, Any]:
+    """Identified sink descriptor for a taint context result (empty when not cataloged)."""
+    if not sink_kind:
+        return {}
+    return {
+        "kind": sink_kind,
+        "call": (sink_call or "")[:80],
+        "line": line_offset + SAST.line_number_at(blanked_body, max(0, head_rel)),
+    }
+
+
+def taint_context_for_match(
+    text: str,
+    method_span: tuple[int, int],
+    match_start: int,
+    match_end: int,
+    *,
+    premasked: str | None = None,
+    preblanked: str | None = None,
+    rel: str = "",
+    max_hops: int = DEFAULT_TAINT_MAX_HOPS,
+    max_statements: int = DEFAULT_TAINT_MAX_STATEMENTS,
+) -> dict[str, Any] | None:
+    """Taint context for one rule match inside one method body.
+
+    Answers, for the enclosing sink call (or statement) of the match: does
+    untrusted input reach it within this method, without an intervening
+    scheme/host validation?  Returns ``None`` when the match sits outside the
+    method span or the method seeds no taint (no untrusted read); otherwise a
+    dict with ``is_tainted``, the best (fewest-hop) ``source``, the
+    step-by-step ``taint_path`` (source read plus every propagation
+    assignment), the identified ``sink`` (empty when the call is not in the
+    engine sink catalog), ``hops`` and ``path_truncated``.  Propagation is
+    bounded by ``max_hops`` and ``max_statements``; offsets are file-absolute,
+    line numbers 1-based, and every text field is redacted.
+    """
+    if isinstance(max_hops, bool) or not isinstance(max_hops, int) or max_hops < 0:
+        raise ValueError(f"max_hops must be a non-negative int, got {max_hops!r}")
+    if isinstance(max_statements, bool) or not isinstance(max_statements, int) or max_statements < 0:
+        raise ValueError(
+            f"max_statements must be a non-negative int, got {max_statements!r}"
+        )
+    masked, blanked = SAST.prepare_views(text, masked=premasked, blanked=preblanked)
+    m_start, m_end = method_span
+    if not (0 <= m_start < m_end <= len(masked)):
+        return None
+    if not (m_start <= match_start < m_end and m_start < match_end <= m_end):
+        return None
+    var_reads, inline_reads = _collect_taint_seeds(
+        masked, m_start, m_end, _TAINT_SOURCE_RE, blanked=blanked,
+    )
+    if not var_reads and not inline_reads:
+        return None
+    body = masked[m_start:m_end]
+    blanked_body = blanked[m_start:m_end]
+    spans, limit_rel, sink_kind, sink_call = _match_sink_window(
+        blanked_body, match_start - m_start, match_end - m_start,
+    )
+    line_offset = masked.count("\n", 0, m_start)
+    if not spans:
+        return {
+            "is_tainted": False,
+            "hops": 0,
+            "source": {},
+            "taint_path": [],
+            "sink": _sink_desc(sink_kind, sink_call, blanked_body, limit_rel, line_offset),
+            "path_truncated": False,
+        }
+    anon_ranges = _anon_body_ranges(body)
+    val_calls = [
+        (cm.start(), _innermost_range(anon_ranges, cm.start()))
+        for cm in _VAL_CALL_RE.finditer(body)
+    ]
+    facts_by_var = _propagate_taint_facts(
+        body, blanked_body, anon_ranges, rel, var_reads,
+        max_hops=max_hops, max_statements=max_statements, val_calls=val_calls,
+    )
+    if line_offset:
+        for facts in facts_by_var.values():
+            for fact in facts:
+                if fact["chain"]:
+                    fact["chain"] = tuple(
+                        {**step, "line": int(step["line"]) + line_offset}
+                        for step in fact["chain"]
+                    )
+    sink_ctx = _innermost_range(anon_ranges, limit_rel)
+    best, _validated = _reaching_origins(
+        facts_by_var, body, blanked_body, anon_ranges, val_calls, spans,
+        limit_end=limit_rel, sink_ctx=sink_ctx,
+    )
+    sources: list[dict[str, Any]] = []
+    for (_oline, _ovar), (_var, info) in sorted(best.items()):
+        sources.append({
+            "var": str(info["origin_var"]),
+            "line": int(info["line"]),
+            "read": str(info["read"]),
+            "hops": int(info["hops"]),
+            "chain": list(info["chain"]),
+        })
+    for read_start, read_end, read_text in inline_reads:
+        if not any(a <= read_start and read_end <= b for a, b in spans):
+            continue
+        if _innermost_range(anon_ranges, read_start) != sink_ctx:
+            continue
+        sources.append({
+            "var": "",
+            "line": masked.count("\n", 0, m_start + read_start) + 1,
+            "read": read_text,
+            "hops": 0,
+            "chain": [],
+        })
+    if not sources:
+        return {
+            "is_tainted": False,
+            "hops": 0,
+            "source": {},
+            "taint_path": [],
+            "sink": _sink_desc(sink_kind, sink_call, blanked_body, limit_rel, line_offset),
+            "path_truncated": False,
+        }
+    best_src = min(sources, key=lambda s: (int(s["hops"]), int(s["line"]), str(s["read"])))
+    path: list[dict[str, Any]] = [{
+        "step": "source",
+        "var": str(best_src["var"]),
+        "line": int(best_src["line"]),
+        "read": str(best_src["read"]),
+    }]
+    for hop in best_src["chain"]:
+        path.append({
+            "step": "propagate",
+            "from_var": str(hop.get("from_var") or ""),
+            "var": str(hop.get("var") or ""),
+            "line": int(hop.get("line") or 0),
+            "expr": str(hop.get("expr") or ""),
+        })
+    truncated = len(path) > _MAX_TAINT_PATH_STEPS
+    return {
+        "is_tainted": True,
+        "hops": int(best_src["hops"]),
+        "source": {
+            "var": str(best_src["var"]),
+            "line": int(best_src["line"]),
+            "read": str(best_src["read"]),
+        },
+        "taint_path": path[:_MAX_TAINT_PATH_STEPS],
+        "sink": _sink_desc(sink_kind, sink_call, blanked_body, limit_rel, line_offset),
+        "path_truncated": truncated,
+    }

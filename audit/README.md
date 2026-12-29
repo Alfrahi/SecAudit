@@ -808,6 +808,9 @@ machine-specific absolute paths.
                                  "max_total_bytes": 134217728,  // 128 MiB per app
                                  "chunk_bytes": 1048576,       // 1 MiB streaming chunks
                                  "dotnet_semantic": true },    // managed-IL recovery for .NET assemblies
+              "taint_analysis": { "enabled": false,  // opt-in intra-procedural taint engine (rules opt in per rule entry)
+                                  "max_hops": 5,     // assignment hops a taint may cross within one method
+                                  "max_statements": 200 }, // statements scanned for assignment extraction
               "secrets": { "min_entropy": 3.5, "min_length": 16,
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
@@ -1304,6 +1307,42 @@ Notes on the two judgement calls:
   `local_assetlinks_no_url_relation` (package named, URL handling not granted)
   and `invalid_local_assetlinks`. A matching package name alone is not
   verification — an app can bundle its own `assetlinks.json`.
+
+### Opt-in intra-procedural taint engine
+
+The focused flow model above is component-boundary flow *evidence*. A second,
+separately gated consumer of the same bounded primitives
+(`audit/lib/static_flows.py`) answers a narrower question for individual
+rules: **does untrusted input reach the call (or statement) a rule match sits
+in, within the enclosing method, without an intervening scheme/host
+validation?** It is off by default and changes nothing until a rule opts in:
+
+```json
+"scan": { "taint_analysis": { "enabled": false, "max_hops": 5, "max_statements": 200 } }
+```
+
+* `enabled` — the master switch; `false` keeps every scan pure regex, and no
+  shipped rule reads taint evidence without opting in, so the default state is
+  behaviourally identical to a build without the engine.
+* `max_hops` — assignment hops a taint may cross within one method (default 5;
+  propagation stops at the limit the same way the focused-flow model does,
+  cycle-safe).
+* `max_statements` — how many statements of a method body are scanned for
+  assignment extraction (default 200; 0 leaves only the seed reads).
+
+A rule opts in with a `"taint": true` key on its rule-table entry. Opted-in
+rules receive, per surviving match, an `is_tainted` verdict plus a
+step-by-step `taint_path` (the untrusted read and every propagation
+assignment) and the identified sink kind, recorded in the finding's
+`locations` entries and summarized under `extra.taint`. The evidence is
+strictly additive: it never suppresses a regex finding, never promotes
+severity or confidence, and is absent entirely when the engine has no context
+(no enclosing method, no untrusted read in the method). Sources are the
+focused-flow untrusted reads plus `getParameter` and file-input reads; sinks
+reuse the focused-flow sink catalog (same calls, same first-argument-only
+inspection for SQL text, so a parameterized query stays silent) plus log
+output and key/IV material constructors. Any engine failure is fail-open: the
+scan logs one warning and continues with the regex-only result.
 
 ## Rule catalogue
 
@@ -4537,7 +4576,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3578 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3599 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

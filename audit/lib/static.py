@@ -155,9 +155,13 @@ from .static_ast import (
 )
 from .static_flows import (
     DEFAULT_MAX_FLOW_HOPS,
+    DEFAULT_TAINT_MAX_HOPS,
+    DEFAULT_TAINT_MAX_STATEMENTS,
     FLOWS_SCHEMA_VERSION,
     build_focused_flows,
     flow_findings,
+    taint_context_for_match,
+    taint_engine_settings,
 )
 
 
@@ -1094,6 +1098,8 @@ __all__ = [
     "DEFAULT_MAX_FLOW_HOPS",
     "DEFAULT_MAX_SCAN_CHARS",
     "DEFAULT_MAX_STATEMENTS",
+    "DEFAULT_TAINT_MAX_HOPS",
+    "DEFAULT_TAINT_MAX_STATEMENTS",
     "FLOWS_SCHEMA_VERSION",
     "GRAPH_SCHEMA_VERSION",
     "Assignment",
@@ -1162,6 +1168,8 @@ __all__ = [
     "prepare_views",
     "relocate_work_paths",
     "graph_findings",
+    "taint_context_for_match",
+    "taint_engine_settings",
     "inspect_hermes_header",
     "inspect_il2cpp_metadata",
     "inspect_xamarin_blob",
