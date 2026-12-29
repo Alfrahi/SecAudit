@@ -253,3 +253,96 @@ def render_owasp_top10_markdown(
         title = _clean_cell(row["title"])
         lines.append(f"| `{cid}` | {title} | {row['count']} |")
     return "\n".join(lines) + "\n"
+
+
+# --- Opt-in compliance framework overlays (PCI-DSS, GDPR, SOC 2) ----------
+
+COMPLIANCE_FRAMEWORKS: tuple[str, ...] = ("pci_dss", "gdpr", "soc2")
+
+
+def enabled_compliance_frameworks(cfg: C.Config | dict | None = None) -> list[str]:
+    """Return validated compliance framework IDs from ``report.compliance_frameworks``."""
+    rep = C.as_config(cfg).get("report", {})
+    raw = rep.get("compliance_frameworks", []) if isinstance(rep, dict) else []
+    if not isinstance(raw, list):
+        C.warn(f"report.compliance_frameworks expected list, got {type(raw).__name__}")
+        return []
+    out: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            C.warn(f"ignoring non-string entry in report.compliance_frameworks: {type(item).__name__}")
+            continue
+        name = item.strip().lower().replace("-", "_")
+        if name not in COMPLIANCE_FRAMEWORKS:
+            C.warn(f"ignoring unknown compliance framework: {item!r}")
+            continue
+        if name not in out:
+            out.append(name)
+    return out
+
+
+def compliance_summary(findings: list[dict], framework: str) -> dict[str, Any]:
+    """Aggregate Android/shared findings against one compliance framework catalog."""
+    from . import masvs_taxonomy as MT
+
+    fw = str(framework or "").strip().lower().replace("-", "_")
+    if fw not in COMPLIANCE_FRAMEWORKS:
+        raise ValueError(f"unknown compliance framework: {framework!r}")
+    fw_doc = MT.load_catalog(f"compliance/{fw}.json")
+    tax_doc = MT.load_catalog("rule_taxonomy.json")
+    rules = tax_doc.get("rules", {}) if isinstance(tax_doc, dict) else {}
+    controls = fw_doc.get("controls", []) if isinstance(fw_doc, dict) else []
+    counts: dict[str, int] = {}
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        rid = str(f.get("rule_id") or "")
+        entry = rules.get(rid) if isinstance(rules, dict) else None
+        comp = entry.get("compliance") if isinstance(entry, dict) else None
+        cids = comp.get(fw) if isinstance(comp, dict) else None
+        if isinstance(cids, list):
+            for cid in dict.fromkeys(str(c or "") for c in cids):
+                if cid:
+                    counts[cid] = counts.get(cid, 0) + 1
+    rows = [
+        {
+            "id": str(ctrl.get("id") or ""),
+            "title": str(ctrl.get("title") or ""),
+            "count": counts.get(str(ctrl.get("id") or ""), 0),
+        }
+        for ctrl in controls
+        if isinstance(ctrl, dict)
+    ]
+    return {
+        "framework": fw,
+        "title": str(fw_doc.get("title") or fw),
+        "version": str(fw_doc.get("version") or ""),
+        "controls": rows,
+    }
+
+
+def render_compliance_markdown(
+    findings: list[dict],
+    cfg: C.Config | dict | None = None,
+) -> str:
+    """Render additive compliance mapping tables for configured frameworks."""
+    frameworks = enabled_compliance_frameworks(cfg)
+    if not frameworks:
+        return ""
+    sections: list[str] = []
+    for fw in frameworks:
+        summary = compliance_summary(findings, fw)
+        title = _clean_cell(summary["title"])
+        version = _clean_cell(summary["version"])
+        header = f"{title} ({version})" if version else title
+        lines = [
+            f"\n### Compliance Mapping: {header}\n",
+            "| Control | Title | Findings |",
+            "|---|---|---|",
+        ]
+        for row in summary["controls"]:
+            cid = _clean_cell(row["id"]).replace("`", "'")
+            ctitle = _clean_cell(row["title"])
+            lines.append(f"| `{cid}` | {ctitle} | {row['count']} |")
+        sections.append("\n".join(lines) + "\n")
+    return "\n".join(sections)

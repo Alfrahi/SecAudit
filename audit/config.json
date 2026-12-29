@@ -366,6 +366,7 @@
     "cvss_enabled": false,
     "owasp_top10_enabled": false,
     "verification_enabled": false,
+    "compliance_frameworks": [],
     "branding": {
       "organization_name": "",
       "footer_text": "",

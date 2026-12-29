@@ -119,7 +119,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3644 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3650 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -258,6 +258,15 @@ discrepancy and fix the right doc — don't silently pick one.
   `refuted`→`manually_refuted`, `needs-review`→`needs_review`); exploitability
   is strictly producer-supplied (never inferred) and verification metadata
   never alters `finding_id` or scoring.
+- Compliance framework overlays: `report.compliance_frameworks` (default `[]`,
+  mirrored in both config surfaces) selects versioned compliance mapping
+  catalogs (`pci_dss`, `gdpr`, `soc2`) under `audit/lib/catalog/compliance/`
+  with per-rule mappings in `rule_taxonomy.json:rules[*].compliance`
+  (Android/shared rules; `ios_rules` not yet mapped). Currently gates
+  the library helpers (`enabled_compliance_frameworks()`,
+  `compliance_summary()`, `render_compliance_markdown()` in
+  `audit/lib/report_render_common.py`), not yet wired into the default format
+  renderers.
 - Heuristic CVSS v3.1 & OWASP Mobile Top 10 overlays: `report.cvss_enabled`
   and `report.owasp_top10_enabled` (both default `false`, mirrored in both
   config surfaces) gate additive heuristic CVSS v3.1 base-score estimates

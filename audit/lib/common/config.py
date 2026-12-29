@@ -330,6 +330,7 @@ KNOWN_CONFIG_SCHEMA = {
         "cvss_enabled": (bool,),
         "owasp_top10_enabled": (bool,),
         "verification_enabled": (bool,),
+        "compliance_frameworks": (list,),
         # Opt-in assessor branding; the block's inner keys are string fields
         # validated where they are consumed (the renderers), so the schema
         # keeps the subtree opaque like scan.secrets / sca.osv.
@@ -1370,6 +1371,9 @@ def default_config() -> dict:
             # Opt-in manual verification sidecar (work/<slug>/verification.json)
             # merge during finding load; never feeds finding_id or scoring.
             "verification_enabled": False,
+            # Opt-in compliance framework overlays (e.g. ["pci_dss", "gdpr", "soc2"]);
+            # empty by default so standard reports remain unchanged.
+            "compliance_frameworks": [],
             # Client-safe report identity and opt-in branding: every field
             # defaults to empty, so the shipped report is neutral — no
             # engagement line, no byline, no footer, no logo — and a third

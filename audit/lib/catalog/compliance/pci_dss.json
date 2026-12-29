@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0.0",
+  "framework": "pci_dss",
+  "title": "PCI DSS",
+  "version": "4.0.1",
+  "controls": [
+    {
+      "id": "3.5.1",
+      "title": "PAN and sensitive data rendered unreadable in storage",
+      "description": "Strong cryptography, truncation, tokenization, or hashing protects stored sensitive data."
+    },
+    {
+      "id": "3.6.1",
+      "title": "Cryptographic key management",
+      "description": "Keys used to protect stored account data are generated, stored, and protected against compromise."
+    },
+    {
+      "id": "4.2.1",
+      "title": "Strong cryptography during transmission",
+      "description": "Strong cryptography and validated certificates safeguard sensitive data transmitted over networks."
+    },
+    {
+      "id": "6.2.4",
+      "title": "Software engineering techniques prevent common vulnerabilities",
+      "description": "Input/output validation, safe deserialization, and secure platform APIs prevent common defects."
+    },
+    {
+      "id": "6.3.2",
+      "title": "Third-party software inventory and vulnerability management",
+      "description": "Custom and third-party software components are inventoried and monitored for known vulnerabilities."
+    },
+    {
+      "id": "8.3.1",
+      "title": "Strong authentication and access verification",
+      "description": "Authentication factors and authorization checks are properly enforced before granting access."
+    },
+    {
+      "id": "10.2.1",
+      "title": "Audit log coverage for sensitive data access",
+      "description": "Audit logs are enabled and active for system components and cardholder data; avoid logging raw credentials or PANs."
+    }
+  ]
+}

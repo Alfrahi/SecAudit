@@ -12,7 +12,18 @@
         "CWE-287"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
       "masvs": "MASVS-AUTH-2",
@@ -26,7 +37,18 @@
         "CWE-287"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -38,7 +60,18 @@
         "CWE-307"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "AUTH-CREDENTIAL-AUTOFILL": {
       "masvs": "MASVS-AUTH-1",
@@ -49,7 +82,18 @@
       "cwe": [
         "CWE-287"
       ],
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
       "masvs": "MASVS-PLATFORM-1",
@@ -65,7 +109,20 @@
         "CWE-22"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "CHAIN-PENDINGINTENT-HIJACK": {
       "masvs": "MASVS-PLATFORM-3",
@@ -79,7 +136,18 @@
         "CWE-1022"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "CHAIN-EXPORTED-INPUT-SINK": {
       "masvs": "MASVS-PLATFORM-3",
@@ -97,7 +165,20 @@
         "CWE-927"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "CHAIN-UNTRUSTED-KEY-MATERIAL": {
       "masvs": "MASVS-CRYPTO-1",
@@ -109,7 +190,19 @@
         "CWE-320"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CODE-DESERIALIZE": {
       "masvs": "MASVS-CODE-4",
@@ -125,7 +218,18 @@
         "CWE-502"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "CODE-ENFORCED-UPDATE": {
       "masvs": "MASVS-CODE-2",
@@ -138,7 +242,18 @@
       "cwe": [
         "CWE-1104"
       ],
-      "owasp_top10_category": "M2"
+      "owasp_top10_category": "M2",
+      "compliance": {
+        "pci_dss": [
+          "6.3.2"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "CODE-STRICTMODE-LEAK": {
       "masvs": "MASVS-RESILIENCE-3",
@@ -153,7 +268,18 @@
         "CWE-215"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "CODE-ZIP-SLIP": {
       "masvs": "MASVS-CODE-4",
@@ -169,7 +295,18 @@
         "CWE-22"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "CRYPTO-ATTESTATION-CHALLENGE": {
       "masvs": "MASVS-CRYPTO-1",
@@ -189,7 +326,19 @@
         "CWE-326"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-BIOMETRIC-INVALIDATION": {
       "masvs": "MASVS-AUTH-2",
@@ -203,7 +352,18 @@
         "CWE-287"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "CRYPTO-DEVICE-LOCK-CHECK": {
       "masvs": "MASVS-CRYPTO-2",
@@ -216,7 +376,21 @@
       "cwe": [
         "CWE-287"
       ],
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1",
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-ECB": {
       "masvs": "MASVS-CRYPTO-1",
@@ -235,7 +409,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-GCM-IV-REUSE": {
       "masvs": "MASVS-CRYPTO-2",
@@ -247,7 +433,19 @@
         "CWE-323"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-HARDCODED-KEY": {
       "masvs": "MASVS-CRYPTO-1",
@@ -262,7 +460,19 @@
         "CWE-321"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-INSECURE-PRNG": {
       "masvs": "MASVS-CRYPTO-1",
@@ -277,7 +487,19 @@
         "CWE-338"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-KEY-PROTECTION": {
       "masvs": "MASVS-CRYPTO-1",
@@ -297,7 +519,19 @@
         "CWE-326"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-KEYSTORE": {
       "masvs": "MASVS-CRYPTO-1",
@@ -316,7 +550,19 @@
         "CWE-922"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-KEYSTORE-NO-AUTH": {
       "masvs": "MASVS-AUTH-2",
@@ -332,7 +578,18 @@
         "CWE-326"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "CRYPTO-LEGACY": {
       "masvs": "MASVS-CRYPTO-2",
@@ -345,7 +602,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-LOW-ITERATIONS": {
       "masvs": "MASVS-CRYPTO-2",
@@ -357,7 +626,19 @@
         "CWE-916"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-NOIV": {
       "masvs": "MASVS-CRYPTO-1",
@@ -375,7 +656,19 @@
       "cwe": [
         "CWE-329"
       ],
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-PRNG-STATIC-SEED": {
       "masvs": "MASVS-CRYPTO-1",
@@ -390,7 +683,19 @@
         "CWE-337"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-RSA-PKCS1": {
       "masvs": "MASVS-CRYPTO-2",
@@ -410,7 +715,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-SIGNATURE-WEAK": {
       "masvs": "MASVS-CRYPTO-1",
@@ -422,7 +739,19 @@
         "CWE-347"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-STATICIV": {
       "masvs": "MASVS-CRYPTO-2",
@@ -438,7 +767,19 @@
         "CWE-1204"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-TIMING-COMPARE": {
       "masvs": "MASVS-CRYPTO-2",
@@ -458,7 +799,19 @@
         "CWE-208"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-WEAK-CIPHER": {
       "masvs": "MASVS-CRYPTO-2",
@@ -477,7 +830,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-WEAK-EC-CURVE": {
       "masvs": "MASVS-CRYPTO-2",
@@ -491,7 +856,19 @@
         "CWE-326"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "CRYPTO-WEAK-RSA-KEY": {
       "masvs": "MASVS-CRYPTO-2",
@@ -505,7 +882,19 @@
         "CWE-326"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-AUTH-BIOMETRIC": {
       "masvs": "MASVS-AUTH-2",
@@ -515,7 +904,18 @@
       "mastg_tests": [],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "DYN-AUTH-BIOMETRIC-BOUND": {
       "masvs": "MASVS-AUTH-2",
@@ -524,7 +924,18 @@
       ],
       "mastg_tests": [],
       "cwe": [],
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "DYN-AUTH-TOKEN": {
       "masvs": "MASVS-AUTH-1",
@@ -541,7 +952,18 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1"
+        ]
+      }
     },
     "DYN-CODE-ENFORCED-UPDATE": {
       "masvs": "MASVS-CODE-2",
@@ -554,7 +976,18 @@
       "cwe": [
         "CWE-1104"
       ],
-      "owasp_top10_category": "M2"
+      "owasp_top10_category": "M2",
+      "compliance": {
+        "pci_dss": [
+          "6.3.2"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-CONTENT-RESOLVER": {
       "masvs": "MASVS-PLATFORM-1",
@@ -570,14 +1003,36 @@
         "MASTG-TEST-0366"
       ],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-COVERAGE-GAP": {
       "masvs": "",
       "maswe": [],
       "mastg_tests": [],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-CRYPTO-DEVICE-LOCK": {
       "masvs": "MASVS-CRYPTO-2",
@@ -590,7 +1045,21 @@
       "cwe": [
         "CWE-287"
       ],
-      "owasp_top10_category": "M3"
+      "owasp_top10_category": "M3",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1",
+          "8.3.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-CRYPTO-ECB": {
       "masvs": "MASVS-CRYPTO-1",
@@ -607,7 +1076,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-CRYPTO-KEY-BINDING": {
       "masvs": "MASVS-CRYPTO-1",
@@ -623,7 +1104,19 @@
         "MASTG-TEST-0350"
       ],
       "cwe": [],
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-CRYPTO-KEYSTORE": {
       "masvs": "MASVS-CRYPTO-1",
@@ -640,7 +1133,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-CRYPTO-LEGACY": {
       "masvs": "MASVS-CRYPTO-2",
@@ -654,7 +1159,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-CRYPTO-LOW-ITERATIONS": {
       "masvs": "MASVS-CRYPTO-2",
@@ -666,7 +1183,19 @@
         "CWE-916"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-CRYPTO-PRNG-STATIC-SEED": {
       "masvs": "MASVS-CRYPTO-1",
@@ -681,7 +1210,19 @@
         "CWE-337"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-DETECTOR": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -695,7 +1236,18 @@
         "MASTG-TEST-0341"
       ],
       "cwe": [],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-DETECTOR-VERDICT": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -707,7 +1259,18 @@
         "MASTG-TEST-0325"
       ],
       "cwe": [],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-EXEC": {
       "masvs": "MASVS-PLATFORM-1",
@@ -721,14 +1284,36 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-HOOK-ERROR": {
       "masvs": "",
       "maswe": [],
       "mastg_tests": [],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-IPC-COMPONENTS": {
       "masvs": "MASVS-PLATFORM-1",
@@ -744,7 +1329,18 @@
         "MASTG-TEST-0366"
       ],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-IPC-EXTRAS": {
       "masvs": "MASVS-PLATFORM-3",
@@ -754,7 +1350,18 @@
       "mastg_tests": [],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-IPC-PENDING": {
       "masvs": "MASVS-PLATFORM-3",
@@ -763,7 +1370,18 @@
       ],
       "mastg_tests": [],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-IPC-PROVIDER-WRITE": {
       "masvs": "MASVS-PLATFORM-1",
@@ -780,7 +1398,18 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-LOG-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
@@ -794,7 +1423,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "10.2.1"
+        ],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-NATIVE-LOAD": {
       "masvs": "MASVS-CODE-4",
@@ -806,7 +1447,18 @@
         "CWE-470"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-NET-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -822,7 +1474,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-NET-OBS": {
       "masvs": "MASVS-NETWORK-1",
@@ -838,7 +1502,19 @@
         "MASTG-TEST-0236"
       ],
       "cwe": [],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PLAT-NOTIFICATION": {
       "masvs": "MASVS-PLATFORM-3",
@@ -852,7 +1528,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-PLAT-SCREEN-CAPTURE": {
       "masvs": "MASVS-PLATFORM-3",
@@ -866,7 +1553,21 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "DYN-PRIV-ANALYTICS": {
       "masvs": "MASVS-PRIVACY-2",
@@ -882,7 +1583,17 @@
       "cwe": [
         "CWE-359"
       ],
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PRIV-CLIPBOARD": {
       "masvs": "MASVS-PRIVACY-1",
@@ -894,7 +1605,17 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PRIV-CLIPBOARD-WRITE": {
       "masvs": "MASVS-PRIVACY-1",
@@ -908,7 +1629,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PRIV-DEVICE-ID": {
       "masvs": "MASVS-PRIVACY-2",
@@ -921,7 +1652,17 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PRIV-LOCATION": {
       "masvs": "MASVS-PRIVACY-2",
@@ -934,7 +1675,17 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PRIV-PACKAGE-QUERY": {
       "masvs": "MASVS-PRIVACY-2",
@@ -946,7 +1697,17 @@
         "MASTG-TEST-0319"
       ],
       "cwe": [],
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-PRIV-SMS": {
       "masvs": "MASVS-PRIVACY-2",
@@ -959,7 +1720,17 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-RES-DEBUGGER-DETECT": {
       "masvs": "MASVS-RESILIENCE-4",
@@ -972,7 +1743,18 @@
       "cwe": [
         "CWE-489"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-RES-EMULATOR-DETECT": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -985,7 +1767,18 @@
       "cwe": [
         "CWE-693"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-RES-STRICTMODE": {
       "masvs": "MASVS-RESILIENCE-3",
@@ -999,7 +1792,18 @@
         "CWE-215"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-SSL-CUSTOM-TM": {
       "masvs": "MASVS-NETWORK-2",
@@ -1015,7 +1819,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-SSL-OBS": {
       "masvs": "MASVS-NETWORK-2",
@@ -1028,7 +1844,19 @@
         "MASTG-TEST-0244"
       ],
       "cwe": [],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-SSL-PINNING-ACTIVE": {
       "masvs": "MASVS-NETWORK-2",
@@ -1041,7 +1869,19 @@
         "MASTG-TEST-0244"
       ],
       "cwe": [],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-SSL-UNPIN": {
       "masvs": "MASVS-NETWORK-2",
@@ -1055,7 +1895,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-STORE-EXTERNAL": {
       "masvs": "MASVS-STORAGE-1",
@@ -1069,7 +1921,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-STORE-FILE-MODE": {
       "masvs": "MASVS-STORAGE-1",
@@ -1085,7 +1949,19 @@
         "CWE-732"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-STORE-READBACK": {
       "masvs": "MASVS-STORAGE-1",
@@ -1099,7 +1975,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-STORE-SENSITIVE": {
       "masvs": "MASVS-STORAGE-1",
@@ -1113,7 +2001,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "DYN-STORE-SQLI": {
       "masvs": "MASVS-CODE-4",
@@ -1125,7 +2025,18 @@
         "CWE-89"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "DYN-WEB-INTENT-REDIRECT": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1135,7 +2046,18 @@
       "mastg_tests": [],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-WEB-OBS": {
       "masvs": "MASVS-NETWORK-1",
@@ -1150,7 +2072,19 @@
         "MASTG-TEST-0236"
       ],
       "cwe": [],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-WEB-SSL": {
       "masvs": "MASVS-NETWORK-2",
@@ -1166,7 +2100,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-WEBVIEW": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1176,7 +2122,18 @@
       "mastg_tests": [],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-WEBVIEW-BRIDGE": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1186,7 +2143,18 @@
       "mastg_tests": [],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-WEBVIEW-HTTP": {
       "masvs": "MASVS-NETWORK-1",
@@ -1202,7 +2170,19 @@
       ],
       "cwe": [],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "DYN-WEBVIEW-LOAD": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1211,7 +2191,18 @@
       ],
       "mastg_tests": [],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "DYN-WEBVIEW-SETTINGS": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1220,7 +2211,18 @@
       ],
       "mastg_tests": [],
       "cwe": [],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "IPC-CLIPBOARD-LEAK": {
       "masvs": "MASVS-PRIVACY-1",
@@ -1234,7 +2236,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "IPC-DYNAMIC-LOAD": {
       "masvs": "MASVS-RESILIENCE-2",
@@ -1246,7 +2258,18 @@
         "CWE-470"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "IPC-EXEC": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1262,7 +2285,21 @@
         "CWE-78"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "IPC-EXPLICIT-INTENT": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1274,7 +2311,19 @@
         "CWE-20"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-IMPLICIT-SERVICE-INTENT": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1288,7 +2337,19 @@
         "CWE-927"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-INTENT-REDIRECT": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1300,7 +2361,19 @@
         "CWE-926"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-PENDING-BUILDER": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1312,7 +2385,19 @@
         "CWE-1022"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-PENDING-MUTABLE": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1324,7 +2409,19 @@
         "CWE-1022"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-PENDING-UNSAFE-IMPLICIT": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1339,7 +2436,19 @@
         "CWE-1022"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-PROVIDER-OPENFILE": {
       "masvs": "MASVS-CODE-4",
@@ -1362,7 +2471,18 @@
         "CWE-22"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "IPC-RECEIVER-UNEXPORTED": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1374,7 +2494,19 @@
         "CWE-925"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "IPC-UNTYPED-PARCELABLE": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1389,7 +2521,21 @@
         "CWE-502"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "KT-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -1408,7 +2554,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "KT-COMPANION-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -1425,7 +2583,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "KT-STATIC-IV": {
       "masvs": "MASVS-CRYPTO-2",
@@ -1441,7 +2613,19 @@
         "CWE-1204"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "KT-WEBVIEW-CLIENT": {
       "masvs": "MASVS-NETWORK-2",
@@ -1459,7 +2643,19 @@
         "CWE-295"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "LOG-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
@@ -1475,7 +2671,19 @@
         "CWE-532"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "10.2.1"
+        ],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "LOG-TOKEN-DUMP": {
       "masvs": "MASVS-PRIVACY-1",
@@ -1491,7 +2699,19 @@
         "CWE-532"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "10.2.1"
+        ],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "MANIFEST-ACCESSIBILITY-SERVICE": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1507,7 +2727,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-ALLOWBACKUP": {
       "masvs": "MASVS-STORAGE-1",
@@ -1522,7 +2753,22 @@
         "CWE-530"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-APP-VISIBILITY": {
       "masvs": "MASVS-PRIVACY-2",
@@ -1534,7 +2780,21 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-APPLINK-MISMATCH": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1548,7 +2808,18 @@
         "CWE-939"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-AUTOVERIFY": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1562,7 +2833,18 @@
       "cwe": [
         "CWE-939"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-BACKUP-RULES": {
       "masvs": "MASVS-STORAGE-1",
@@ -1576,7 +2858,22 @@
       "cwe": [
         "CWE-530"
       ],
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -1594,7 +2891,22 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-CUSTOM-PERM": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1613,7 +2925,18 @@
         "CWE-732"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-DANGEROUS-PERMS": {
       "masvs": "MASVS-PRIVACY-1",
@@ -1627,7 +2950,21 @@
         "CWE-250"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-DEBUGGABLE": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -1642,7 +2979,20 @@
         "CWE-489"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "MANIFEST-DEEPLINK": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1655,7 +3005,18 @@
         "CWE-939"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-EXPLICIT-EXPORT": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1666,7 +3027,18 @@
       "cwe": [
         "CWE-926"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-EXPORTED-COMPONENTS": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1677,7 +3049,19 @@
       "cwe": [
         "CWE-926"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-EXPORTED-NO-PERM": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1689,7 +3073,19 @@
         "CWE-926"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-EXPORTED-PROVIDER-PATH": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1708,7 +3104,19 @@
         "CWE-732"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-FILEPROVIDER-PATHS": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1727,7 +3135,18 @@
         "CWE-22"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-FLAG-SECURE": {
       "masvs": "MASVS-PRIVACY-1",
@@ -1742,7 +3161,21 @@
       "cwe": [
         "CWE-200"
       ],
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-FRAMEWORK": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -1756,7 +3189,20 @@
       "cwe": [
         "CWE-1107"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "MANIFEST-INSTALL-PACKAGES": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1770,7 +3216,18 @@
         "CWE-250"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-LEGACY-STORAGE": {
       "masvs": "MASVS-STORAGE-1",
@@ -1786,7 +3243,22 @@
         "CWE-530"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-NETSEC-CFG": {
       "masvs": "MASVS-NETWORK-1",
@@ -1806,7 +3278,22 @@
         "CWE-16"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-NO-PINNING": {
       "masvs": "MASVS-NETWORK-2",
@@ -1821,7 +3308,22 @@
       "cwe": [
         "CWE-295"
       ],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-PINNING": {
       "masvs": "MASVS-NETWORK-2",
@@ -1836,7 +3338,22 @@
       "cwe": [
         "CWE-295"
       ],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-PRIVILEGED-SERVICE": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1850,7 +3367,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-SDK": {
       "masvs": "MASVS-CODE-1",
@@ -1865,7 +3393,20 @@
         "CWE-1104"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M2"
+      "owasp_top10_category": "M2",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4",
+          "6.3.2"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-SHARED-USER-ID": {
       "masvs": "MASVS-PLATFORM-1",
@@ -1885,7 +3426,18 @@
         "CWE-732"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-SIGNING-MODERN": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -1899,7 +3451,20 @@
       "cwe": [
         "CWE-345"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "MANIFEST-TASKAFFINITY": {
       "masvs": "MASVS-PLATFORM-3",
@@ -1911,7 +3476,18 @@
         "CWE-1021"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-USER-CA-LEGACY-SDK": {
       "masvs": "MASVS-NETWORK-1",
@@ -1925,7 +3501,22 @@
         "CWE-295"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1",
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "MANIFEST-V1-ONLY-SIGNING": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -1940,7 +3531,20 @@
         "CWE-345"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-CERT-PINNING": {
       "masvs": "MASVS-NETWORK-2",
@@ -1955,7 +3559,19 @@
       "cwe": [
         "CWE-295"
       ],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -1974,7 +3590,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-CLEARTEXT-IP": {
       "masvs": "MASVS-NETWORK-1",
@@ -1993,7 +3621,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-CRYPTO-ECB": {
       "masvs": "MASVS-CRYPTO-1",
@@ -2013,7 +3653,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-CRYPTO-STATIC-IV": {
       "masvs": "MASVS-CRYPTO-2",
@@ -2029,7 +3681,19 @@
         "CWE-1204"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-CRYPTO-WEAK": {
       "masvs": "MASVS-CRYPTO-2",
@@ -2049,7 +3713,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-HARDENING-EXEC-STACK": {
       "masvs": "MASVS-CODE-4",
@@ -2061,7 +3737,18 @@
         "CWE-119"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-NO-BIND-NOW": {
       "masvs": "MASVS-CODE-4",
@@ -2073,7 +3760,18 @@
         "CWE-119"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-NO-CANARY": {
       "masvs": "MASVS-CODE-4",
@@ -2087,7 +3785,18 @@
         "CWE-120"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-NO-FORTIFY": {
       "masvs": "MASVS-CODE-4",
@@ -2099,7 +3808,18 @@
         "CWE-120"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-NO-PIE": {
       "masvs": "MASVS-CODE-4",
@@ -2113,7 +3833,18 @@
         "CWE-119"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-NO-RELRO": {
       "masvs": "MASVS-CODE-4",
@@ -2125,7 +3856,18 @@
         "CWE-119"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-NOT-STRIPPED": {
       "masvs": "MASVS-RESILIENCE-3",
@@ -2142,7 +3884,18 @@
         "CWE-489"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-HARDENING-RPATH": {
       "masvs": "MASVS-CODE-4",
@@ -2154,7 +3907,18 @@
         "CWE-426"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-JNI-EXPORT": {
       "masvs": "MASVS-RESILIENCE-2",
@@ -2165,7 +3929,18 @@
       "cwe": [
         "CWE-749"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "NATIVE-KEYSTORE": {
       "masvs": "MASVS-CRYPTO-1",
@@ -2183,7 +3958,19 @@
       "cwe": [
         "CWE-922"
       ],
-      "owasp_top10_category": "M10"
+      "owasp_top10_category": "M10",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "NATIVE-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -2200,7 +3987,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "NET-CERT-PINNING": {
       "masvs": "MASVS-NETWORK-2",
@@ -2215,7 +4016,19 @@
       "cwe": [
         "CWE-295"
       ],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -2234,7 +4047,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-GMS-PROVIDER-UPDATED": {
       "masvs": "MASVS-NETWORK-1",
@@ -2247,7 +4072,19 @@
       "cwe": [
         "CWE-327"
       ],
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-HOSTNAME": {
       "masvs": "MASVS-NETWORK-2",
@@ -2265,7 +4102,19 @@
         "CWE-297"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-PIN-STRENGTH": {
       "masvs": "MASVS-NETWORK-2",
@@ -2281,7 +4130,19 @@
         "CWE-295"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-SSLSOCKET-NO-HOSTNAME": {
       "masvs": "MASVS-NETWORK-1",
@@ -2295,7 +4156,19 @@
         "CWE-297"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-TLS-VERSION": {
       "masvs": "MASVS-NETWORK-2",
@@ -2311,7 +4184,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-TRUST-ALL": {
       "masvs": "MASVS-NETWORK-2",
@@ -2329,7 +4214,19 @@
         "CWE-295"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "NET-WEAK-CIPHER-SUITE": {
       "masvs": "MASVS-NETWORK-2",
@@ -2342,7 +4239,19 @@
         "CWE-327"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "PACKER-ANTI-ANALYSIS": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -2353,7 +4262,18 @@
       "cwe": [
         "CWE-693"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "PACKER-OBFUSCATOR": {
       "masvs": "MASVS-RESILIENCE-3",
@@ -2366,7 +4286,18 @@
       "cwe": [
         "CWE-693"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "PACKER-PROTECTED": {
       "masvs": "MASVS-RESILIENCE-3",
@@ -2380,7 +4311,18 @@
         "CWE-693"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "PLAT-DEEPLINK-UNVALIDATED": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2394,7 +4336,18 @@
         "CWE-939"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:L/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-ENCRYPTED-SP": {
       "masvs": "MASVS-STORAGE-1",
@@ -2414,7 +4367,19 @@
       "cwe": [
         "CWE-312"
       ],
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PLAT-KEYBOARD-CACHE": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2428,7 +4393,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-KEYBOARD-CACHE-DISABLED": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2441,7 +4417,18 @@
       "cwe": [
         "CWE-200"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-MEDIA-PROJECTION": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2454,7 +4441,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-NOTIFICATION-VISIBILITY": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2468,7 +4466,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-OVERLAY-WINDOW": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2483,7 +4492,18 @@
         "CWE-1021"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-SCREEN-CAPTURE-DISABLED": {
       "masvs": "MASVS-PRIVACY-1",
@@ -2496,7 +4516,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PLAT-SCREEN-PROTECTION": {
       "masvs": "MASVS-PRIVACY-1",
@@ -2508,7 +4538,17 @@
       "cwe": [
         "CWE-200"
       ],
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PLAT-TAPJACKING-DISABLED": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2523,7 +4563,18 @@
         "CWE-1021"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:N/I:L/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PLAT-TAPJACKING-PROTECTED": {
       "masvs": "MASVS-PLATFORM-3",
@@ -2537,7 +4588,18 @@
       "cwe": [
         "CWE-1021"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "PRIV-APP-VISIBILITY": {
       "masvs": "MASVS-PRIVACY-2",
@@ -2552,7 +4614,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PRIV-BROADCAST": {
       "masvs": "MASVS-PRIVACY-1",
@@ -2568,7 +4640,17 @@
         "CWE-927"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PRIV-CLIPBOARD-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
@@ -2584,7 +4666,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PRIV-DEVICE-ID": {
       "masvs": "MASVS-PRIVACY-2",
@@ -2599,7 +4691,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PRIV-LOCATION": {
       "masvs": "MASVS-PRIVACY-2",
@@ -2614,7 +4716,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PRIV-SMS": {
       "masvs": "MASVS-PRIVACY-2",
@@ -2629,7 +4741,17 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "PRIV-USAGE-STATS": {
       "masvs": "MASVS-PRIVACY-2",
@@ -2645,7 +4767,17 @@
         "CWE-359"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M6"
+      "owasp_top10_category": "M6",
+      "compliance": {
+        "pci_dss": [],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "RES-APP-INTEGRITY-CHECK": {
       "masvs": "MASVS-RESILIENCE-2",
@@ -2658,7 +4790,18 @@
       "cwe": [
         "CWE-353"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "RES-DEBUGGER-DETECTION": {
       "masvs": "MASVS-RESILIENCE-4",
@@ -2671,7 +4814,18 @@
       "cwe": [
         "CWE-489"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "RES-DEVICE-ATTESTATION": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -2682,7 +4836,18 @@
       "cwe": [
         "CWE-345"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "RES-EMULATOR-DETECTION": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -2693,7 +4858,18 @@
       "cwe": [
         "CWE-693"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "SCA-CVE": {
       "masvs": "MASVS-CODE-3",
@@ -2707,7 +4883,18 @@
       "cwe": [
         "CWE-1395"
       ],
-      "owasp_top10_category": "M2"
+      "owasp_top10_category": "M2",
+      "compliance": {
+        "pci_dss": [
+          "6.3.2"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "SECRET-ASSIGN": {
       "masvs": "MASVS-STORAGE-2",
@@ -2724,7 +4911,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-AWS-KEY": {
       "masvs": "MASVS-STORAGE-2",
@@ -2741,7 +4942,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-FIREBASE-URL": {
       "masvs": "MASVS-STORAGE-2",
@@ -2758,7 +4973,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:L/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-GOOGLE-API": {
       "masvs": "MASVS-STORAGE-2",
@@ -2774,7 +5003,21 @@
       "cwe": [
         "CWE-798"
       ],
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-JWT-TOKEN": {
       "masvs": "MASVS-STORAGE-2",
@@ -2791,7 +5034,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-PRIVATEKEY": {
       "masvs": "MASVS-STORAGE-2",
@@ -2808,7 +5065,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-SLACK-WEBHOOK": {
       "masvs": "MASVS-STORAGE-2",
@@ -2825,7 +5096,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "SECRET-STRIPE-KEY": {
       "masvs": "MASVS-STORAGE-2",
@@ -2842,7 +5127,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "STORE-ENCRYPTED-DATASTORE": {
       "masvs": "MASVS-STORAGE-1",
@@ -2857,7 +5156,19 @@
       "cwe": [
         "CWE-312"
       ],
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-ENCRYPTED-DB": {
       "masvs": "MASVS-STORAGE-1",
@@ -2876,7 +5187,19 @@
       "cwe": [
         "CWE-312"
       ],
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-EXTERNAL": {
       "masvs": "MASVS-STORAGE-1",
@@ -2897,7 +5220,19 @@
         "CWE-522"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-EXTERNAL-APPSCOPED": {
       "masvs": "MASVS-STORAGE-1",
@@ -2916,7 +5251,19 @@
       "cwe": [
         "CWE-312"
       ],
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-MODE": {
       "masvs": "MASVS-STORAGE-1",
@@ -2936,7 +5283,19 @@
         "CWE-732"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-PLAINTEXT": {
       "masvs": "MASVS-STORAGE-1",
@@ -2956,7 +5315,19 @@
         "CWE-312"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-PLAINTEXT-DB": {
       "masvs": "MASVS-STORAGE-1",
@@ -2976,7 +5347,19 @@
         "CWE-312"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-SQLI": {
       "masvs": "MASVS-CODE-4",
@@ -2992,7 +5375,18 @@
         "CWE-89"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "STORE-TEMP-FILE": {
       "masvs": "MASVS-STORAGE-1",
@@ -3008,7 +5402,19 @@
         "CWE-377"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-UNENCRYPTED-MMKV": {
       "masvs": "MASVS-STORAGE-1",
@@ -3020,7 +5426,19 @@
         "CWE-312"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-UNENCRYPTED-REALM": {
       "masvs": "MASVS-STORAGE-1",
@@ -3032,7 +5450,19 @@
         "CWE-312"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "STORE-UNENCRYPTED-ROOM": {
       "masvs": "MASVS-STORAGE-1",
@@ -3044,7 +5474,19 @@
         "CWE-312"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "TRACKER-SDK": {
       "masvs": "MASVS-PRIVACY-2",
@@ -3056,7 +5498,20 @@
       "cwe": [
         "CWE-359"
       ],
-      "owasp_top10_category": "M2"
+      "owasp_top10_category": "M2",
+      "compliance": {
+        "pci_dss": [
+          "6.3.2"
+        ],
+        "gdpr": [
+          "Art. 33",
+          "Art. 5(1)(c)"
+        ],
+        "soc2": [
+          "CC6.7",
+          "CC7.1"
+        ]
+      }
     },
     "WEB-ASSET-LOADER": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3073,7 +5528,18 @@
       "cwe": [
         "CWE-926"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "WEB-CONTENT-ACCESS": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3088,7 +5554,18 @@
         "CWE-200"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "WEB-EVALUATE-JS": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3104,7 +5581,20 @@
         "CWE-79"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "WEB-FILE-ACCESS": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3122,7 +5612,18 @@
         "CWE-79"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "WEB-HTTPAUTH-PROCEED": {
       "masvs": "MASVS-NETWORK-2",
@@ -3138,7 +5639,19 @@
         "CWE-287"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "WEB-INTENT-REDIRECT": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3154,7 +5667,18 @@
         "CWE-926"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "WEB-INTENT-SCHEME": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3170,7 +5694,18 @@
         "CWE-926"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "WEB-JS-BRIDGE": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3182,7 +5717,20 @@
         "CWE-749"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "WEB-JS-ENABLED": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3198,7 +5746,20 @@
         "CWE-749"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M4"
+      "owasp_top10_category": "M4",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25",
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC7.1",
+          "CC8.1"
+        ]
+      }
     },
     "WEB-MIXED-CONTENT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3217,7 +5778,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "WEB-RENDER-CRASH": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -3231,7 +5804,18 @@
       "cwe": [
         "CWE-755"
       ],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "WEB-SAFEBROWSING-DISABLED": {
       "masvs": "MASVS-RESILIENCE-2",
@@ -3243,7 +5827,18 @@
         "CWE-16"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "WEB-SAVE-PASSWORD": {
       "masvs": "MASVS-STORAGE-1",
@@ -3264,7 +5859,19 @@
         "CWE-312"
       ],
       "cvss_vector": "CVSS:3.1/AV:P/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "WEB-SSL-ERROR": {
       "masvs": "MASVS-NETWORK-2",
@@ -3282,7 +5889,19 @@
         "CWE-295"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "WEB-UNIVERSAL-FILE-ACCESS": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3300,7 +5919,18 @@
         "CWE-79"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "XPLAT-CAPACITOR-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3315,7 +5945,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-CAPACITOR-CONFIG": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3331,7 +5973,18 @@
       "cwe": [
         "CWE-749"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "XPLAT-CAPACITOR-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -3348,7 +6001,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-CAPACITOR-STORAGE": {
       "masvs": "MASVS-STORAGE-1",
@@ -3364,7 +6031,19 @@
         "CWE-922"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-CORDOVA-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3379,7 +6058,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-CORDOVA-CONFIG": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3395,7 +6086,18 @@
       "cwe": [
         "CWE-749"
       ],
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "XPLAT-CORDOVA-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -3412,7 +6114,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-CORDOVA-STORAGE": {
       "masvs": "MASVS-STORAGE-1",
@@ -3428,7 +6144,19 @@
         "CWE-922"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-FLUTTER-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3443,7 +6171,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-FLUTTER-METADATA": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -3455,7 +6195,18 @@
         "MASTG-TEST-0325"
       ],
       "cwe": [],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "XPLAT-FLUTTER-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -3472,7 +6223,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-RN-ASYNCSTORAGE": {
       "masvs": "MASVS-STORAGE-1",
@@ -3488,7 +6253,19 @@
         "CWE-922"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M9"
+      "owasp_top10_category": "M9",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-RN-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3503,7 +6280,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-RN-HERMES": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -3515,7 +6304,18 @@
         "MASTG-TEST-0325"
       ],
       "cwe": [],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "XPLAT-RN-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -3532,7 +6332,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-UNITY-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3547,7 +6361,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-UNITY-IL2CPP": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -3559,7 +6385,18 @@
         "MASTG-TEST-0325"
       ],
       "cwe": [],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "XPLAT-UNITY-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -3576,7 +6413,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-XAMARIN-ASSEMBLIES": {
       "masvs": "MASVS-RESILIENCE-1",
@@ -3588,7 +6439,18 @@
         "MASTG-TEST-0325"
       ],
       "cwe": [],
-      "owasp_top10_category": "M7"
+      "owasp_top10_category": "M7",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC8.1"
+        ]
+      }
     },
     "XPLAT-XAMARIN-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -3603,7 +6465,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-XAMARIN-SECRET": {
       "masvs": "MASVS-STORAGE-2",
@@ -3620,7 +6494,21 @@
         "CWE-798"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M1"
+      "owasp_top10_category": "M1",
+      "compliance": {
+        "pci_dss": [
+          "3.5.1",
+          "3.6.1"
+        ],
+        "gdpr": [
+          "Art. 32",
+          "Art. 33"
+        ],
+        "soc2": [
+          "CC6.1",
+          "CC6.7"
+        ]
+      }
     },
     "MANIFEST-WEAK-PERM-GUARD": {
       "masvs": "MASVS-PLATFORM-2",
@@ -3632,7 +6520,18 @@
         "CWE-926"
       ],
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N",
-      "owasp_top10_category": "M8"
+      "owasp_top10_category": "M8",
+      "compliance": {
+        "pci_dss": [
+          "6.2.4"
+        ],
+        "gdpr": [
+          "Art. 25"
+        ],
+        "soc2": [
+          "CC7.1"
+        ]
+      }
     },
     "XPLAT-XAMARIN-TLS-BYPASS": {
       "masvs": "MASVS-NETWORK-2",
@@ -3648,7 +6547,19 @@
         "CWE-295"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     },
     "XPLAT-XAMARIN-CLEARTEXT-CALL": {
       "masvs": "MASVS-NETWORK-1",
@@ -3663,7 +6574,19 @@
         "CWE-319"
       ],
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
-      "owasp_top10_category": "M5"
+      "owasp_top10_category": "M5",
+      "compliance": {
+        "pci_dss": [
+          "4.2.1"
+        ],
+        "gdpr": [
+          "Art. 32"
+        ],
+        "soc2": [
+          "CC6.6",
+          "CC6.7"
+        ]
+      }
     }
   },
   "ios_rule_count": 57,

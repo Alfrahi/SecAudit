@@ -106,8 +106,12 @@ from .report_score import (
     posture_grade,
 )
 from .report_render_common import (
+    COMPLIANCE_FRAMEWORKS,
+    compliance_summary,
+    enabled_compliance_frameworks,
     owasp_top10_enabled,
     owasp_top10_summary,
+    render_compliance_markdown,
     render_owasp_top10_markdown,
 )
 from .report_diff import (
@@ -1556,6 +1560,8 @@ __all__ = [
     "SCORE_LEGEND", "POSTURE_GRADE_BY_RATING", "posture_grade",
     "CVSS_HEURISTIC_DISCLAIMER", "CVSS_METRIC_MAP", "compute_cvss_base",
     "owasp_top10_enabled", "owasp_top10_summary", "render_owasp_top10_markdown",
+    "COMPLIANCE_FRAMEWORKS", "compliance_summary", "enabled_compliance_frameworks",
+    "render_compliance_markdown",
     "VERIFICATION_SCHEMA_VERSION", "VERIFICATION_SIDECAR_NAME",
     "apply_verification_sidecar", "load_verification_sidecar",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",

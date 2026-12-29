@@ -876,6 +876,7 @@ machine-specific absolute paths.
     "cvss_enabled": false,            // opt-in heuristic CVSS v3.1 base-score helper flag (not authoritative CVSS; library helper only)
     "owasp_top10_enabled": false,     // opt-in OWASP Mobile Top 10 (M1-M10) overlay helper flag (library helper only)
     "verification_enabled": false,    // opt-in manual verification sidecar merge (work/<slug>/verification.json)
+    "compliance_frameworks": [],      // opt-in compliance overlay helper flag: pci_dss, gdpr, soc2 (library helper only)
     "branding": {                     // opt-in assessor branding; every field empty = a neutral, client-safe report
       "organization_name": "",        // byline ("Prepared by:") in the MD/HTML/PDF header
       "footer_text": "",              // footer at the end of MD/HTML/PDF
@@ -4586,7 +4587,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3644 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3650 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

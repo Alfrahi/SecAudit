@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0.0",
+  "framework": "gdpr",
+  "title": "GDPR",
+  "version": "EU 2016/679",
+  "controls": [
+    {
+      "id": "Art. 5(1)(c)",
+      "title": "Data minimisation",
+      "description": "Personal data collected and processed is adequate, relevant, and limited to what is necessary."
+    },
+    {
+      "id": "Art. 25",
+      "title": "Data protection by design and by default",
+      "description": "Default configuration and architecture minimize exposure of personal data."
+    },
+    {
+      "id": "Art. 32",
+      "title": "Security of processing",
+      "description": "Appropriate technical measures ensure confidentiality, integrity, and resilience of processing."
+    },
+    {
+      "id": "Art. 33",
+      "title": "Personal data breach notification readiness",
+      "description": "Exposure of personal data or credentials creates breach-notification obligations to the supervisory authority."
+    }
+  ]
+}

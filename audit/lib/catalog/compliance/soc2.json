@@ -1,0 +1,33 @@
+{
+  "schema_version": "1.0.0",
+  "framework": "soc2",
+  "title": "SOC 2",
+  "version": "2017 (rev. 2022)",
+  "controls": [
+    {
+      "id": "CC6.1",
+      "title": "Logical access controls",
+      "description": "Logical access to software components, credentials, and data is restricted to authorized entities."
+    },
+    {
+      "id": "CC6.6",
+      "title": "Network boundary protection",
+      "description": "Logical access across external communication boundaries is protected against unauthorized interception."
+    },
+    {
+      "id": "CC6.7",
+      "title": "Data protection in transmission and storage",
+      "description": "Information is protected against unauthorized disclosure or modification in transit and at rest."
+    },
+    {
+      "id": "CC7.1",
+      "title": "Vulnerability and configuration management",
+      "description": "Systems and third-party dependencies are monitored for known vulnerabilities and misconfigurations."
+    },
+    {
+      "id": "CC8.1",
+      "title": "Secure development and binary integrity",
+      "description": "Changes and distributed binaries incorporate integrity and secure-coding safeguards."
+    }
+  ]
+}
