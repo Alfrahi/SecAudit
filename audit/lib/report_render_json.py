@@ -48,6 +48,7 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
     "sbom_section",
     "analyst_review_section",
     "appendix_b",
+    "compare_section",
     "owasp_top10_section",
     "compliance_section",
     "cvss_disclaimer",
@@ -86,6 +87,7 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     # rollup of the same populations the JSON carries structured (findings,
     # score, coverage), so a metadata copy would duplicate them.
     "executive_summary",
+    "compare_diff",
 })
 
 

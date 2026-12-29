@@ -142,6 +142,7 @@ from .report_render import (
     _active,
     _appendix_b,
     _block,
+    _build_finding_anchors,
     _engagement_block,
     _ensure_canonical_v1,
     _format_source,
@@ -165,6 +166,7 @@ from .report_render import (
     render,
     render_endpoint_section,
     render_analyst_review_section,
+    render_compare_summary_markdown,
     render_html,
     render_json,
     render_markdown,
@@ -395,7 +397,8 @@ def render_app(apk: Path, include_potential: bool = False,
                *,
                compact_json: bool = False,
                coverage_profile: dict[str, Any] | None = None,
-               required_stages: list[str] | None = None) -> RenderResult:
+               required_stages: list[str] | None = None,
+               compare_diff: dict[str, Any] | None = None) -> RenderResult:
     c = C.as_config(cfg)
     # One population, built once: every bucket, the score, the identities and
     # the artefact reads below come from the shared immutable view model, so
@@ -798,7 +801,10 @@ def render_app(apk: Path, include_potential: bool = False,
     # populations directly).
     context["executive_summary"] = executive_summary(
         primary, vm.score, vm.rating, status, pos, cfg=c,
+        finding_anchors=_build_finding_anchors(primary),
     )
+    if compare_diff is not None:
+        context["compare_section"] = render_compare_summary_markdown(compare_diff)
     if str(fmt).lower().strip() == "pdf":
         # Opt-in PDF export: bytes, not text.  A missing backend raises
         # PdfBackendUnavailable (handled per target in run() like a refused

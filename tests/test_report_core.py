@@ -3054,5 +3054,141 @@ class TestReportBranding(unittest.TestCase):
         self.assertNotIn("Prepared by", captured[0])
 
 
+class TestExecutiveNavAndCompareSection(unittest.TestCase):
+    """Cross-links from executive summary to §4 anchors and optional compare diff section."""
+
+    def _findings(self):
+        return [
+            {
+                "rule_id": "NET-CLEARTEXT",
+                "title": "Cleartext HTTP traffic allowed",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": "MASVS-NETWORK-1",
+                "location": "AndroidManifest.xml:10",
+                "evidence": "usesCleartextTraffic=true",
+            },
+            {
+                "rule_id": "CRYPTO-ECB",
+                "title": "AES/ECB mode in use",
+                "severity": "medium",
+                "confidence": "likely",
+                "masvs": "MASVS-CRYPTO-1",
+                "location": "Crypto.java:42",
+                "evidence": "AES/ECB/PKCS5Padding",
+            },
+        ]
+
+    def _ctx(self, findings, *, compare_diff=None):
+        anchors = R._build_finding_anchors(findings)
+        ctx = {
+            "pkg": "com.example.nav",
+            "version": "1.0",
+            "apk": "app.apk",
+            "sha": "0" * 64,
+            "ts": "2026-01-01T00:00:00Z",
+            "honesty_note": "note",
+            "sev_table": "| High | 1 |",
+            "score": 65,
+            "rating": "acceptable",
+            "coverage": "| static | ran |",
+            "masvs_table": "| MASVS-NETWORK-1 | 1 |",
+            "positives": "- none",
+            "zap_scope": "observed",
+            "findings": "\n".join(R._block(f, i) for i, f in enumerate(findings, 1)),
+            "executive_summary": R.executive_summary(
+                findings, 65, "acceptable", {}, finding_anchors=anchors
+            ),
+        }
+        if compare_diff is not None:
+            ctx["compare_diff"] = compare_diff
+        return ctx
+
+    def test_priority_anchors_match_rendered_html_heading_ids(self):
+        import re
+
+        findings = self._findings()
+        ctx = self._ctx(findings)
+        md = R.render_markdown(findings, context=ctx)
+        self.assertIn("(#1-cleartext-http-traffic-allowed)", md)
+        self.assertIn("(#2-aes-ecb-mode-in-use)", md)
+        html_out = R.render_html(findings, context=ctx)
+        hrefs = re.findall(r'<a href="#([a-z0-9-]+)">', html_out)
+        ids = set(re.findall(r'id="([a-z0-9-]+)"', html_out))
+        self.assertIn("1-cleartext-http-traffic-allowed", hrefs)
+        self.assertIn("2-aes-ecb-mode-in-use", hrefs)
+        for href in hrefs:
+            self.assertIn(href, ids)
+
+    def test_standalone_executive_summary_omits_links(self):
+        findings = self._findings()
+        es = R.executive_summary(findings, 65, "acceptable", {})
+        self.assertIn("**Cleartext HTTP traffic allowed**", es)
+        self.assertNotIn("](#", es)
+
+    def test_compare_section_omitted_without_diff(self):
+        findings = self._findings()
+        ctx = self._ctx(findings)
+        md = R.render_markdown(findings, context=ctx)
+        self.assertNotIn("## Comparison with previous run", md)
+        html_out = R.render_html(findings, context=ctx)
+        self.assertNotIn("Comparison with previous run", html_out)
+
+    def test_compare_section_renders_counts_delta_and_omits_from_json_metadata(self):
+        findings = self._findings()
+        diff = R.compare_reports(
+            {"package": "com.example.nav", "score": 65, "findings": findings},
+            {"package": "com.example.nav", "score": 80, "findings": findings[1:]},
+        )
+        diff["stage_coverage_changes"] = ["dynamic: not_run -> ran"]
+        ctx = self._ctx(findings, compare_diff=diff)
+        md = R.render_markdown(findings, context=ctx)
+        self.assertIn("## Comparison with previous run", md)
+        self.assertLess(md.index("## Executive summary"), md.index("## Comparison with previous run"))
+        self.assertLess(md.index("## Comparison with previous run"), md.index("## 1. Summary"))
+        self.assertIn("| New | 1 |", md)
+        self.assertIn("| Unchanged | 1 |", md)
+        self.assertIn("**Score delta:** -15", md)
+        self.assertIn("dynamic: not_run -> ran", md)
+        html_out = R.render_html(findings, context=ctx)
+        self.assertIn("Comparison with previous run", html_out)
+        doc = json.loads(R.render_json(findings, context=ctx))
+        self.assertNotIn("compare_section", doc["metadata"])
+        self.assertNotIn("compare_diff", doc["metadata"])
+
+    def test_anchor_edge_cases_asterisks_and_heading_collision(self):
+        import re
+
+        findings = [
+            {
+                "rule_id": "CUSTOM-SUMMARY",
+                "title": "Summary",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": "MASVS-PLATFORM-1",
+                "location": "A.java:1",
+                "evidence": "ev",
+            },
+            {
+                "rule_id": "CUSTOM-STARS",
+                "title": "Foo **bar** *baz*",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": "MASVS-PLATFORM-1",
+                "location": "B.java:2",
+                "evidence": "ev",
+            },
+        ]
+        ctx = self._ctx(findings)
+        html_out = R.render_html(findings, context=ctx)
+        hrefs = re.findall(r'<a href="#([a-z0-9-]+)">', html_out)
+        ids = set(re.findall(r'id="([a-z0-9-]+)"', html_out))
+        self.assertIn("1-summary-2", hrefs)
+        self.assertIn("1-summary-2", ids)
+        self.assertIn('<strong><a href="#2-foo-bar-baz">Foo bar baz</a></strong>', html_out)
+        for href in hrefs:
+            self.assertIn(href, ids)
+
+
 if __name__ == "__main__":
     unittest.main()

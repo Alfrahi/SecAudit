@@ -7,6 +7,7 @@ facade so cross-format rendering stays strictly acyclic.
 from __future__ import annotations
 
 import base64
+import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -87,6 +88,14 @@ def _prose_code(val) -> str:
     the ``Files:`` entries and ``_clean_cell`` handle it.
     """
     return _clean_prose(val).replace("`", "'")
+
+
+def _heading_slug(text: str, seen: dict[str, int]) -> str:
+    """Derive a deterministic, unique lowercase HTML/Markdown anchor slug."""
+    base = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
+    cnt = seen.get(base, 0) + 1
+    seen[base] = cnt
+    return base if cnt == 1 else f"{base}-{cnt}"
 
 
 # --- Opt-in report branding (``report.branding``) -------------------------
