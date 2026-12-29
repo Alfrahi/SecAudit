@@ -836,7 +836,7 @@ machine-specific absolute paths.
                "exercise": "none", "exercise_max_components": 25,
                "exercise_ui_steps": 15, "exercise_monkey_events": 25 },
 
-  "cache": { "enabled": true, "max_entries": 20, "max_bytes": 2147483648 },
+  "cache": { "enabled": true, "incremental_enabled": false, "max_entries": 20, "max_bytes": 2147483648 },
 
   "budgets": {
     "inventory": 120,
@@ -4587,7 +4587,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3653 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3662 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

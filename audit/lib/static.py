@@ -497,6 +497,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         and int(cc["max_entries"]) != 0
         and int(cc["max_bytes"]) != 0
     )
+    incremental_enabled = cache_enabled and bool(cc.get("incremental_enabled")) and not skip_decompile
     tool_versions = C.resolve_tool_versions(cfg=c, tools=("apktool", "jadx"))
     analyzer_ver = static_analyzer_version()
     scan_cfg_digest = _scan_config_digest(c, include_sdk_scan=effective_sdk_scan)
@@ -506,17 +507,6 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         analyzer_version=analyzer_ver,
     )
     cache_root = C.cache_dir(cfg=c)
-
-    cached_hit = None
-    if cache_enabled and not skip_decompile:
-        cached_hit = _lookup_and_restore_cache(
-            cache_root=cache_root,
-            cache_key=cache_key,
-            apk_sha256=apk_sha256,
-            tool_versions=tool_versions,
-            analyzer_ver=analyzer_ver,
-        )
-
     base = C.workdir_for(canonical_apk, cfg=c)
     stem_dir = C.work_dir(cfg=c) / C.slugify(canonical_apk.stem)
     resolved_apk = str(canonical_apk.resolve())
@@ -552,6 +542,53 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             unlink_static=True,
         )
     inv = C.read_json(base / "inventory.json") or C.read_json(stem_dir / "inventory.json") or {}
+    inv_digest_now = _inv_cache_digest(inv)
+    if incremental_enabled:
+        static_path = base / "static.json"
+        if static_path.is_file() and not static_path.is_symlink():
+            existing_static = C.read_json(static_path)
+            if C.is_incremental_hit(
+                existing_static,
+                apk_sha256=apk_sha256,
+                cache_key=cache_key,
+                scan_config_digest=scan_cfg_digest,
+                inv_digest=inv_digest_now,
+            ):
+                C.log(f"incremental hit for {canonical_apk.name} ({apk_sha256[:12]}...); skipping static analysis")
+                out = dict(existing_static)
+                prev_cache = dict(out.get("cache") or {})
+                prev_cache.update({
+                    "enabled": True,
+                    "incremental_enabled": True,
+                    "incremental_hit": True,
+                    "hit": True,
+                    "reused_decode": True,
+                    "reused_decompile": True,
+                    "reused_findings": True,
+                    "key": cache_key,
+                    "scan_config_digest": scan_cfg_digest,
+                    "inv_digest": inv_digest_now,
+                    "reason": "incremental_hit",
+                })
+                out["cache"] = prev_cache
+                _record_static_manifest(
+                    base,
+                    apk_sha256=apk_sha256,
+                    started=started,
+                    cfg=c,
+                    cache_info=prev_cache,
+                    tool_versions=tool_versions,
+                )
+                return out
+    cached_hit = None
+    if cache_enabled and not skip_decompile:
+        cached_hit = _lookup_and_restore_cache(
+            cache_root=cache_root,
+            cache_key=cache_key,
+            apk_sha256=apk_sha256,
+            tool_versions=tool_versions,
+            analyzer_ver=analyzer_ver,
+        )
     pkg = inv.get("package")
     if not pkg and cached_hit is not None:
         cached_pkg = str(cached_hit["meta"].get("package") or "").strip()
@@ -704,6 +741,8 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                 "reused_decompile": True,
                 "reused_findings": True,
                 "key": cache_key,
+                "scan_config_digest": scan_cfg_digest,
+                "inv_digest": inv_digest_now,
                 "tool_versions": tool_versions,
                 "analyzer_version": analyzer_ver,
                 "reason": "cache_hit",
@@ -1022,6 +1061,8 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         "reused_decompile": reused_decompile,
         "reused_findings": False,
         "key": cache_key,
+        "scan_config_digest": scan_cfg_digest,
+        "inv_digest": _inv_cache_digest(inv),
         "tool_versions": tool_versions,
         "analyzer_version": analyzer_ver,
         "reason": cache_reason,

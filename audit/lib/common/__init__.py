@@ -69,6 +69,8 @@ from .cache import (
     _MANIFEST_LOCK,
     _next_lru_ns,
     cache_config,
+    is_incremental_hit,
+    should_use_incremental,
     cache_dir,
     cache_lock,
     clear_cache,
@@ -247,6 +249,7 @@ __all__ = [
     "clear_stage_status", "load_run_manifest", "load_consolidated_run_manifest",
     # cache
     "cache_lock", "cache_config", "cache_dir", "compute_cache_key",
+    "is_incremental_hit", "should_use_incremental",
     "touch_cache_entry", "evict_cache_lru", "clear_cache",
     # baseline
     "baseline_path", "parse_iso_date", "check_rule_id_typos",

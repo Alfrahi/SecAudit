@@ -280,6 +280,7 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "cache": {
         "enabled": (bool,),
+        "incremental_enabled": (bool,),
         "max_entries": (int,),
         "max_bytes": (int,),
     },
@@ -1325,6 +1326,7 @@ def default_config() -> dict:
         },
         "cache": {
             "enabled": True,
+            "incremental_enabled": False,
             "max_entries": 20,
             "max_bytes": 2147483648,
         },

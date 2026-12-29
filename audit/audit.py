@@ -2117,7 +2117,9 @@ def _main_impl(args) -> int:
         cfg.setdefault("paths", {})["reports"] = args.reports_dir
         os.environ["SECAUDIT_REPORTS_DIR"] = args.reports_dir
     if getattr(args, "no_cache", False):
-        cfg.setdefault("cache", {})["enabled"] = False
+        cache_sec = cfg.setdefault("cache", {})
+        cache_sec["enabled"] = False
+        cache_sec["incremental_enabled"] = False
     # A coverage profile is resolved against the effective config before any
     # stage work: a typo must fail the CLI (exit 2) instead of silently
     # downgrading the coverage gate to the fixed behaviour.

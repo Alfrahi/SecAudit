@@ -1601,3 +1601,107 @@ class TestApkSizeGate(unittest.TestCase):
         entry = C.load_run_manifest(C.workdir_for(apk, cfg=cfg))["static"]
         self.assertEqual(entry["status"], "not_run")
         self.assertIn("scan.max_apk_bytes", entry["reason"])
+
+
+class TestIncrementalStaticAnalysis(unittest.TestCase):
+    """Cross-run incremental skipping in ``static.analyse_apk()``."""
+
+    def setUp(self):
+        self._td = tempfile.TemporaryDirectory()
+        self.root = Path(self._td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True, exist_ok=True)
+        self.apks = self.root / "apks"
+        self.apks.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        self._td.cleanup()
+
+    def _apk(self, name: str, data: bytes) -> Path:
+        p = self.apks / name
+        p.write_bytes(data)
+        return p
+
+    def _cfg(self, *, enabled: bool = True, incremental: bool = True) -> C.Config:
+        return C.Config({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "cache": {
+                "enabled": enabled,
+                "incremental_enabled": incremental,
+                "max_entries": 20,
+                "max_bytes": 100_000_000,
+            },
+        })
+
+    def _seed_static(self, apk: Path, cfg: C.Config, *, pkg: str = "com.example.inc") -> Path:
+        sha = C.sha256_file(apk)
+        wd = C.workdir_for(apk, cfg=cfg)
+        wd.mkdir(parents=True, exist_ok=True)
+        inv = {"package": pkg, "sha256": sha}
+        C.write_json(wd / "inventory.json", inv)
+        tools = C.resolve_tool_versions(cfg=cfg, tools=("apktool", "jadx"))
+        key = C.compute_cache_key(
+            apk_sha256=sha,
+            tool_versions=tools,
+            analyzer_version=S.static_analyzer_version(),
+        )
+        scan_digest = S._scan_config_digest(cfg, include_sdk_scan=bool(cfg.get("scan.include_sdk_scan", False)))
+        inv_digest = S._inv_cache_digest(inv)
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "hash": sha,
+            "findings": [{"rule_id": "CRYPTO-ECB", "severity": "high"}],
+            "coverage": {},
+            "cache": {
+                "enabled": True,
+                "hit": False,
+                "key": key,
+                "scan_config_digest": scan_digest,
+                "inv_digest": inv_digest,
+            },
+        })
+        return wd
+
+    def test_incremental_hit_skips_decode_decompile_and_scan(self):
+        apk = self._apk("app.apk", b"apk-v1")
+        cfg = self._cfg(enabled=True, incremental=True)
+        wd = self._seed_static(apk, cfg)
+        with (
+            mock.patch.object(S, "_lookup_and_restore_cache", side_effect=AssertionError("cache lookup must not run")),
+            mock.patch.object(S, "decode", side_effect=AssertionError("decode must not run")),
+            mock.patch.object(S, "decompile", side_effect=AssertionError("decompile must not run")),
+            mock.patch.object(S, "scan_code", side_effect=AssertionError("scan_code must not run")),
+        ):
+            res = S.analyse_apk(apk, cfg=cfg)
+        self.assertTrue(res["cache"]["incremental_hit"])
+        self.assertEqual(res["cache"]["reason"], "incremental_hit")
+        self.assertEqual(len(res["findings"]), 1)
+        manifest = C.load_run_manifest(wd)
+        self.assertEqual(manifest["static"]["status"], "ok")
+
+    def test_incremental_disabled_or_no_cache_runs_analysis(self):
+        apk = self._apk("app.apk", b"apk-v1")
+        for cfg in (self._cfg(enabled=True, incremental=False), self._cfg(enabled=False, incremental=True)):
+            self._seed_static(apk, cfg)
+            with (
+                mock.patch.object(S, "decode", return_value=self.work / "dec") as dec,
+                mock.patch.object(S, "decompile", return_value=self.work / "jadx"),
+                mock.patch.object(S, "scan_code", return_value=[]),
+            ):
+                res = S.analyse_apk(apk, cfg=cfg)
+            self.assertTrue(dec.called)
+            self.assertFalse(res["cache"].get("incremental_hit", False))
+
+    def test_incremental_miss_when_apk_hash_changes(self):
+        apk = self._apk("app.apk", b"apk-v1")
+        cfg = self._cfg(enabled=True, incremental=True)
+        self._seed_static(apk, cfg)
+        apk.write_bytes(b"apk-v2-changed")
+        with (
+            mock.patch.object(S, "decode", return_value=self.work / "dec") as dec,
+            mock.patch.object(S, "decompile", return_value=self.work / "jadx"),
+            mock.patch.object(S, "scan_code", return_value=[]),
+        ):
+            res = S.analyse_apk(apk, cfg=cfg)
+        self.assertTrue(dec.called)
+        self.assertFalse(res["cache"].get("incremental_hit", False))

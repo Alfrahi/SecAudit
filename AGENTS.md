@@ -119,7 +119,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3653 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3662 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -258,6 +258,12 @@ discrepancy and fix the right doc — don't silently pick one.
   `refuted`→`manually_refuted`, `needs-review`→`needs_review`); exploitability
   is strictly producer-supplied (never inferred) and verification metadata
   never alters `finding_id` or scoring.
+- Cross-run incremental static analysis: `cache.incremental_enabled` (default
+  `false`, mirrored in both config surfaces) enables fast-path skipping in
+  `static.analyse_apk()` when an existing `work/<slug>/static.json` matches the
+  current APK SHA-256, `cache.key`, `cache.scan_config_digest`, and
+  `cache.inv_digest` (and was not interrupted). `--no-cache` disables both
+  `cache.enabled` and `cache.incremental_enabled`.
 - Compliance framework overlays: `report.compliance_frameworks` (default `[]`,
   mirrored in both config surfaces) selects versioned compliance mapping
   catalogs (`pci_dss`, `gdpr`, `soc2`) under `audit/lib/catalog/compliance/`

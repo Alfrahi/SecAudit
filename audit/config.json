@@ -320,6 +320,7 @@
   },
   "cache": {
     "enabled": true,
+    "incremental_enabled": false,
     "max_entries": 20,
     "max_bytes": 2147483648
   },

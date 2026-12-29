@@ -89,7 +89,7 @@ def _atomic_write_json(path: Path, data) -> Path:
 
 
 def cache_config(cfg: Config | dict | None = None) -> dict[str, int | bool]:
-    """Return normalized cache settings (enabled, max_entries, max_bytes)."""
+    """Return normalized cache settings (enabled, incremental_enabled, max_entries, max_bytes)."""
     from .. import common as C
     c = C.as_config(cfg)
     raw = c.get("cache")
@@ -97,6 +97,7 @@ def cache_config(cfg: Config | dict | None = None) -> dict[str, int | bool]:
         raw = {}
     enabled = raw.get("enabled", True)
     enabled = bool(enabled) if isinstance(enabled, bool) else True
+    incremental_enabled = raw.get("incremental_enabled", False) is True
 
     def _non_neg_int(val, default: int) -> int:
         if isinstance(val, bool) or val is None:
@@ -109,9 +110,55 @@ def cache_config(cfg: Config | dict | None = None) -> dict[str, int | bool]:
 
     return {
         "enabled": enabled,
+        "incremental_enabled": incremental_enabled,
         "max_entries": _non_neg_int(raw.get("max_entries"), 20),
         "max_bytes": _non_neg_int(raw.get("max_bytes"), 2147483648),
     }
+
+
+def should_use_incremental(cfg: Config | dict | None = None) -> bool:
+    """Return True only when both ``cache.enabled`` and ``cache.incremental_enabled`` are True."""
+    cc = cache_config(cfg=cfg)
+    return bool(cc["enabled"]) and bool(cc["incremental_enabled"])
+
+
+def is_incremental_hit(
+    static_doc: object,
+    *,
+    apk_sha256: str,
+    cache_key: str,
+    scan_config_digest: str,
+    inv_digest: str = "",
+) -> bool:
+    """Return True when an existing ``static.json`` matches the current APK and scan inputs.
+
+    Rejects missing/empty hashes, malformed documents, interrupted scans, and
+    any mismatch in ``cache.key``, ``cache.scan_config_digest``, or
+    ``cache.inv_digest`` so stale results can never be served across runs.
+    """
+    if not isinstance(static_doc, dict) or not isinstance(static_doc.get("findings"), list):
+        return False
+    sha_now = str(apk_sha256 or "").strip().lower()
+    if not sha_now:
+        return False
+    doc_hash = str(static_doc.get("hash") or "").strip().lower()
+    if doc_hash != sha_now:
+        return False
+    coverage = static_doc.get("coverage")
+    if isinstance(coverage, dict) and coverage.get("interrupted"):
+        return False
+    cache_block = static_doc.get("cache")
+    if not isinstance(cache_block, dict):
+        return False
+    if not cache_key or cache_block.get("key") != cache_key:
+        return False
+    if cache_block.get("reason") == "skip_decompile":
+        return False
+    if not scan_config_digest or cache_block.get("scan_config_digest") != scan_config_digest:
+        return False
+    if not inv_digest or cache_block.get("inv_digest") != inv_digest:
+        return False
+    return True
 
 
 def cache_dir(cfg: Config | dict | None = None) -> Path:
