@@ -999,6 +999,27 @@ def normalize_cvss_vector(val: Any) -> str | None:
     return text if cvss_score_from_vector(text) is not None else None
 
 
+def normalize_cvss_info(val: Any) -> dict[str, Any] | None:
+    """Validate an optional finding ``cvss`` dict (``base_score``, ``vector``, ``version``)."""
+    if not isinstance(val, dict):
+        return None
+    score = normalize_cvss(val.get("base_score"))
+    vector = normalize_cvss_vector(val.get("vector"))
+    version = str(val.get("version") or "3.1").strip()
+    if score is None or vector is None or version not in ("3.0", "3.1", "4.0"):
+        return None
+    if not vector.startswith(f"CVSS:{version}/"):
+        return None
+    vec_score = cvss_score_from_vector(vector)
+    if vec_score is None or abs(vec_score - score) > 0.05:
+        return None
+    return {
+        "base_score": score,
+        "vector": vector,
+        "version": version,
+    }
+
+
 def resolve_cvss_pair(
     raw_cvss: Any,
     raw_cvss_vector: Any,

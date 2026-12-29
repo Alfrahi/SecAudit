@@ -118,7 +118,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3620 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3633 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -249,6 +249,15 @@ discrepancy and fix the right doc — don't silently pick one.
   and conflict flagging (`needs_review`, never promotes confidence from merging
   alone), `dynamic/` (facade + hooks/events/exercise/session/run modules) frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
+- Heuristic CVSS v3.1 & OWASP Mobile Top 10 overlays: `report.cvss_enabled`
+  and `report.owasp_top10_enabled` (both default `false`, mirrored in both
+  config surfaces) gate additive heuristic CVSS v3.1 base-score estimates
+  (`audit/lib/report_score.py:CVSS_METRIC_MAP`, `compute_cvss_base()`; not
+  authoritative CVSS scores) and the OWASP Mobile Top 10 (2024) M1–M10 catalog
+  overlay (`audit/lib/catalog/owasp_mobile_top10.json`,
+  `rule_taxonomy.json:owasp_top10_category`,
+  `audit/lib/report_render_common.py:render_owasp_top10_markdown()`). Currently
+  library helpers only (not yet wired into the default format renderers).
 - Context-aware rule suppression: `scan.suppression` (`enabled`,
   `test_source_patterns`, `placeholder_value_patterns`, `public_key_allowlist`;
   default enabled, mirrored in both config surfaces and included in the scan

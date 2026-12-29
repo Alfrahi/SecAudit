@@ -327,6 +327,8 @@ KNOWN_CONFIG_SCHEMA = {
         "bundle_max_artefact_bytes": (int,),
         "deterministic": (bool,),
         "source_date_epoch": (int,),
+        "cvss_enabled": (bool,),
+        "owasp_top10_enabled": (bool,),
         # Opt-in assessor branding; the block's inner keys are string fields
         # validated where they are consumed (the renderers), so the schema
         # keeps the subtree opaque like scan.secrets / sca.osv.
@@ -1358,6 +1360,12 @@ def default_config() -> dict:
             # Pinned UTC POSIX timestamp for deterministic mode; 0 = unset
             # (SOURCE_DATE_EPOCH wins when both are given).
             "source_date_epoch": 0,
+            # Opt-in heuristic CVSS v3.1 base-score estimates derived from
+            # static finding context (additive; never replaces the 0-100 score).
+            "cvss_enabled": False,
+            # Opt-in OWASP Mobile Top 10 (M1-M10) summary overlay in reports
+            # (additive; MASVS taxonomy remains primary).
+            "owasp_top10_enabled": False,
             # Client-safe report identity and opt-in branding: every field
             # defaults to empty, so the shipped report is neutral — no
             # engagement line, no byline, no footer, no logo — and a third

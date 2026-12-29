@@ -363,6 +363,8 @@
     "bundle_max_artefact_bytes": 67108864,
     "deterministic": false,
     "source_date_epoch": 0,
+    "cvss_enabled": false,
+    "owasp_top10_enabled": false,
     "branding": {
       "organization_name": "",
       "footer_text": "",

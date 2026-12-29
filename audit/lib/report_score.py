@@ -8,6 +8,7 @@ counts.  Suppressed findings never move the score.
 from __future__ import annotations
 
 import math
+from types import MappingProxyType
 from typing import Any
 
 from . import common as C
@@ -440,3 +441,124 @@ def _honesty_note(potential_count: int, weights: dict[str, float], include_poten
         "severity gate unless --fail-on-confidence potential is selected (a new lead can still trip "
         "--fail-on-regression)."
     )
+
+
+#: Frozen mapping from static finding context to CVSS v3.1 base metrics.
+#: Derived CVSS scores are heuristic estimates from static context, not
+#: authoritative CVSS assessments — users must not treat them as such.
+CVSS_METRIC_MAP: MappingProxyType[str, Any] = MappingProxyType({
+    "version": "3.1",
+    "ac": "L",
+    "pr": "N",
+    "scope": "U",
+    "remote_families": frozenset({"network", "webview", "ipc", "deeplink", "remote"}),
+    "local_families": frozenset({"storage", "platform", "privacy", "crypto", "secrets", "auth", "resilience"}),
+    "ui_required_rules": frozenset({
+        "IPC-CLIPBOARD-LEAK",
+        "PRIV-CLIPBOARD-SENSITIVE",
+        "AUTH-BIOMETRIC-NO-CRYPTO",
+        "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK",
+        "PLAT-DEEPLINK-UNVALIDATED",
+        "MANIFEST-EXPORTED-COMPONENTS",
+        "MANIFEST-EXPORTED-NO-PERM",
+    }),
+    "integrity_families": frozenset({"network"}),
+    "availability_families": frozenset({"dos", "availability"}),
+    "default_av": "N",
+    "default_impact_dim": "C",
+})
+
+CVSS_HEURISTIC_DISCLAIMER = (
+    "Heuristic CVSS v3.1 base-score estimate derived from static finding "
+    "context; not an authoritative CVSS assessment."
+)
+
+
+def _cvss_family(finding: dict) -> str:
+    """Derive a coarse rule family from rule_id/masvs for heuristic CVSS mapping."""
+    rid = str(finding.get("rule_id") or "").upper()
+    masvs = str(finding.get("masvs") or "").upper()
+    if "DOS" in rid or "AVAIL" in rid:
+        return "dos"
+    if rid.startswith("NET-") or masvs.startswith("MASVS-NETWORK"):
+        return "network"
+    if rid.startswith("WEB-") or "WEBVIEW" in rid:
+        return "webview"
+    if "DEEPLINK" in rid:
+        return "deeplink"
+    if rid.startswith("IPC-") or "EXPORTED" in rid:
+        return "ipc"
+    if rid.startswith("STORE-") or (rid.startswith("DYN-") and "STORE" in rid) or masvs.startswith("MASVS-STORAGE-1"):
+        return "storage"
+    if rid.startswith(("SECRET-", "KT-COMPANION-SECRET")) or masvs.startswith("MASVS-STORAGE-2"):
+        return "secrets"
+    if rid.startswith("CRYPTO-") or masvs.startswith("MASVS-CRYPTO"):
+        return "crypto"
+    if rid.startswith(("PRIV-", "LOG-")) or masvs.startswith("MASVS-PRIVACY"):
+        return "privacy"
+    if rid.startswith("AUTH-") or masvs.startswith("MASVS-AUTH"):
+        return "auth"
+    if rid.startswith("RES-") or masvs.startswith("MASVS-RESILIENCE"):
+        return "resilience"
+    if rid.startswith(("PLAT-", "MANIFEST-")) or masvs.startswith("MASVS-PLATFORM"):
+        return "platform"
+    return "unknown"
+
+
+def _cvss_impact_level(severity: str, confidence: str) -> str:
+    """Map finding severity + confidence to CVSS v3.1 impact metric (H/L/N)."""
+    sev = str(severity or "").strip().lower()
+    conf = str(confidence or "").strip().lower()
+    if sev in ("low", "info"):
+        return "N"
+    if sev in ("critical", "high") and conf in ("confirmed", "likely"):
+        return "H"
+    return "L"
+
+
+def compute_cvss_base(finding: dict) -> dict[str, Any] | None:
+    """Compute a deterministic heuristic CVSS v3.1 base-score dict for *finding*.
+
+    Returns ``{"base_score": float, "vector": str, "version": "3.1"}`` or
+    ``None`` if vector validation fails.  Scores are heuristic estimates from
+    static context, not authoritative CVSS assessments.
+    """
+    from . import schema as SC
+
+    rid = str(finding.get("rule_id") or "").upper()
+    family = _cvss_family(finding)
+    if family in CVSS_METRIC_MAP["remote_families"]:
+        av = "N"
+    elif family in CVSS_METRIC_MAP["local_families"]:
+        av = "L"
+    else:
+        av = CVSS_METRIC_MAP["default_av"]
+    ui = "R" if rid in CVSS_METRIC_MAP["ui_required_rules"] else "N"
+    level = _cvss_impact_level(
+        str(finding.get("severity") or ""),
+        str(finding.get("confidence") or ""),
+    )
+    if family in CVSS_METRIC_MAP["integrity_families"]:
+        c_val, i_val, a_val = "N", level, "N"
+    elif family in CVSS_METRIC_MAP["availability_families"]:
+        c_val, i_val, a_val = "N", "N", level
+    else:
+        default_dim = CVSS_METRIC_MAP["default_impact_dim"]
+        c_val = level if default_dim == "C" else "N"
+        i_val = level if default_dim == "I" else "N"
+        a_val = level if default_dim == "A" else "N"
+
+    vector = (
+        f"CVSS:{CVSS_METRIC_MAP['version']}"
+        f"/AV:{av}/AC:{CVSS_METRIC_MAP['ac']}/PR:{CVSS_METRIC_MAP['pr']}"
+        f"/UI:{ui}/S:{CVSS_METRIC_MAP['scope']}"
+        f"/C:{c_val}/I:{i_val}/A:{a_val}"
+    )
+    score = SC.cvss_score_from_vector(vector)
+    if score is None:
+        return None
+    return {
+        "base_score": score,
+        "vector": vector,
+        "version": str(CVSS_METRIC_MAP["version"]),
+    }

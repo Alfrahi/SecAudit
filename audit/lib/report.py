@@ -77,6 +77,8 @@ from .report_load import (
     load_findings_with_diagnostics,
 )
 from .report_score import (
+    CVSS_HEURISTIC_DISCLAIMER,
+    CVSS_METRIC_MAP,
     POSTURE_GRADE_BY_RATING,
     SCORE_LEGEND,
     _active_weights,
@@ -90,11 +92,17 @@ from .report_score import (
     _score,
     _sdk_findings_cap,
     _thirdparty_weight,
+    compute_cvss_base,
     explain_score,
     format_explain_score_text,
     folded_lead_count,
     partition_app_findings,
     posture_grade,
+)
+from .report_render_common import (
+    owasp_top10_enabled,
+    owasp_top10_summary,
+    render_owasp_top10_markdown,
 )
 from .report_diff import (
     DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES,
@@ -1540,6 +1548,8 @@ __all__ = [
     "DEFAULT_BUNDLE_MAX_ARTEFACT_BYTES",
     "explain_score", "format_explain_score_text",
     "SCORE_LEGEND", "POSTURE_GRADE_BY_RATING", "posture_grade",
+    "CVSS_HEURISTIC_DISCLAIMER", "CVSS_METRIC_MAP", "compute_cvss_base",
+    "owasp_top10_enabled", "owasp_top10_summary", "render_owasp_top10_markdown",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",
     "_worst_severity", "_occurrence_count", "_clean_cell", "_format_weight",
     "_evidence_locations_cap",

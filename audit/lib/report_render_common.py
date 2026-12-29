@@ -12,7 +12,7 @@ from typing import Any, NamedTuple
 
 from . import common as C
 from . import schema as SC
-from .report_common import _clean_prose
+from .report_common import _clean_cell, _clean_prose
 
 # Single inline-code delimiter used to wrap cleaned values in report prose.
 _CODE_SPAN = "`"
@@ -195,3 +195,61 @@ def _logo_data_uri(cfg: C.Config | dict | None = None) -> str:
             return f"data:{mime};base64,{encoded}"
     C.warn(f"branding logo must be a PNG or JPEG file, rendering without it: {C.redact(raw)}")
     return ""
+
+
+# --- Opt-in OWASP Mobile Top 10 (M1-M10) overlay --------------------------
+
+def owasp_top10_enabled(cfg: C.Config | dict | None = None) -> bool:
+    """Return True only when ``report.owasp_top10_enabled`` is strictly ``True``."""
+    rep = C.as_config(cfg).get("report", {})
+    return isinstance(rep, dict) and rep.get("owasp_top10_enabled", False) is True
+
+
+def owasp_top10_summary(findings: list[dict]) -> list[dict[str, Any]]:
+    """Aggregate findings across OWASP Mobile Top 10 (M1-M10) categories."""
+    from . import masvs_taxonomy as MT
+
+    top10_doc = MT.load_catalog("owasp_mobile_top10.json")
+    tax_doc = MT.load_catalog("rule_taxonomy.json")
+    rules = tax_doc.get("rules", {}) if isinstance(tax_doc, dict) else {}
+    cats = top10_doc.get("categories", []) if isinstance(top10_doc, dict) else []
+    counts: dict[str, int] = {}
+    for f in findings:
+        rid = str(f.get("rule_id") or "")
+        entry = rules.get(rid) if isinstance(rules, dict) else None
+        cid = str(entry.get("owasp_top10_category") or "") if isinstance(entry, dict) else ""
+        if cid:
+            counts[cid] = counts.get(cid, 0) + 1
+    rows: list[dict[str, Any]] = []
+    for cat in cats:
+        if not isinstance(cat, dict):
+            continue
+        cid = str(cat.get("id") or "")
+        rows.append({
+            "id": cid,
+            "title": str(cat.get("title") or ""),
+            "count": counts.get(cid, 0),
+        })
+    return rows
+
+
+def render_owasp_top10_markdown(
+    findings: list[dict],
+    cfg: C.Config | dict | None = None,
+) -> str:
+    """Render an additive OWASP Mobile Top 10 table when enabled in config."""
+    if not owasp_top10_enabled(cfg):
+        return ""
+    rows = owasp_top10_summary(findings)
+    if not rows:
+        return ""
+    lines = [
+        "\n### OWASP Mobile Top 10 (2024) Overview\n",
+        "| Category | Title | Findings |",
+        "|---|---|---|",
+    ]
+    for row in rows:
+        cid = _clean_cell(row["id"]).replace("`", "'")
+        title = _clean_cell(row["title"])
+        lines.append(f"| `{cid}` | {title} | {row['count']} |")
+    return "\n".join(lines) + "\n"

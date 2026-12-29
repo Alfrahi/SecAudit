@@ -1,0 +1,56 @@
+{
+  "schema_version": "1.0.0",
+  "standard": "OWASP Mobile Top 10 (2024)",
+  "categories": [
+    {
+      "id": "M1",
+      "title": "Improper Credential Usage",
+      "description": "Hardcoded secrets, exposed API credentials, and insecure credential handling."
+    },
+    {
+      "id": "M2",
+      "title": "Inadequate Supply Chain Security",
+      "description": "Vulnerable third-party libraries, SDKs, trackers, and untrusted build dependencies."
+    },
+    {
+      "id": "M3",
+      "title": "Insecure Authentication/Authorization",
+      "description": "Weak or bypassable authentication, biometric, and session authorization controls."
+    },
+    {
+      "id": "M4",
+      "title": "Insufficient Input/Output Validation",
+      "description": "Injection flaws, unsafe WebView/JavaScript handling, and unvalidated external inputs."
+    },
+    {
+      "id": "M5",
+      "title": "Insecure Communication",
+      "description": "Cleartext transport, weak TLS configuration, and missing certificate/hostname validation."
+    },
+    {
+      "id": "M6",
+      "title": "Inadequate Privacy Controls",
+      "description": "Exposure or excessive collection of sensitive user or device data via logs, clipboard, or APIs."
+    },
+    {
+      "id": "M7",
+      "title": "Insufficient Binary Protections",
+      "description": "Missing anti-tampering, root/emulator detection, obfuscation, or native hardening."
+    },
+    {
+      "id": "M8",
+      "title": "Security Misconfiguration",
+      "description": "Insecure manifest flags, exported components, permissions, debug settings, and defaults."
+    },
+    {
+      "id": "M9",
+      "title": "Insecure Data Storage",
+      "description": "Plaintext storage of sensitive data in preferences, databases, external storage, or backups."
+    },
+    {
+      "id": "M10",
+      "title": "Insufficient Cryptography",
+      "description": "Weak algorithms, static IVs, predictable randomness, insecure key management, or broken verification."
+    }
+  ]
+}
