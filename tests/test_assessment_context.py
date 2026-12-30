@@ -214,12 +214,39 @@ class TestAssessmentRun(IdentityContextBase):
                     "smali": list(RC.SMALI_RULES),
                     "manifest": {k: dict(v) for k, v in sorted(RM.MANIFEST_RULES.items())},
                     "meta": {k: dict(v) for k, v in sorted(RC.RULE_META.items())},
+                    "skip_packages": sorted(RC.SKIP_PACKAGES),
+                    "positive": sorted(RC.POSITIVE),
                 },
                 sort_keys=True, separators=(",", ":"), default=str,
             )
             self.assertEqual(
                 AC._rules_digest(), hashlib.sha256(payload.encode("utf-8")).hexdigest()
             )
+        finally:
+            AC._rules_digest.cache_clear()
+
+    def test_rules_digest_tracks_skip_packages_and_positive(self):
+        from lib import rules_code as RC
+
+        AC._rules_digest.cache_clear()
+        try:
+            base_digest = AC._rules_digest()
+
+            AC._rules_digest.cache_clear()
+            with mock.patch.object(RC, "SKIP_PACKAGES", tuple(reversed(RC.SKIP_PACKAGES))):
+                self.assertEqual(AC._rules_digest(), base_digest)
+
+            AC._rules_digest.cache_clear()
+            with mock.patch.object(RC, "SKIP_PACKAGES", (*RC.SKIP_PACKAGES, "com/example/skip/")):
+                self.assertNotEqual(AC._rules_digest(), base_digest)
+
+            AC._rules_digest.cache_clear()
+            with mock.patch.object(RC, "POSITIVE", set(reversed(sorted(RC.POSITIVE)))):
+                self.assertEqual(AC._rules_digest(), base_digest)
+
+            AC._rules_digest.cache_clear()
+            with mock.patch.object(RC, "POSITIVE", set(RC.POSITIVE) | {"TEST-POSITIVE-CONTROL"}):
+                self.assertNotEqual(AC._rules_digest(), base_digest)
         finally:
             AC._rules_digest.cache_clear()
 

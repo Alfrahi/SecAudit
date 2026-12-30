@@ -86,6 +86,33 @@ class TestIncrementalCacheHelpers(unittest.TestCase):
         k2 = C.compute_cache_key(apk_sha256="b" * 64, tool_versions={"apktool": "2.9"}, analyzer_version="1")
         self.assertNotEqual(k1, k2)
 
+    def test_static_rules_digest_tracks_skip_packages_and_positive(self):
+        from unittest import mock
+
+        from lib import rules_code as RC
+        from lib import static_analyse as SA
+
+        base_digest = SA._rules_digest()
+        base_ver = SA.static_analyzer_version()
+
+        reordered_skip = tuple(reversed(RC.SKIP_PACKAGES))
+        with mock.patch.object(RC, "SKIP_PACKAGES", reordered_skip):
+            self.assertEqual(SA._rules_digest(), base_digest)
+            self.assertEqual(SA.static_analyzer_version(), base_ver)
+
+        with mock.patch.object(RC, "SKIP_PACKAGES", (*RC.SKIP_PACKAGES, "com/example/skip/")):
+            self.assertNotEqual(SA._rules_digest(), base_digest)
+            self.assertNotEqual(SA.static_analyzer_version(), base_ver)
+
+        reordered_pos = set(reversed(sorted(RC.POSITIVE)))
+        with mock.patch.object(RC, "POSITIVE", reordered_pos):
+            self.assertEqual(SA._rules_digest(), base_digest)
+            self.assertEqual(SA.static_analyzer_version(), base_ver)
+
+        with mock.patch.object(RC, "POSITIVE", set(RC.POSITIVE) | {"TEST-POSITIVE-CONTROL"}):
+            self.assertNotEqual(SA._rules_digest(), base_digest)
+            self.assertNotEqual(SA.static_analyzer_version(), base_ver)
+
 
 if __name__ == "__main__":
     unittest.main()

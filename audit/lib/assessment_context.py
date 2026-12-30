@@ -494,6 +494,8 @@ def _rules_digest() -> str:
         "smali": list(RC.SMALI_RULES),
         "manifest": {k: dict(v) for k, v in sorted(RM.MANIFEST_RULES.items()) if isinstance(v, dict)},
         "meta": {k: dict(v) for k, v in sorted(RC.RULE_META.items())},
+        "skip_packages": sorted(RC.SKIP_PACKAGES),
+        "positive": sorted(RC.POSITIVE),
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
