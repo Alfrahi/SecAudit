@@ -45,7 +45,12 @@ def _rules_digest() -> str:
         for k, v in sorted(RM.MANIFEST_RULES.items())
     ]
     raw = json.dumps(
-        {"code": code_sig, "manifest": manifest_sig},
+        {
+            "code": code_sig,
+            "manifest": manifest_sig,
+            "skip_packages": sorted(RC.SKIP_PACKAGES),
+            "positive": sorted(RC.POSITIVE),
+        },
         sort_keys=True,
         separators=(",", ":"),
         default=str,
