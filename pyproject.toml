@@ -183,6 +183,7 @@ files = [
     "audit/lib/osv.py",
     "audit/lib/versioning.py",
     "audit/lib/coverage.py",
+    "audit/lib/coverage_dynamic.py",
     "audit/lib/coverage_engine.py",
     "audit/lib/report_load.py",
     "audit/lib/report_render_common.py",

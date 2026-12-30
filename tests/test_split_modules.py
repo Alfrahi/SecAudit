@@ -165,6 +165,39 @@ def _import_cycle(modules: list[str]) -> list[str] | None:
     return None
 
 
+class TestCoverageModuleSplit(unittest.TestCase):
+    """The coverage module split: dynamic metrics leaf, stage-status owner.
+
+    ``coverage.py`` owns the stage table, its rendering helpers, and the
+    assessment profiles; everything that reads or presents the dynamic
+    driver's metrics lives in ``coverage_dynamic.py`` as a one-way leaf.
+    """
+
+    def test_coverage_dynamic_is_a_one_way_leaf(self):
+        # The leaf must never import ``coverage`` (module level or lazily):
+        # a reverse edge would recreate the mixed module the split dissolved.
+        targets = _module_import_targets(AUDIT_DIR / "lib" / "coverage_dynamic.py")
+        self.assertNotIn("lib.coverage", targets)
+        self.assertIn("lib.common", targets)
+
+    def test_coverage_reexports_the_dynamic_cluster_through_the_leaf(self):
+        from lib import coverage as COV
+        from lib import coverage_dynamic as CD
+
+        for name in ("dynamic_coverage_details", "dynamic_coverage_summary",
+                     "render_dynamic_coverage_section", "_clean_reason"):
+            self.assertIs(getattr(COV, name), getattr(CD, name),
+                          f"COV.{name} must resolve to the leaf's definition")
+
+    def test_stage_status_and_profiles_stay_in_coverage(self):
+        from lib import coverage as COV
+
+        for name in ("stage_status", "required_stage_outcomes", "resolve_profile",
+                     "coverage_table", "plugin_status_notes"):
+            self.assertEqual(getattr(COV, name).__module__, "lib.coverage",
+                             f"{name} belongs to the stage-table owner")
+
+
 class TestDynamicFacadeImportSafety(unittest.TestCase):
     """Guard the facade/submodule import graph against an import-time cycle."""
 
