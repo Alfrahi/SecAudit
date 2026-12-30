@@ -965,51 +965,6 @@
               ]
             },
             {
-              "id": "WEB-JS-ENABLED",
-              "name": "WebView_JavaScript_execution_enabled",
-              "shortDescription": {
-                "text": "WebView JavaScript execution enabled"
-              },
-              "fullDescription": {
-                "text": "Only an issue when combined with remote content or bridges."
-              },
-              "defaultConfiguration": {
-                "level": "note"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
-              "properties": {
-                "security-severity": "3.1",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-PLATFORM-2",
-                  "MASWE-0035",
-                  "CWE-749"
-                ],
-                "cvss": 3.1,
-                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
-              },
-              "help": {
-                "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n\nInsecure pattern:\n// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);\n\nSecure pattern:\n// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);\n\nNote: JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.",
-                "markdown": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n\n**Insecure pattern:**\n\n```java\n// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);\n```\n\n**Secure pattern:**\n\n```java\n// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);\n```\n\n_JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation._"
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-PLATFORM-2",
-                    "index": 10,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
               "id": "MANIFEST-EXPORTED-COMPONENTS",
               "name": "Exported_component_inventory",
               "shortDescription": {
@@ -1358,6 +1313,51 @@
                   "target": {
                     "id": "MASVS-PRIVACY-1",
                     "index": 20,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "WEB-JS-ENABLED",
+              "name": "WebView_JavaScript_execution_enabled",
+              "shortDescription": {
+                "text": "WebView JavaScript execution enabled"
+              },
+              "fullDescription": {
+                "text": "Only an issue when combined with remote content or bridges."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
+              "properties": {
+                "security-severity": "3.1",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-2",
+                  "MASWE-0035",
+                  "CWE-749"
+                ],
+                "cvss": 3.1,
+                "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N"
+              },
+              "help": {
+                "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n\nInsecure pattern:\n// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);\n\nSecure pattern:\n// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);\n\nNote: JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.",
+                "markdown": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n\n**Insecure pattern:**\n\n```java\n// Scripting enabled for arbitrary remote content, with no compensating controls.\nwebSettings.setJavaScriptEnabled(true);\nwebView.loadUrl(remotePageUrl);\n```\n\n**Secure pattern:**\n\n```java\n// JavaScript stays off unless bundled first-party content truly requires it.\nwebSettings.setJavaScriptEnabled(false);\n```\n\n_JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation._"
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-2",
+                    "index": 10,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -3468,66 +3468,6 @@
           }
         },
         {
-          "ruleId": "WEB-JS-ENABLED",
-          "kind": "fail",
-          "level": "note",
-          "message": {
-            "text": "WebView JavaScript execution enabled: 1 occurrence(s) in smali"
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
-                },
-                "region": {
-                  "startLine": 99,
-                  "snippet": {
-                    "text": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
-                  }
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "6c04e95e4673ebec298b4cbd21bb0b2a766f21803b56c1e16565c1438e6e7073",
-            "primaryLocationLineHash": "cfc072b9ce547a6835dd18fe4adb098108cc4c749a96eb661d8da3b14037d77d"
-          },
-          "properties": {
-            "severity": "low",
-            "confidence": "likely",
-            "security-severity": "3.1",
-            "precision": "high",
-            "cvss": 3.1,
-            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
-            "findingKind": "weakness",
-            "verificationState": "static_observed",
-            "evidenceQuality": {
-              "engines": [
-                "static"
-              ],
-              "engine_count": 1,
-              "level": "single_engine_static",
-              "summary": "single static engine (static)"
-            },
-            "sourceLanguage": "smali",
-            "sources": [
-              "static"
-            ],
-            "runtimeJoinKey": {
-              "canonical_rule_id": "WEB-JS-ENABLED",
-              "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
-              "class_name": "com.secaudit.fixture.VulnApp",
-              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-              "method": "configureWebView",
-              "hook_class": "",
-              "hook_method": "",
-              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
-              "join_id": "WEB-JS-ENABLED|com.secaudit.fixture.VulnApp#configureWebView"
-            }
-          }
-        },
-        {
           "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
           "kind": "informational",
           "level": "note",
@@ -4234,6 +4174,67 @@
           }
         },
         {
+          "ruleId": "WEB-JS-ENABLED",
+          "kind": "review",
+          "level": "note",
+          "message": {
+            "text": "WebView JavaScript execution enabled: 1 occurrence(s) in smali"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 99,
+                  "snippet": {
+                    "text": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "6c04e95e4673ebec298b4cbd21bb0b2a766f21803b56c1e16565c1438e6e7073",
+            "primaryLocationLineHash": "cfc072b9ce547a6835dd18fe4adb098108cc4c749a96eb661d8da3b14037d77d"
+          },
+          "properties": {
+            "severity": "low",
+            "confidence": "potential",
+            "security-severity": "3.1",
+            "precision": "medium",
+            "cvss": 3.1,
+            "cvss-vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+            "findingKind": "weakness",
+            "verificationState": "static_observed",
+            "evidenceQuality": {
+              "engines": [
+                "static"
+              ],
+              "engine_count": 1,
+              "level": "single_engine_static",
+              "summary": "single static engine (static)"
+            },
+            "lead": true,
+            "sourceLanguage": "smali",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-JS-ENABLED",
+              "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-JS-ENABLED|com.secaudit.fixture.VulnApp#configureWebView"
+            }
+          }
+        },
+        {
           "ruleId": "MANIFEST-FLAG-SECURE",
           "kind": "review",
           "level": "note",
@@ -4392,11 +4393,11 @@
             "reason": null
           }
         },
-        "leads_count": 9,
+        "leads_count": 10,
         "suppressed_count": 0,
         "sdk_count": 0,
         "refuted_count": 0,
-        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)."
+        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 10 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)."
       }
     }
   ]

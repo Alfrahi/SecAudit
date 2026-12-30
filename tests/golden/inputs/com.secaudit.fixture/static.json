@@ -4681,14 +4681,14 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "5003437ec217ff43_d50daa8fa1620dd32cdec34c",
+    "key": "5003437ec217ff43_ba02ba82692919241c9fb81e",
     "scan_config_digest": "cd39b0d82778b6cf",
     "inv_digest": "e91de7125c54d240",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+2026.12.1+53bedbcff5ce",
+    "analyzer_version": "static/1.7+2026.12.1+4f424eaf98b4",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

@@ -236,7 +236,7 @@ SMALI_RULES = [
         severity="low",
         masvs="MASVS-PLATFORM-2",
         cwe="CWE-749",
-        confidence="likely",
+        confidence="potential",
         regex=(r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,250}?'
                r'invoke-[^}]*' + _SMALI_LAST_MEMBER +
                r',\s*Landroid/webkit/WebSettings;->setJavaScriptEnabled\(Z\)'),
@@ -466,6 +466,7 @@ SMALI_RULES = [
         masvs="MASVS-PLATFORM-3",
         cwe="CWE-1022",
         confidence="likely",
+        min_target_sdk=34,
         regex=r'const/high16\s+([vp]\d+),\s*0x1000000\b(?:(?!\.end method)[\s\S]){0,180}?Landroid/app/PendingIntent;->get(?:Activity|Service|Broadcast|ForegroundService)\(',
         note="FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT overrides Android 14+ protections on mutable implicit PendingIntents.",
     ),
@@ -506,7 +507,16 @@ SMALI_RULES = [
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
         confidence="likely",
-        regex=r'const-string\s+[vp]\d+,\s*"[^"\n]*(?:auth_token|password|passwd|user_pin|secret_?key|api_?key|session_?token|credential|passphrase|ssn)(?![^"\n]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"\n]*"(?:(?!\.end method)[\s\S]){0,180}?Landroid/content/SharedPreferences\$Editor;->putString\(',
+        regex=(
+            r'const-string\s+[vp]\d+,\s*"'
+            r'(?!(?:[^"\n]{0,120}[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)'
+            r'[^"\n]{0,120}?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))'
+            r'[^"\n]{0,120}(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)'
+            r'(?![^"\n]{0,120}_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))'
+            r'(?![^"\n]{0,120}_(?:url|uri|link|label|title|hint|placeholder|icon|image|policy|regex|length)")'
+            r'[^"\n]{0,120}"'
+            r'(?:(?!\.end method)[\s\S]){0,180}?Landroid/content/SharedPreferences\$Editor;->putString\('
+        ),
         note="Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.",
     ),
     dict(
@@ -515,8 +525,8 @@ SMALI_RULES = [
         severity="high",
         masvs="MASVS-CODE-4",
         cwe="CWE-22",
-        confidence="likely",
-        regex=r'Ljava/util/zip/ZipEntry;->getName\(\)Ljava/lang/String;(?:(?!\.end method)[\s\S]){0,300}?Ljava/io/File[;->]',
+        confidence="potential",
+        regex=r'Ljava/util/zip/ZipEntry;->getName\(\)Ljava/lang/String;(?:(?!\.end method)[\s\S]){0,300}?(?:Ljava/io/File;-><init>\(|new-instance\s+[vp]\d+,\s*Ljava/io/File;)',
         note="Extracting ZipEntry names without validating getCanonicalPath() allows path traversal file overwrites.",
     ),
     dict(

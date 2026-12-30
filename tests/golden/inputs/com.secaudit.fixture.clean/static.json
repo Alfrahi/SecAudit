@@ -893,14 +893,14 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "22eee1124d4d656c_68f5c301ed01525c536f95dc",
+    "key": "22eee1124d4d656c_26ded3e4e2a435d1c0f2f47c",
     "scan_config_digest": "cd39b0d82778b6cf",
     "inv_digest": "c66ee2fe9150c823",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+2026.12.1+53bedbcff5ce",
+    "analyzer_version": "static/1.7+2026.12.1+4f424eaf98b4",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

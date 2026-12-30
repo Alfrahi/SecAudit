@@ -2305,6 +2305,86 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
                 ],
             )
 
+    def test_smali_min_target_sdk_enforced_for_unsafe_implicit_pending_intent(self):
+        from lib import static_scan_smali as SSM
+
+        with tempfile.TemporaryDirectory() as td:
+            sm_dir = Path(td) / "smali"
+            sm_dir.mkdir()
+            (sm_dir / "Pi.smali").write_text(
+                ".class public Lcom/example/Pi;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method public mk(Landroid/content/Context;Landroid/content/Intent;)V\n"
+                "    const/high16 v0, 0x1000000\n"
+                "    invoke-static {p1, v0, p2, v0}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+                "    return-void\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            ids_33 = {f.rule_id for f in SSM.scan_smali(sm_dir, target_sdk=33)}
+            ids_34 = {f.rule_id for f in SSM.scan_smali(sm_dir, target_sdk=34)}
+            ids_none = {f.rule_id for f in SSM.scan_smali(sm_dir, target_sdk=None)}
+            self.assertNotIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_33)
+            self.assertIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_34)
+            self.assertIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_none)
+
+    def test_smali_confidence_never_exceeds_java_twin(self):
+        rank = {"potential": 1, "likely": 2, "confirmed": 3}
+        allowed_downgrades = {
+            "NET-SSLSOCKET-NO-HOSTNAME",
+            "WEB-HTTPAUTH-PROCEED",
+            "WEB-INTENT-SCHEME",
+            "CRYPTO-INSECURE-PRNG",
+            "CRYPTO-SIGNATURE-WEAK",
+            "IPC-INTENT-REDIRECT",
+            "IPC-IMPLICIT-SERVICE-INTENT",
+        }
+        java_by_id = {r["id"]: r for r in RC.RULES}
+        actual_downgrades: set[str] = set()
+        for sm in RC.SMALI_RULES:
+            j = java_by_id.get(sm["id"])
+            if j is None:
+                continue
+            sm_r = rank[sm["confidence"]]
+            j_r = rank[j["confidence"]]
+            self.assertLessEqual(
+                sm_r,
+                j_r,
+                f"Smali rule {sm['id']} ({sm['confidence']}) exceeds Java twin ({j['confidence']})",
+            )
+            if sm_r < j_r:
+                actual_downgrades.add(sm["id"])
+        self.assertEqual(actual_downgrades, allowed_downgrades)
+
+    def test_smali_code_zip_slip_requires_file_construction(self):
+        zs = next(r["regex_c"] for r in RC.SMALI_COMPILED if r["id"] == "CODE-ZIP-SLIP")
+        self.assertIsNone(zs.search(
+            "invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n"
+            "check-cast v1, Ljava/io/File;\n"
+        ))
+        self.assertIsNotNone(zs.search(
+            "invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n"
+            "new-instance v1, Ljava/io/File;\n"
+            "invoke-direct {v1, p2, v0}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V\n"
+        ))
+
+    def test_smali_store_plaintext_matches_java_key_class_and_exclusions(self):
+        sp = next(r["regex_c"] for r in RC.SMALI_COMPILED if r["id"] == "STORE-PLAINTEXT")
+        for key in ("user_token", "user_pin", "session_token", "otp", "cvv", "credit_card", "account_id", "secret"):
+            with self.subTest(bad=key):
+                smali = (
+                    f'    const-string v0, "{key}"\n'
+                    "    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"
+                )
+                self.assertIsNotNone(sp.search(smali))
+        for key in ("token_count", "is_token", "password_reset_url", "api_key_enabled", "ssn_last4"):
+            with self.subTest(benign=key):
+                smali = (
+                    f'    const-string v0, "{key}"\n'
+                    "    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"
+                )
+                self.assertIsNone(sp.search(smali))
+
 
 if __name__ == "__main__":
     unittest.main()

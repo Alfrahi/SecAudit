@@ -228,7 +228,8 @@ def scan_smali(root: Path, app_package: str = "",
                cfg: C.Config | dict | None = None,
                files: list[Path] | None = None,
                coverage: dict | None = None,
-               deadline: C.StageDeadline | None = None) -> list[RM.Finding]:
+               deadline: C.StageDeadline | None = None,
+               target_sdk: int | None = None) -> list[RM.Finding]:
     """Scan apktool smali output.
 
     Used when jadx produces no Java sources, or selectively on `.smali` classes
@@ -281,6 +282,9 @@ def scan_smali(root: Path, app_package: str = "",
             continue
         comment_mask = _strip_comments_preserve_lines(text, smali=True)
         for entry in RC.SMALI_COMPILED:
+            min_sdk = entry.get("min_target_sdk")
+            if min_sdk and target_sdk and target_sdk < min_sdk:
+                continue
             for m in entry["regex_c"].finditer(text):
                 rule_id = entry["id"]
                 in_comment = not comment_mask[m.start():m.end()].strip()

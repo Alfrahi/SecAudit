@@ -190,7 +190,7 @@
       "expected": "fire",
       "severity": "low",
       "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
-      "confidence": "likely"
+      "confidence": "potential"
     },
     "WEB-SSL-ERROR": {
       "expected": "fire",

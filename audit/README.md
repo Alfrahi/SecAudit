@@ -1400,11 +1400,10 @@ the manifest rule set below.
 
 Applied when jadx produces no sources or omits specific classes (partial
 fallback); ids are canonical so they dedupe with the equivalent Java findings
-in this catalogue.  Nine rules carry a different default confidence per
-surface — `CODE-ZIP-SLIP` and `WEB-JS-ENABLED` are `potential` in jadx but
-`likely` in smali, the other seven are `likely` in jadx but `potential` in
-smali; in a partial-merge run the jadx value wins for a shared call site and
-smali-only findings keep the smali value.
+in this catalogue.  Seven rules carry a different default confidence per
+surface — all seven are `likely` in jadx but `potential` in smali; in a
+partial-merge run the jadx value wins for a shared call site and smali-only
+findings keep the smali value.
 
 | Rule | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|
@@ -1427,7 +1426,7 @@ smali-only findings keep the smali value.
 | `NET-HOSTNAME` | critical | MASVS-NETWORK-2 | CWE-297 | likely |
 | `NET-SSLSOCKET-NO-HOSTNAME` | high | MASVS-NETWORK-1 | CWE-297 | potential |
 | `WEB-JS-BRIDGE` | high | MASVS-PLATFORM-2 | CWE-749 | likely |
-| `WEB-JS-ENABLED` | low | MASVS-PLATFORM-2 | CWE-749 | likely |
+| `WEB-JS-ENABLED` | low | MASVS-PLATFORM-2 | CWE-749 | potential |
 | `WEB-FILE-ACCESS` | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-UNIVERSAL-FILE-ACCESS` | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-MIXED-CONTENT` | high | MASVS-NETWORK-1 | CWE-319 | likely |
@@ -1453,7 +1452,7 @@ smali-only findings keep the smali value.
 | `STORE-MODE` | high | MASVS-STORAGE-1 | CWE-732 | likely |
 | `STORE-SQLI` | high | MASVS-CODE-4 | CWE-89 | likely |
 | `STORE-PLAINTEXT` | medium | MASVS-STORAGE-1 | CWE-312 | likely |
-| `CODE-ZIP-SLIP` | high | MASVS-CODE-4 | CWE-22 | likely |
+| `CODE-ZIP-SLIP` | high | MASVS-CODE-4 | CWE-22 | potential |
 | `LOG-SENSITIVE` | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `SECRET-STRIPE-KEY` | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `SECRET-AWS-KEY` | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
@@ -4588,7 +4587,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3713 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3717 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
