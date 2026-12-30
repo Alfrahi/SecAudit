@@ -733,7 +733,7 @@ String bundledSession = "header.payload.signature";
 Secure pattern:
 ```java
 // Fresh token from the OAuth/OIDC authorization server for this session.
-String sessionToken = authServer.exchangeCodeForToken(authorizationCode);
+String session = authServer.exchangeCodeForToken(authorizationCode);
 ```
 
 ### 16. WebView file/universal access from file URLs enabled

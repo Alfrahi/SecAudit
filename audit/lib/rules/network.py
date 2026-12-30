@@ -29,7 +29,12 @@ NON_NETWORK_HTTP_HOSTS: tuple[str, ...] = (
 # followed-by-label means the host continues to a new label.  So: not followed
 # by a label char, and not by a `.` that introduces a new label.
 # Resource references (`@string/`, `?attr/`) intentionally keep prefix semantics.
-_HOST_BOUNDARY = r"(?!\.?[A-Za-z0-9-])"
+# Reject authority userinfo (`@`, `:...`@ bounded to the authority segment) and
+# backslashes (`\`) so `http://example.com@attacker.test`,
+# `http://example.com:pass@attacker.test`, and `http://example.com\@attacker.test`
+# are never suppressed as non-network hosts, while query-string emails like
+# `http://example.com:8080/path?email=user@test.com` stay ignored.
+_HOST_BOUNDARY = r"(?!\.?[A-Za-z0-9-]|[@\\]|:[^/\s?#\"'\\]{0,256}[@\\])"
 
 # Subdomains of trusted non-network documentation/schema hosts are accepted
 # only as dot-separated hostname labels ending at _HOST_BOUNDARY, bounded to

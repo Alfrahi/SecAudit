@@ -1658,6 +1658,26 @@ class TestRuleParity(unittest.TestCase):
                 f'String u = "http://{host}-example.test/x";', rx,
                 f"http://{host}-example.test is a distinct host and must be flagged",
             )
+        # Authority userinfo (`@`, `:...@`) and backslash confusion (`\`) must
+        # never let an attacker host hide behind a denied prefix.
+        for sneaky in (
+            'String u = "http://example.com@attacker.test/api";',
+            'String u = "http://localhost@attacker.test/api";',
+            'String u = "http://example.com:pass@attacker.test/api";',
+            'String u = "http://example.com:8080@attacker.test/api";',
+            r'String u = "http://example.com\@attacker.test/api";',
+            r'String u = "http://example.com\attacker.test/api";',
+            r'String u = "http://example.com:8080\attacker.test/api";',
+        ):
+            self.assertRegex(sneaky, rx, f"authority-confusion URL must be flagged: {sneaky}")
+        # Legitimate ports and query strings containing `@` stay suppressed.
+        for benign in (
+            'String u = "http://example.com:8080/api";',
+            'String u = "http://localhost:8080/api";',
+            'String u = "http://example.com:8080/path?email=user@test.com";',
+            'String u = "http://example.com/path?a=b@c";',
+        ):
+            self.assertNotRegex(benign, rx, f"benign denied host must stay suppressed: {benign}")
             self.assertNotRegex(
                 f'String u = "http://{host}/v1";', rx,
                 f"http://{host}/v1 must stay denied",

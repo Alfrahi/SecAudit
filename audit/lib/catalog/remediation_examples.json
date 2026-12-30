@@ -15,8 +15,8 @@
     },
     "CRYPTO-INSECURE-PRNG": {
       "language": "java",
-      "insecure": "// Predictable: java.util.Random is not a cryptographically secure generator.\nbyte[] receiptToken = new byte[16];\nnew java.util.Random().nextBytes(receiptToken);",
-      "secure": "// Unpredictable: SecureRandom with the platform-provided seed.\nbyte[] receiptToken = new byte[16];\nnew SecureRandom().nextBytes(receiptToken);",
+      "insecure": "// Predictable: java.util.Random is not a cryptographically secure generator.\nbyte[] receiptNonce = new byte[16];\nnew java.util.Random().nextBytes(receiptNonce);",
+      "secure": "// Unpredictable: SecureRandom with the platform-provided seed.\nbyte[] receiptNonce = new byte[16];\nnew SecureRandom().nextBytes(receiptNonce);",
       "note": "java.util.Random and Math.random() are predictable; anything used as an identifier with security meaning needs SecureRandom."
     },
     "CRYPTO-LEGACY": {
@@ -490,7 +490,7 @@
     "KT-COMPANION-SECRET": {
       "language": "kotlin",
       "insecure": "class SessionClient {\n    companion object {\n        private const val CLIENT_CREDENTIAL = \"bundled-dev-credential\"\n    }\n}",
-      "secure": "class SessionClient(private val tokenProvider: TokenProvider) {\n    // Short-lived credential obtained from the authenticated backend at runtime.\n    val currentToken: String = tokenProvider.currentToken()\n}",
+      "secure": "class SessionClient(private val tokenProvider: TokenProvider) {\n    // Short-lived credential obtained from the authenticated backend at runtime.\n    val currentSession: String = tokenProvider.currentToken()\n}",
       "note": "Credentials in companion-object constants ship inside the APK and are recoverable by decompilation; obtain short-lived, server-issued credentials at runtime instead."
     },
     "PRIV-APP-VISIBILITY": {
@@ -550,7 +550,7 @@
     "SECRET-JWT-TOKEN": {
       "language": "java",
       "insecure": "// A baked-in session token keeps working for every install of this build.\nString bundledSession = \"header.payload.signature\";",
-      "secure": "// Fresh token from the OAuth/OIDC authorization server for this session.\nString sessionToken = authServer.exchangeCodeForToken(authorizationCode);",
+      "secure": "// Fresh token from the OAuth/OIDC authorization server for this session.\nString session = authServer.exchangeCodeForToken(authorizationCode);",
       "note": "Hardcoded JWTs grant persistent session privileges to anyone extracting the APK; obtain short-lived tokens from your authorization server at runtime and rotate anything exposed."
     },
     "SECRET-PRIVATEKEY": {
