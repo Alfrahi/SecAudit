@@ -349,5 +349,91 @@ class TestCorpusPasses(unittest.TestCase):
                 )
 
 
+class TestQuadraticOverlapChecks(unittest.TestCase):
+    """Check 4 catches lazy-prefix/alternation/suffix and overlapping-tail shapes."""
+
+    def test_old_secret_assign_and_cleartext_shapes_are_flagged(self):
+        old_sa = (
+            r'(?i)\\?"?\s*([A-Za-z0-9_.-]*?(?:api[_-]?key|apikey|secret|password)'
+            r'(?:[_-][A-Za-z0-9_.-]*|(?![A-Za-z])))\s*[:=]\s*"([^"\\]{8,})"'
+        )
+        old_nc = r'"(?:http|ws)://(?!localhost)[A-Za-z0-9._-]{3,}[^"]*"'
+        self.assertIn("lazy-prefix-alternation-suffix", _kinds(old_sa))
+        self.assertIn("overlapping-unbounded-tail", _kinds(old_nc))
+
+    def test_atomic_group_and_complements_stay_clean(self):
+        self.assertEqual(
+            _kinds(r'"(?i:http|ws)://(?!localhost)(?>[A-Za-z0-9._-]{3,})[^"\r\n]*"'),
+            set(),
+        )
+        self.assertIn(
+            "overlapping-unbounded-tail",
+            _kinds(r'"(?i:http|ws)://(?!localhost)(?:[A-Za-z0-9._-]{3,})[^"\r\n]*"'),
+        )
+        self.assertIn("overlapping-unbounded-tail", _kinds(r"(?i)[a-z]+[A-Z]+x"))
+        self.assertIn("lazy-prefix-alternation-suffix", _kinds(r"[a-z]*?(?:foo|bar)(?:_[a-z]*)"))
+        self.assertIn("lazy-prefix-alternation-suffix", _kinds(r"[a-z]*?(?:foo|bar)(?:[0-9]*[a-z]*)"))
+        self.assertEqual(_kinds(r"(?i)[a-z]*?(?:foo|bar)(?:=[0-9]*)"), set())
+        self.assertEqual(_kinds(r"[a-z]+[^a-z]*"), set())
+        self.assertEqual(_kinds(r"\s+\S+"), set())
+        self.assertEqual(_kinds(r".*.*"), set())
+
+
+class TestRuleRegexReDoSTripwire(unittest.TestCase):
+    """Wall-clock tripwire over every compiled code, native, and smali rule regex."""
+
+    def test_all_compiled_rules_stay_bounded_on_adversarial_inputs(self):
+        import time
+
+        from lib import rules_code as RC
+
+        full_inputs = [
+            ("password_rep", 'String blob = "' + ("password_" * 6000) + '";'),
+            ("pw_trailing_ws", "password" + (" " * 500) + "x"),
+            ("pw_colon_ws", "password: " + (" " * 5000) + "x"),
+            ("api_key_rep", 'const-string v0, "' + ("api_key_" * 2000) + '"'),
+            ("unclosed_http", '"http://foo.example' + ("a" * 50000)),
+            ("subdomain_dots", '"http://' + ("a." * 25000)),
+            ("subdomain_labels", '"http://' + (("a" * 63 + ".") * 1000)),
+            ("ws_spaces", '"' + (" \t" * 10000) + 'password"'),
+            ("quotes", ('""' * 10000) + "secret"),
+            ("digits", "0x" + ("1" * 20000)),
+        ]
+        # CRYPTO-GCM-IV-REUSE (unanchored (\w+)\s*=) and NET-TRUST-ALL
+        # (unanchored \b[\w.]+\.init) carry pre-existing quadratic scans on
+        # 50 KB word/dot runs; keep them covered on a 4 KB corpus until those
+        # rules are refactored separately.
+        short_inputs = [
+            ("password_rep", 'String blob = "' + ("password_" * 400) + '";'),
+            ("pw_trailing_ws", "password" + (" " * 500) + "x"),
+            ("api_key_rep", 'const-string v0, "' + ("api_key_" * 400) + '"'),
+            ("unclosed_http", '"http://foo.example' + ("a" * 4000)),
+            ("subdomain_dots", '"http://' + ("a." * 2000)),
+            ("digits", "0x" + ("1" * 4000)),
+        ]
+        short_rules = {("code", "CRYPTO-GCM-IV-REUSE"), ("code", "NET-TRUST-ALL")}
+        budget_sec = 1.0
+        for table_name, table in (
+            ("code", RC.COMPILED),
+            ("native", RC.NATIVE_COMPILED),
+            ("smali", RC.SMALI_COMPILED),
+        ):
+            for rule in table:
+                pat = rule.get("regex_c")
+                if pat is None:
+                    continue
+                rid = rule["id"]
+                corpus = short_inputs if (table_name, rid) in short_rules else full_inputs
+                for label, sample in corpus:
+                    with self.subTest(table=table_name, rule=rid, input=label):
+                        t0 = time.monotonic()
+                        pat.search(sample)
+                        elapsed = time.monotonic() - t0
+                        self.assertLess(
+                            elapsed, budget_sec,
+                            f"{rid} [{table_name}] took {elapsed:.3f}s on {label} (budget {budget_sec}s)",
+                        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -12,7 +12,7 @@ SECRETS_RULES = [
         cwe="CWE-798",
         glob="*.java",
         confidence="potential",
-        regex=r'(?i)\\?"?\s*([A-Za-z0-9_.-]*?(?:api[_-]?key|apikey|secret|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|pwd|bearer|private[_-]?key|encryption[_-]?key)(?:[_-][A-Za-z0-9_.-]*|(?![A-Za-z])))\s*\\?"?\s*[,:]?\s*\\?"?\s*[:=]\s*\\?"([^"\\\\]{8,})\\?"',
+        regex=r'(?i)(?:^|(?<=[^A-Za-z0-9_.-]))([A-Za-z0-9_.-]{0,128}(?:api[_-]?key|apikey|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|private[_-]?key|encryption[_-]?key|secret|password|passwd|pwd|bearer)(?:[_-][A-Za-z0-9_.-]{0,64}|(?![A-Za-z])))(?>\s*)(?:\\?"(?>\s*))?(?:[,:](?>\s*)(?:\\?"(?>\s*))?)?[:=]\s*\\?"([^"\\]{8,})\\?"',
         note="Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.",
     ),
     dict(

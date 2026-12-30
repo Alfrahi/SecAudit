@@ -521,7 +521,7 @@ class TestExpandedStaticRules(unittest.TestCase):
 
         # NET-CLEARTEXT must redact embedded api_key
         (self.src / "NetTest.java").write_text(
-            'class NetTest { String u = "http://api.example.com/v1?api_key=AIzaSyD-1234567890abcdefghijklmnopqrstu"; }'
+            'class NetTest { String u = "http://api.backend.test/v1?api_key=AIzaSyD-1234567890abcdefghijklmnopqrstu"; }'
         )
         findings_net = S.scan_code(self.src)
         net_f = [f for f in findings_net if f.rule_id == "NET-CLEARTEXT"]

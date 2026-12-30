@@ -1176,6 +1176,41 @@ class TestRedactionGrammarParity(unittest.TestCase):
                     self.assertNotIn(canary, out)
                     self.assertEqual(out, C.redact(out))
 
+    def test_secret_assign_linear_time_and_matches_valid_assignments(self):
+        import re
+        import time
+        from lib.rules.secrets_rules import SECRETS_RULES
+
+        rule = next(r for r in SECRETS_RULES if r["id"] == "SECRET-ASSIGN")
+        pat = re.compile(rule["regex"])
+
+        adversarial = 'String blob = "' + ("password_" * 11000) + '";'
+        t0 = time.monotonic()
+        self.assertIsNone(pat.search(adversarial))
+        self.assertLess(time.monotonic() - t0, 0.2)
+
+        for ws_adv in (
+            "password" + (" " * 5000) + "x",
+            "password: " + (" " * 5000) + "x",
+            "password" + ("\t" * 5000) + "x",
+        ):
+            t0 = time.monotonic()
+            self.assertIsNone(pat.search(ws_adv))
+            self.assertLess(time.monotonic() - t0, 0.2)
+
+        for valid in (
+            'String apiKey = "abcd1234efgh5678";',
+            'api_key_v2 = "sk1234567890abcdef";',
+            'API_KEY_PROD = "sk9876543210fedcba";',
+            '{"client_secret": "mysecretvalue123"}',
+            r'String json = "{\"auth_token\": \"tokensecret12345\"}";',
+            '"password"\n= "abcd12345678"',
+            '"password"\r\n: "abcd12345678"',
+            'com.example.android.internal.security.oauth2.configuration.module.client_secret = "abcd12345678"',
+        ):
+            with self.subTest(valid=valid):
+                self.assertIsNotNone(pat.search(valid), f"SECRET-ASSIGN missed {valid!r}")
+
 
 if __name__ == "__main__":
     unittest.main()
