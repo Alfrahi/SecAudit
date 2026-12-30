@@ -13,13 +13,13 @@ STORAGE_RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'\.putString(?:Set)?\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))[^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"]*)"'
-            r'|(?:string|stringSet|int|long|boolean|float|double)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))[^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"]*)"\s*\)'
+            r'\.putString(?:Set)?\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))[^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))(?![^"]*_(?:url|uri|link|label|title|hint|placeholder|icon|image|policy|regex|length)")[^"]*)"'
+            r'|(?:string|stringSet|int|long|boolean|float|double)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))[^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))(?![^"]*_(?:url|uri|link|label|title|hint|placeholder|icon|image|policy|regex|length)")[^"]*)"\s*\)'
             r'|DataStoreFactory(?:\s*\.\s*INSTANCE)?\s*\.\s*create\s*\('
-            r'|\bby\s+dataStore\s*\('
+            r'|\bby\s+(?:preferencesDataStore|dataStore)\s*\('
             r'|\bdataStore\s*\([^;\n]{0,200}(?:serializer|fileName)'
-            r'|openFileOutput\s*\(\s*"([^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|cred|ssn|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"]*)"'
-            r'|new\s+FileOutputStream\s*\([^;\n]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|cred|ssn|passphrase|api_?key)(?![^;]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^;\n]*\)'
+            r'|openFileOutput\s*\(\s*"([^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|cred|ssn|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))(?![^"]*_(?:url|uri|link|label|title|hint|placeholder|icon|image|policy|regex|length)(?:["\\/]|\.[A-Za-z0-9]+"))[^"]*)"'
+            r'|new\s+FileOutputStream\s*\([^;\n]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|cred|ssn|passphrase|api_?key)(?![^;]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))(?![^;]*_(?:url|uri|link|label|title|hint|placeholder|icon|image|policy|regex|length)(?:\.[A-Za-z0-9]+)?"(?!\s*\+))[^;\n]*\)'
         ),
         note="Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
     ),

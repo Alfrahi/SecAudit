@@ -1343,6 +1343,9 @@ _DATASTORE_CIPHER_RE = re.compile(r'\bCipher\s*\.\s*getInstance\b')
 _DATASTORE_SERIALIZER_DECL_RE = re.compile(
     r'\b(?:class|object)\s+([A-Za-z_][A-Za-z0-9_]*)[^{;\n]{0,120}\bSerializer\s*<'
 )
+_STORE_DATASTORE_MATCH_RE = re.compile(
+    r'^(?:DataStoreFactory\b|(?:by\s+)?(?:preferencesDataStore|dataStore)\s*\()'
+)
 _PREF_KEY_SUFFIX_NOISE_RE = re.compile(
     r'_(?:count|total|num|ts|timestamp|time|enabled|flag|attempts|retries|version|idx|index)$',
     re.IGNORECASE,
@@ -2427,7 +2430,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
 
                 elif rule_id == "STORE-PLAINTEXT":
                     matched_str = m.group(0)
-                    if "DataStoreFactory" in matched_str or "dataStore" in matched_str:
+                    if _STORE_DATASTORE_MATCH_RE.match(matched_str):
                         if in_comment or _datastore_has_encryption(comment_mask, m, encrypted_serializers):
                             continue
                     else:
@@ -2679,13 +2682,60 @@ def scan_code(src: Path, target_sdk: int | None = None,
 
                 elif rule_id == "CRYPTO-KEYSTORE":
                     first_arg = _extract_first_arg(comment_mask[m.end():m.end() + 260])
-                    if first_arg and _EPHEMERAL_KEY_ARG_RE.match(first_arg.strip()):
-                        continue
+                    arg_name = first_arg.strip() if first_arg else ""
                     is_literal_key = bool(first_arg and (first_arg.lstrip().startswith('"') or ".getBytes(" in first_arg))
                     if not is_literal_key:
                         w_start_ks, _ = _method_window(comment_mask, m.start(), back=1200, forward=0)
                         w_win_ks = comment_mask[w_start_ks:m.start()]
-                        if _DYNAMIC_KEYSTORE_DERIVATION_RE.search(w_win_ks):
+                        if arg_name and _EPHEMERAL_KEY_ARG_RE.match(arg_name):
+                            if blanked_text is None:
+                                blanked_text = _blank_comments_and_strings(text)
+                            if iv_scope_index is None and "{" in blanked_text:
+                                iv_scope_index = SAST.build_scope_index(text, preblanked=blanked_text)
+                            lit_init_re = re.compile(
+                                rf"(?:(?<![.\w])|(?<=\bthis\.)){re.escape(arg_name)}(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*"
+                                r'(?:"(?:[^"\\]|\\.)*"\s*\.\s*(?:getBytes|toByteArray)\s*\(|new\s+byte\s*\[\s*\]\s*\{|byteArrayOf\s*\()'
+                            )
+                            ks_chain = SAST.extract_enclosing_method_chain(
+                                text, m.start(), premasked=comment_mask, preblanked=blanked_text, scope_index=iv_scope_index,
+                            )
+                            if ks_chain:
+                                is_lit_hit = any(
+                                    lit_init_re.search(comment_mask, sp.body_start, m.start())
+                                    for sp in ks_chain
+                                    if sp.body_start < m.start()
+                                )
+                            else:
+                                is_lit_hit = bool(lit_init_re.search(w_win_ks))
+                            ks_in_overflow = iv_scope_index is not None and any(
+                                ov_lo <= m.start() <= ov_hi
+                                for ov_lo, ov_hi in iv_scope_index.overflow_regions
+                            )
+                            if not is_lit_hit and iv_scope_index is not None and not ks_in_overflow:
+                                cls_matches = [
+                                    f for f in iv_scope_index.classes
+                                    if f.open_pos < m.start() <= f.close_pos
+                                ]
+                                if cls_matches:
+                                    cls_f = max(cls_matches, key=lambda f: f.open_pos)
+                                    is_lit_hit = any(
+                                        not any(
+                                            (mf.header_start if mf.header_start >= 0 else mf.open_pos)
+                                            <= lm.start() <= mf.close_pos
+                                            for mf in iv_scope_index.methods
+                                        )
+                                        and not any(
+                                            cf.open_pos < lm.start() <= cf.close_pos
+                                            for cf in iv_scope_index.classes
+                                            if cf.open_pos > cls_f.open_pos
+                                        )
+                                        for lm in lit_init_re.finditer(comment_mask, cls_f.open_pos + 1, cls_f.close_pos)
+                                    )
+                            if is_lit_hit:
+                                is_literal_key = True
+                            else:
+                                continue
+                        if not is_literal_key and _DYNAMIC_KEYSTORE_DERIVATION_RE.search(w_win_ks):
                             continue
 
                 elif rule_id == "NET-CERT-PINNING":

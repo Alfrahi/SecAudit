@@ -1969,6 +1969,222 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
         self.assertIsNone(nc.search(unclosed))
         self.assertLess(time.monotonic() - t0, 0.2)
 
+    def test_crypto_weak_rsa_key_binds_initialize_to_generator(self):
+        rsa = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-WEAK-RSA-KEY")
+        self.assertIsNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'SomeConfig config = new SomeConfig();\n'
+            'config.initialize(480);'
+        ))
+        self.assertIsNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'kpg.initialize(2048);'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'kpg.initialize(1024);'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'val kpg: KeyPairGenerator = KeyPairGenerator.getInstance("RSA")\n'
+            'kpg.initialize(1024)'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'this.kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'this.kpg.initialize(1024);'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'val kpg: KeyPairGenerator? = KeyPairGenerator.getInstance("RSA")\n'
+            'kpg?.initialize(1024)'
+        ))
+        self.assertIsNone(rsa.search(
+            'other.kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'this.kpg.initialize(1024);'
+        ))
+        self.assertIsNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'other.kpg.initialize(480);'
+        ))
+        self.assertIsNotNone(rsa.search('KeyPairGenerator.getInstance("RSA").initialize(512);'))
+        self.assertIsNotNone(rsa.search('new RSAKeyGenParameterSpec(512, RSAKeyGenParameterSpec.F4);'))
+
+    def test_crypto_low_iterations_handles_inline_salt_zero_and_underscores(self):
+        low_it = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-LOW-ITERATIONS")
+        self.assertIsNone(low_it.search('new PBEKeySpec(password, new byte[]{1,2,3,4,5,6,7,8}, 100000, 256)'))
+        self.assertIsNone(low_it.search('new PBEKeySpec(password, byteArrayOf(1,2,3,4), 10_000, 256)'))
+        self.assertIsNone(low_it.search('new PBEKeySpec(pw, Arrays.copyOfRange(src, 0, 16), 100000, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(pw, byteArrayOf(foo(1, 2), 3), 500, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(pw, a.b(c(1), d(2), e(3), f(4), g(5)), 500, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, salt, 0, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, salt, 1_000, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, new byte[]{1,2,3,4}, 500, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, salt, 9_999, 256)'))
+
+    def test_crypto_insecure_prng_variable_covers_next_int_long_double(self):
+        prng = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-INSECURE-PRNG")
+        for call in ("nextBytes(buf)", "nextInt(999999)", "nextLong()", "nextDouble()"):
+            with self.subTest(call=call):
+                self.assertIsNotNone(prng.search(f"Random r = new Random(); r.{call};"))
+        self.assertIsNone(prng.search("SecureRandom r = new SecureRandom(); r.nextInt(999999);"))
+
+    def test_crypto_keystore_does_not_suppress_literal_initialized_ephemeral_name(self):
+        from lib import static_scan_code as SSC
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "LitKey.java").write_text(
+                "import javax.crypto.spec.SecretKeySpec;\n"
+                "class LitKey {\n"
+                '  private static final byte[] sessionKeyField = "0123456789abcdef".getBytes();\n'
+                "  SecretKeySpec bad() {\n"
+                '    byte[] sessionKey = "0123456789abcdef".getBytes();\n'
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "  SecretKeySpec badEscaped() {\n"
+                '    byte[] sessionKey = "012345\\"6789abcdef".getBytes();\n'
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "  SecretKeySpec badTry() {\n"
+                '    byte[] sessionKey = "0123456789abcdef".getBytes();\n'
+                "    try {\n"
+                '      return new SecretKeySpec(sessionKey, "AES");\n'
+                "    } catch (Exception e) {\n"
+                "      return null;\n"
+                "    }\n"
+                "  }\n"
+                "  SecretKeySpec badField() {\n"
+                '    return new SecretKeySpec(sessionKeyField, "AES");\n'
+                "  }\n"
+                "  SecretKeySpec ok(byte[] secret) {\n"
+                '    other.sessionKey = "0123456789abcdef".getBytes();\n'
+                "    byte[] sessionKey = secret;\n"
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "LitKey.kt").write_text(
+                "import javax.crypto.spec.SecretKeySpec\n"
+                "fun badKt(): SecretKeySpec {\n"
+                '  val sessionKey = "0123456789abcdef".toByteArray()\n'
+                "  return run {\n"
+                '    SecretKeySpec(sessionKey, "AES")\n'
+                "  }\n"
+                "}\n"
+                "fun badKtTyped(): SecretKeySpec {\n"
+                '  val sessionKey: ByteArray = "0123456789abcdef".toByteArray()\n'
+                '  return SecretKeySpec(sessionKey, "AES")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "Nested.java").write_text(
+                "import javax.crypto.spec.SecretKeySpec;\n"
+                "class Outer {\n"
+                "  static class A {\n"
+                '    private static final byte[] sessionKey = "0123456789abcdef".getBytes();\n'
+                "  }\n"
+                "  static class B {\n"
+                "    SecretKeySpec ok(byte[] secret) {\n"
+                "      byte[] sessionKey = secret;\n"
+                '      return new SecretKeySpec(sessionKey, "AES");\n'
+                "    }\n"
+                "  }\n"
+                "  SecretKeySpec outerOk(byte[] secret) {\n"
+                "    byte[] sessionKey = secret;\n"
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in SSC.scan_code(src) if f.rule_id == "CRYPTO-KEYSTORE"]
+            locs = sorted(
+                f"{occ['file']}:{occ['line']}"
+                for f in findings
+                for occ in f.extra["locations"]
+            )
+            self.assertEqual(
+                locs,
+                [
+                    "LitKey.java:10",
+                    "LitKey.java:15",
+                    "LitKey.java:21",
+                    "LitKey.java:6",
+                    "LitKey.kt:10",
+                    "LitKey.kt:5",
+                ],
+            )
+
+    def test_store_plaintext_excludes_url_metadata_suffixes_and_catches_prefs_datastore(self):
+        from lib import static_scan_code as SSC
+
+        sp = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "STORE-PLAINTEXT")
+        for benign in (
+            'ed.putString("password_reset_url", u)',
+            'ed.putString("token_image_url", u)',
+            'ed.putString("secret_policy", p)',
+            'stringPreferencesKey("api_key_label")',
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(sp.search(benign))
+        for bad in (
+            'ed.putString("user_token", t)',
+            'ed.putString("secret_message", s)',
+            'ed.putString("password_error", e)',
+            'ed.putString("token_min", t)',
+            'ed.putString("token_url_v2", u)',
+            'new FileOutputStream(new File(dir, "password_url/actual_data"))',
+            'new FileOutputStream(new File(password_url, "actual_data"))',
+            'new FileOutputStream(new File(dir, "password.txt"), has_url)',
+            'new FileOutputStream(new File(dir, "password_url" + "/actual_data"))',
+            'val Context.dataStore by preferencesDataStore(name = "settings")',
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(sp.search(bad))
+
+        # Encrypted and commented preferencesDataStore must honor the DataStore
+        # guard in static_scan_code (_STORE_DATASTORE_MATCH_RE).
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "Prefs.kt").write_text(
+                "import com.google.crypto.tink.Aead\n"
+                'val Context.dataStore by preferencesDataStore(name = "settings")\n',
+                encoding="utf-8",
+            )
+            (src / "Commented.kt").write_text(
+                '// val Context.dataStore by preferencesDataStore(name = "settings")\n',
+                encoding="utf-8",
+            )
+            ids = [f.rule_id for f in SSC.scan_code(src)]
+            self.assertNotIn("STORE-PLAINTEXT", ids)
+            self.assertIn("STORE-ENCRYPTED-DATASTORE", ids)
+
+        # SharedPreferences keys containing "datastore" must still go through
+        # the SharedPreferences guards, not the DataStore branch.
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "PrefsSP.kt").write_text(
+                "import com.google.crypto.tink.Aead\n"
+                'ed.putString("datastore_token", tok)\n',
+                encoding="utf-8",
+            )
+            (src / "PrefsMetric.java").write_text(
+                "class PrefsMetric {\n"
+                "  void save(SharedPreferences.Editor ed) {\n"
+                '    ed.putString("datastore_token", "true");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            sp_locs = sorted(
+                f"{occ['file']}:{occ['line']}"
+                for f in SSC.scan_code(src)
+                if f.rule_id == "STORE-PLAINTEXT"
+                for occ in f.extra["locations"]
+            )
+            self.assertEqual(sp_locs, ["PrefsSP.kt:2"])
+
 
 if __name__ == "__main__":
     unittest.main()
