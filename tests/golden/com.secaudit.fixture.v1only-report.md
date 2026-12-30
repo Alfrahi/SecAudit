@@ -1725,7 +1725,7 @@ EVP_aes_128_ecb
 - **Remediation:** Generate random IVs using a cryptographically secure random generator in native code.
 - **Verification:** Inspect native crypto initialization to ensure static IVs are replaced with fresh random bytes.
 ```text
-static_iv=0123456789abcdef
+static_iv=[REDACTED]
 ```
 
 ### B13. Weak or legacy cryptographic primitive in native library

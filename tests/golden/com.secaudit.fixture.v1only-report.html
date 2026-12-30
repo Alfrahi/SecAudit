@@ -2375,7 +2375,7 @@ Log.d(TAG, &quot;Login succeeded for &quot; + accountName + &quot; pin=&quot; + 
 <li><strong>Description:</strong> Hardcoded initialization vector pattern identified in native library strings.</li>
 </ul>
 <p><strong>More:</strong> <code>lib/arm64-v8a/libnative-test.so</code></p>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 26 chars)</summary><pre><code>static_iv=0123456789abcdef</code></pre></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 20 chars)</summary><pre><code>static_iv=[REDACTED]</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Generate random IVs using a cryptographically secure random generator in native code.</li>
 <li><strong>Verification:</strong> Inspect native crypto initialization to ensure static IVs are replaced with fresh random bytes.</li>
