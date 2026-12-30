@@ -309,6 +309,9 @@ def _compute_score_breakdown(
         weighted[sev] = weighted.get(sev, 0.0) + w
 
         if include_potential or conf in ("confirmed", "likely"):
+            # Third-party critical findings still trigger severity clamps;
+            # non-critical third-party findings (high/medium/low) contribute
+            # to the numeric score at scan.thirdparty_weight without clamping.
             if origin == "app" or sev == "critical":
                 confident[sev] = confident.get(sev, 0) + 1
 

@@ -714,8 +714,9 @@ below, in a fresh process.
   smoke tests; `SECAUDIT_PLUGIN_ISOLATED=1` (set by the host, not by an
   operator) blocks `.env` reloading in plugin children.
 - Run-to-run comparison for CI: `scripts/compare_runs.py CURRENT.json PREVIOUS.json
-  [--out diff.json] [--fail-on-regressed] [--summary-out FILE]` exits `0` clean,
-  `3` on new/worsened findings, `2` on unusable input; `report`/`all --compare`
+  [--out diff.json] [--fail-on-regressed] [--summary-out FILE]` exits `0` clean
+  (or when `--fail-on-regressed` is not passed), `3` on new/worsened findings
+  with `--fail-on-regressed`, `2` on unusable input; `report`/`all --compare`
   write the same diff to `reports/<slug>-compare.json`.
 - Phase-over-phase operational drift (stage statuses/durations/finding counts
   over the four fixtures) is observed by `scripts/observe_snapshot.py` against
