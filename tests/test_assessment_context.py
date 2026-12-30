@@ -216,6 +216,16 @@ class TestAssessmentRun(IdentityContextBase):
                     "meta": {k: dict(v) for k, v in sorted(RC.RULE_META.items())},
                     "skip_packages": sorted(RC.SKIP_PACKAGES),
                     "positive": sorted(RC.POSITIVE),
+                    "permission_requirements": [
+                        [rule_id, list(perms), gate]
+                        for rule_id, (perms, gate) in sorted(RC.PERMISSION_REQUIREMENTS.items())
+                    ],
+                    "platform_prefixes": sorted(RC.PLATFORM_PREFIXES),
+                    "thirdparty_prefixes": sorted(RC.THIRDPARTY_PREFIXES),
+                    "secret_public_patterns": [
+                        [name, pattern]
+                        for name, pattern in sorted(RC.SECRET_PUBLIC_PATTERNS.items())
+                    ],
                 },
                 sort_keys=True, separators=(",", ":"), default=str,
             )
@@ -247,6 +257,33 @@ class TestAssessmentRun(IdentityContextBase):
             AC._rules_digest.cache_clear()
             with mock.patch.object(RC, "POSITIVE", set(RC.POSITIVE) | {"TEST-POSITIVE-CONTROL"}):
                 self.assertNotEqual(AC._rules_digest(), base_digest)
+
+            # The classification tables feed both run identity and the static
+            # cache key: a change to any of them must move this digest, while
+            # a pure reordering must not (sorted serialization).
+            for table, mutation in (
+                ("PERMISSION_REQUIREMENTS",
+                 {**RC.PERMISSION_REQUIREMENTS,
+                  "PRIV-SMS": (("android.permission.TEST",), "hard")}),
+                ("PLATFORM_PREFIXES", (*RC.PLATFORM_PREFIXES, "com/example/test/")),
+                ("THIRDPARTY_PREFIXES", (*RC.THIRDPARTY_PREFIXES, "com/example/test/")),
+                ("SECRET_PUBLIC_PATTERNS",
+                 {**RC.SECRET_PUBLIC_PATTERNS, "test_pattern": r"\btest\b"}),
+            ):
+                with self.subTest(table=table):
+                    AC._rules_digest.cache_clear()
+                    with mock.patch.object(RC, table, mutation):
+                        self.assertNotEqual(AC._rules_digest(), base_digest)
+                    AC._rules_digest.cache_clear()
+                    reordered = (
+                        tuple(reversed(RC.PLATFORM_PREFIXES))
+                        if table == "PLATFORM_PREFIXES"
+                        else tuple(reversed(RC.THIRDPARTY_PREFIXES))
+                        if table == "THIRDPARTY_PREFIXES"
+                        else dict(reversed(list(getattr(RC, table).items())))
+                    )
+                    with mock.patch.object(RC, table, reordered):
+                        self.assertEqual(AC._rules_digest(), base_digest)
         finally:
             AC._rules_digest.cache_clear()
 

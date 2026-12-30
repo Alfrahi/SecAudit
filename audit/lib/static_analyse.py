@@ -24,7 +24,18 @@ from .static_common import _EXTERNAL_STAGE_RECORDER
 # --------------------------------------------------------------------------
 
 def _rules_digest() -> str:
-    """Compute a short deterministic fingerprint over active static rule tables."""
+    """Compute a short deterministic fingerprint over active static rule tables.
+
+    This digest keys the static artefact cache, so it hashes only the
+    fields that shape emitted findings (ids, severity/confidence, glob,
+    regex, SDK gate, taint opt-in) plus the classification tables the scan
+    consults.  Prose/metadata that cannot change a cached finding (title,
+    note, MASVS/CWE prose, RULE_META remediation) is excluded on purpose:
+    including it would invalidate every cached artefact on a wording-only
+    edit.  ``assessment_context._rules_digest()`` intentionally hashes the
+    full tables instead, because run identity must track any corpus change
+    that can shape a report.
+    """
     code_sig = [
         (
             r.get("id", ""),
@@ -50,6 +61,16 @@ def _rules_digest() -> str:
             "manifest": manifest_sig,
             "skip_packages": sorted(RC.SKIP_PACKAGES),
             "positive": sorted(RC.POSITIVE),
+            "permission_requirements": [
+                [rule_id, list(perms), gate]
+                for rule_id, (perms, gate) in sorted(RC.PERMISSION_REQUIREMENTS.items())
+            ],
+            "platform_prefixes": sorted(RC.PLATFORM_PREFIXES),
+            "thirdparty_prefixes": sorted(RC.THIRDPARTY_PREFIXES),
+            "secret_public_patterns": [
+                [name, pattern]
+                for name, pattern in sorted(RC.SECRET_PUBLIC_PATTERNS.items())
+            ],
         },
         sort_keys=True,
         separators=(",", ":"),

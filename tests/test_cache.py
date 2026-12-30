@@ -113,6 +113,32 @@ class TestIncrementalCacheHelpers(unittest.TestCase):
             self.assertNotEqual(SA._rules_digest(), base_digest)
             self.assertNotEqual(SA.static_analyzer_version(), base_ver)
 
+        # The classification tables shape scan behavior, so the cache key
+        # must track them; a pure reordering must not (sorted serialization).
+        for table, mutation in (
+            ("PERMISSION_REQUIREMENTS",
+             {**RC.PERMISSION_REQUIREMENTS,
+              "PRIV-SMS": (("android.permission.TEST",), "hard")}),
+            ("PLATFORM_PREFIXES", (*RC.PLATFORM_PREFIXES, "com/example/test/")),
+            ("THIRDPARTY_PREFIXES", (*RC.THIRDPARTY_PREFIXES, "com/example/test/")),
+            ("SECRET_PUBLIC_PATTERNS",
+             {**RC.SECRET_PUBLIC_PATTERNS, "test_pattern": r"\btest\b"}),
+        ):
+            with self.subTest(table=table):
+                with mock.patch.object(RC, table, mutation):
+                    self.assertNotEqual(SA._rules_digest(), base_digest)
+                    self.assertNotEqual(SA.static_analyzer_version(), base_ver)
+                reordered = (
+                    tuple(reversed(RC.PLATFORM_PREFIXES))
+                    if table == "PLATFORM_PREFIXES"
+                    else tuple(reversed(RC.THIRDPARTY_PREFIXES))
+                    if table == "THIRDPARTY_PREFIXES"
+                    else dict(reversed(list(getattr(RC, table).items())))
+                )
+                with mock.patch.object(RC, table, reordered):
+                    self.assertEqual(SA._rules_digest(), base_digest)
+                    self.assertEqual(SA.static_analyzer_version(), base_ver)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -484,7 +484,17 @@ def _source_dirty() -> bool:
 
 @lru_cache(maxsize=1)
 def _rules_digest() -> str:
-    """SHA-256 over the detection rule tables that shape finding output."""
+    """SHA-256 over the detection rule tables that shape finding output.
+
+    Intentionally broader than ``static_analyse._rules_digest()``: that
+    cache key hashes only detection-shaping fields so wording-only edits
+    keep warm artefacts valid, while this run-identity digest hashes the
+    full rule dicts plus RULE_META because identity must change whenever
+    any corpus content that can shape a report changes.  The shared
+    classification tables (skip/positive/permission/prefix/public-secret)
+    are serialized identically in both so a change to any of them moves
+    both digests.
+    """
     from . import rules_code as RC
     from . import rules_manifest as RM
 
@@ -496,6 +506,16 @@ def _rules_digest() -> str:
         "meta": {k: dict(v) for k, v in sorted(RC.RULE_META.items())},
         "skip_packages": sorted(RC.SKIP_PACKAGES),
         "positive": sorted(RC.POSITIVE),
+        "permission_requirements": [
+            [rule_id, list(perms), gate]
+            for rule_id, (perms, gate) in sorted(RC.PERMISSION_REQUIREMENTS.items())
+        ],
+        "platform_prefixes": sorted(RC.PLATFORM_PREFIXES),
+        "thirdparty_prefixes": sorted(RC.THIRDPARTY_PREFIXES),
+        "secret_public_patterns": [
+            [name, pattern]
+            for name, pattern in sorted(RC.SECRET_PUBLIC_PATTERNS.items())
+        ],
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
