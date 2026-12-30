@@ -4419,3 +4419,94 @@ class TestIosCustomHooks(unittest.TestCase):
         self.assertFalse(info.imports_resolved)
         self.assertIsNone(info.has_canary)
         self.assertIsNone(info.has_arc)
+
+    def test_ios_dynamic_watchdogs_bound_blocking_frida_calls(self) -> None:
+        import threading
+        import time
+        import types
+
+        from lib.ios import dynamic_ios as DI
+
+        for hang_at in (
+            "spawn",
+            "attach",
+            "attach_fallback_resume",
+            "enumerate",
+            "create_script",
+            "load",
+            "resume",
+            "detach",
+        ):
+            with self.subTest(hang_at=hang_at), tempfile.TemporaryDirectory() as td:
+                gate = threading.Event()
+                try:
+                    class _FakeScript:
+                        def on(self, _ev, _cb):
+                            pass
+
+                        def load(self):
+                            if hang_at == "load":
+                                gate.wait(timeout=5.0)
+
+                    class _FakeSession:
+                        def create_script(self, _js):
+                            if hang_at == "create_script":
+                                gate.wait(timeout=5.0)
+                            return _FakeScript()
+
+                        def detach(self):
+                            if hang_at == "detach":
+                                gate.wait(timeout=5.0)
+
+                    class _FakeDev:
+                        def enumerate_processes(self):
+                            if hang_at == "enumerate":
+                                gate.wait(timeout=5.0)
+                            return [types.SimpleNamespace(pid=101, name="com.example.ioshang")]
+
+                        def spawn(self, _args):
+                            if hang_at == "spawn":
+                                gate.wait(timeout=5.0)
+                            return 4242
+
+                        def attach(self, _pid):
+                            if hang_at == "attach":
+                                gate.wait(timeout=5.0)
+                            if hang_at == "attach_fallback_resume":
+                                raise RuntimeError("transient attach failure")
+                            return _FakeSession()
+
+                        def resume(self, _pid):
+                            if hang_at in ("resume", "attach_fallback_resume"):
+                                gate.wait(timeout=5.0)
+
+                    fake_frida = types.SimpleNamespace(
+                        get_usb_device=lambda timeout=10: _FakeDev(),
+                    )
+                    cfg = {"paths": {"work": str(Path(td) / "work")}}
+                    t0 = time.monotonic()
+                    with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                         mock.patch.object(DI, "_SPAWN_TIMEOUT_SEC", 0.05), \
+                         mock.patch.object(DI, "_ATTACH_TIMEOUT_SEC", 0.05), \
+                         mock.patch.object(DI, "_LOAD_TIMEOUT_SEC", 0.05), \
+                         mock.patch.object(DI, "_RESUME_TIMEOUT_SEC", 0.05), \
+                         mock.patch.object(DI, "_DETACH_TIMEOUT_SEC", 0.05):
+                        with self.assertRaises(C.StageFailure) as ctx:
+                            DI.run_ios_dynamic(
+                                [], pkg="com.example.ioshang", duration=0, cfg=cfg,
+                                attach=(hang_at == "enumerate"),
+                            )
+                    elapsed = time.monotonic() - t0
+                    self.assertLess(elapsed, 2.0, f"hang_at={hang_at} took {elapsed:.2f}s")
+                    self.assertIn("did not return", str(ctx.exception.failures["com.example.ioshang"]))
+                    findings_path = Path(td) / "work" / "com.example.ioshang" / "dynamic" / "findings.json"
+                    self.assertTrue(findings_path.is_file(), f"missing findings.json for {hang_at}")
+                    doc = C.read_json(findings_path)
+                    rt = doc.get("runtime") or {}
+                    self.assertTrue(rt.get("timed_out"))
+                    if hang_at == "detach":
+                        self.assertFalse(rt.get("detached"))
+                    if hang_at in ("resume", "attach_fallback_resume"):
+                        self.assertFalse(rt.get("resumed"))
+                finally:
+                    gate.set()

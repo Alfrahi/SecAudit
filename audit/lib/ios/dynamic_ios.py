@@ -29,6 +29,43 @@ IOS_DEFAULT_HOOKS: list[str] = [
     "06_privacy_ios",
 ]
 
+_SPAWN_TIMEOUT_SEC = 30.0
+_ATTACH_TIMEOUT_SEC = 30.0
+_LOAD_TIMEOUT_SEC = 30.0
+_RESUME_TIMEOUT_SEC = 30.0
+_DETACH_TIMEOUT_SEC = 15.0
+
+
+def _bounded(label: str, fn, timeout: float) -> Any:
+    """Run a blocking Frida call in a daemon thread with a bounded timeout.
+
+    Frida's Python binding serialises calls on one device dispatcher, so a
+    wedged call hangs every subsequent operation including detach/persist.
+    When ``fn`` does not return within ``timeout`` seconds the daemon thread
+    is abandoned and ``TimeoutError`` is raised so the caller can degrade,
+    run bounded teardown, and persist collected evidence.
+    """
+    box: dict[str, Any] = {}
+
+    def _worker() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed back, never raised here
+            box["exc"] = exc
+
+    safe_label = C.redact(label)
+    t = threading.Thread(target=_worker, name=f"secaudit-ios-{safe_label}", daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        msg = f"frida call '{safe_label}' did not return within {timeout:g}s"
+        C.warn(f"{msg}; abandoning it")
+        raise TimeoutError(msg)
+    if "exc" in box:
+        raise box["exc"]
+    return box.get("value")
+
+
 def _find_objc_bridge() -> Path | None:
     try:
         import frida_tools  # type: ignore
@@ -156,7 +193,9 @@ def _resolve_attach_pid(
 ) -> int | None:
     """Resolve an already-running process PID by bundle ID, app/binary name, or Frida ``Gadget``."""
     try:
-        procs = dev.enumerate_processes()
+        procs = _bounded("enumerate-processes", dev.enumerate_processes, _ATTACH_TIMEOUT_SEC)
+    except TimeoutError:
+        raise
     except Exception:
         return None
     if not isinstance(procs, (list, tuple)):
@@ -325,29 +364,51 @@ def run_ios_dynamic(
             }
         spawned_pid: int | None = None
         resumed = False
+        resume_attempted = False
         session: Any = None
         detached = False
+        detach_attempted = False
 
         def _teardown() -> None:
             """Detach the session and resume a suspended spawn (idempotent).
 
             Runs on the failure paths (before the events are persisted, so the
             runtime record reflects the final device state) and again from the
-            finally as the last-resort guarantee.
+            finally as the last-resort guarantee.  Once a detach or resume call
+            has succeeded, timed out, or been interrupted, it is not retried in
+            ``finally`` so a wedged dispatcher cannot stall teardown twice.
             """
-            nonlocal detached, resumed
-            if session is not None and not detached:
+            nonlocal detached, detach_attempted, resumed, resume_attempted
+            if session is not None and not detached and not detach_attempted:
                 try:
-                    session.detach()
+                    _bounded(f"detach-{bundle_id}", session.detach, _DETACH_TIMEOUT_SEC)
                     detached = True
-                except Exception:
-                    pass
-            if spawned_pid is not None and not resumed:
+                    detach_attempted = True
+                except BaseException as td_exc:
+                    if isinstance(td_exc, (TimeoutError, KeyboardInterrupt)):
+                        detach_attempted = True
+                    if isinstance(td_exc, TimeoutError):
+                        runtime_state["timed_out"] = True
+                        runtime_state.setdefault("error", C.redact(str(td_exc)))
+                    if isinstance(td_exc, KeyboardInterrupt):
+                        raise
+            if spawned_pid is not None and not resumed and not resume_attempted:
                 try:
-                    dev.resume(spawned_pid)
+                    _bounded(
+                        f"resume-{spawned_pid}",
+                        lambda p=spawned_pid: dev.resume(p),
+                        _RESUME_TIMEOUT_SEC,
+                    )
                     resumed = True
-                except Exception:
-                    pass
+                    resume_attempted = True
+                except BaseException as td_exc:
+                    if isinstance(td_exc, (TimeoutError, KeyboardInterrupt)):
+                        resume_attempted = True
+                    if isinstance(td_exc, TimeoutError):
+                        runtime_state["timed_out"] = True
+                        runtime_state.setdefault("error", C.redact(str(td_exc)))
+                    if isinstance(td_exc, KeyboardInterrupt):
+                        raise
 
         def _persist_events() -> dict:
             merged = dict(runtime_state)
@@ -371,11 +432,21 @@ def run_ios_dynamic(
                         f"attach failed: no running process matching {bundle_id!r} or 'Gadget'"
                     )
                 C.log(f"{bundle_id} (iOS): attaching to running PID {pid}")
-                session = dev.attach(pid)
+                session = _bounded(
+                    f"attach-{pid}",
+                    lambda p=pid: dev.attach(p),
+                    _ATTACH_TIMEOUT_SEC,
+                )
             else:
                 try:
-                    pid = dev.spawn([bundle_id])
+                    pid = _bounded(
+                        f"spawn-{bundle_id}",
+                        lambda b=bundle_id: dev.spawn([b]),
+                        _SPAWN_TIMEOUT_SEC,
+                    )
                     spawned_pid = pid
+                except TimeoutError:
+                    raise
                 except Exception as spawn_exc:
                     pid = _resolve_attach_pid(
                         dev, bundle_id=bundle_id, app_name=app_name, executable=executable,
@@ -386,15 +457,38 @@ def run_ios_dynamic(
                         f"{bundle_id} (iOS): spawn failed ({C.redact(str(spawn_exc))}); "
                         f"attached to running PID {pid}"
                     )
-                    session = dev.attach(pid)
+                    session = _bounded(
+                        f"attach-{pid}",
+                        lambda p=pid: dev.attach(p),
+                        _ATTACH_TIMEOUT_SEC,
+                    )
                 else:
                     try:
-                        session = dev.attach(pid)
+                        session = _bounded(
+                            f"attach-{pid}",
+                            lambda p=pid: dev.attach(p),
+                            _ATTACH_TIMEOUT_SEC,
+                        )
+                    except TimeoutError:
+                        raise
                     except Exception as attach_exc:
                         # Resume freshly spawned suspended PID before attempting attach fallback.
                         try:
-                            dev.resume(spawned_pid)
+                            _bounded(
+                                f"resume-{spawned_pid}",
+                                lambda p=spawned_pid: dev.resume(p),
+                                _RESUME_TIMEOUT_SEC,
+                            )
                             resumed = True
+                            resume_attempted = True
+                        except KeyboardInterrupt:
+                            resume_attempted = True
+                            raise
+                        except TimeoutError as r_exc:
+                            resume_attempted = True
+                            runtime_state["timed_out"] = True
+                            runtime_state.setdefault("error", C.redact(str(r_exc)))
+                            raise
                         except Exception:
                             pass
                         pid = _resolve_attach_pid(
@@ -406,21 +500,41 @@ def run_ios_dynamic(
                             f"{bundle_id} (iOS): attach after spawn failed ({C.redact(str(attach_exc))}); "
                             f"attached to running PID {pid}"
                         )
-                        session = dev.attach(pid)
+                        session = _bounded(
+                            f"attach-{pid}",
+                            lambda p=pid: dev.attach(p),
+                            _ATTACH_TIMEOUT_SEC,
+                        )
             runtime_state["attached"] = session is not None
             # Observed process identity for endpoint evidence (stamped only
             # once a session exists, never from a failed attach/spawn).
             runtime_state["pid"] = int(pid) if pid else None
 
-            script = session.create_script(js)
+            script = _bounded(
+                f"create-script-{bundle_id}",
+                lambda s=session, code=js: s.create_script(code),
+                _LOAD_TIMEOUT_SEC,
+            )
             script.on("message", DYN_COMMON._events_to(
                 events, lock=events_lock, counters=event_counters, caps=event_caps,
             ))
-            script.load()
+            _bounded(f"load-{bundle_id}", script.load, _LOAD_TIMEOUT_SEC)
             runtime_state["agent_loaded"] = True
             if spawned_pid is not None and not resumed:
-                dev.resume(spawned_pid)
-                resumed = True
+                try:
+                    _bounded(
+                        f"resume-{spawned_pid}",
+                        lambda p=spawned_pid: dev.resume(p),
+                        _RESUME_TIMEOUT_SEC,
+                    )
+                    resumed = True
+                    resume_attempted = True
+                except KeyboardInterrupt:
+                    resume_attempted = True
+                    raise
+                except TimeoutError:
+                    resume_attempted = True
+                    raise
 
             wait = duration
             if wait is None:
@@ -440,19 +554,35 @@ def run_ios_dynamic(
                     time.sleep(wait)
             except KeyboardInterrupt:
                 C.warn("interrupted, detaching")
+            detach_error: str | None = None
             try:
-                session.detach()
+                _bounded(f"detach-{bundle_id}", session.detach, _DETACH_TIMEOUT_SEC)
                 detached = True
+                detach_attempted = True
+            except KeyboardInterrupt:
+                detach_attempted = True
+                raise
+            except TimeoutError as d_exc:
+                detach_attempted = True
+                detach_error = C.redact(str(d_exc))
+                runtime_state["timed_out"] = True
+                runtime_state["error"] = detach_error
+                C.err(f"{bundle_id} (iOS): {detach_error}")
             except Exception:
                 pass
             summary = _persist_events()
+            tkey = str(ipa_p) if ipa_p is not None else bundle_id
+            fail_parts: list[str] = []
+            if detach_error:
+                fail_parts.append(detach_error)
             if summary.get("partial"):
                 C.err(f"{bundle_id} (iOS): dynamic results were only partially persisted")
-                target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
-                    f"{bundle_id} (iOS): dynamic results were only partially persisted"
-                )
+                fail_parts.append("dynamic results were only partially persisted")
+            if fail_parts:
+                target_failures[tkey] = f"{bundle_id} (iOS): {'; '.join(fail_parts)}"
                 failed = True
-            C.ok(f"{bundle_id} (iOS): {len(summary['findings'])} dynamic finding(s)")
+            else:
+                C.ok(f"{bundle_id} (iOS): {len(summary['findings'])} dynamic finding(s)")
         except KeyboardInterrupt:
             # A Ctrl-C outside the guarded sections stops the run, but never
             # without the collected evidence and the teardown below.
@@ -466,11 +596,15 @@ def run_ios_dynamic(
         except Exception as exc:
             # A per-target instrumentation failure keeps its evidence, its
             # cleanup and its log line, and the remaining targets still run.
-            C.err(f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}")
+            redacted_exc = C.redact(str(exc))
+            if isinstance(exc, TimeoutError):
+                runtime_state["timed_out"] = True
+            runtime_state["error"] = redacted_exc
+            C.err(f"{bundle_id} (iOS): instrumentation failed: {redacted_exc}")
             _teardown()
             _persist_events()
             target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
-                f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}"
+                f"{bundle_id} (iOS): instrumentation failed: {redacted_exc}"
             )
             failed = True
         finally:
