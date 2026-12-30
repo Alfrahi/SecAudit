@@ -11,19 +11,33 @@ import re
 
 
 # Values that must never appear verbatim in reports.
-_KEY_NAMES = (
-    r"(?:[A-Za-z0-9_]*?[ _-])?"
+# Prefix/core/suffix fragments are split so sink patterns can extend the core
+# keyword list without slicing into the suffix.  Bounded/disjoint segment
+# lengths keep matching linear across long runs of underscores or repeated
+# keywords; conservative suffix matching intentionally mirrors SECRET-ASSIGN.
+_KEY_PREFIX = r"(?:[A-Za-z0-9][A-Za-z0-9_]{0,63}[ _-]|[ _-])?"
+_KEY_CORE = (
     r"(?:password|passwd|pwd|db[ _-]?password|secrets?|"
     r"secret[ _-]?(?:access[ _-]?)?key|"
     r"api[ _-]?key|apikey|token|auth[ _-]?token|access[ _-]?token|"
-    r"refresh[ _-]?token|client[ _-]?secret|bearer|private[ _-]?key|encryption[ _-]?key)"
+    r"refresh[ _-]?token|client[ _-]?secret|bearer|private[ _-]?key|encryption[ _-]?key|"
+    r"(?:static|default|fixed|hardcoded)[_-]?iv)"
 )
+_KEY_SUFFIX = r"(?:[0-9]{1,16})?(?:[_-][A-Za-z0-9_.-]{0,64})?"
+_KEY_NAMES = _KEY_PREFIX + _KEY_CORE + _KEY_SUFFIX
+
+# Case-sensitive JVM/smali field type descriptors.  Requiring uppercase `L`
+# prevents ordinary words (such as `live/` or `local/`) from being skipped as
+# descriptors by the unquoted assignment pattern.
+_SMALI_OBJ_DESC = r"(?-i:L[A-Za-z0-9_$]*(?:/[A-Za-z0-9_$]+)+;)"
+_SMALI_ANY_DESC = r"(?-i:L[A-Za-z0-9_$/]+;|\[+(?:[ZBCSIJFD]|L[A-Za-z0-9_$/]+;)|[ZBCSIJFD])"
 
 # Key names that mark a SharedPreferences (or similar) write as secret-bearing.
-# It starts from _KEY_NAMES so the two lists cannot drift, and adds the
-# sink-specific names that are too broad for the generic assignment patterns.
+# It starts from _KEY_PREFIX/_KEY_CORE so the two lists cannot drift, and adds
+# the sink-specific names that are too broad for the generic assignment patterns.
 _SINK_KEY_NAMES = (
-    _KEY_NAMES[:-1]
+    _KEY_PREFIX
+    + _KEY_CORE[:-1]
     + r"|pin|otp|cvv|card|account|credential|passcode|jwt|session|cookie|signature|salt)"
 )
 
@@ -136,11 +150,60 @@ _redact_patterns = [
         ),
         r"\1[REDACTED]\3",
     ),
-    # Unquoted assignment: KEY = value (value may be a \"...\" escaped literal)
+    # Smali constant field declarations place a JVM type descriptor after `:`
+    # before `= value`; mask the assigned literal while preserving the
+    # descriptor.  Matching directly on `KEY:DESC = ...` also covers lines with
+    # long modifier lists or snippets truncated after `.field`.  Strict and
+    # greedy escaped-quote variants mirror the escaped-JSON pair above so
+    # embedded `\"` sequences cannot leak trailing secret content.
     (
         re.compile(
             r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
-            + _KEY_NAMES + r'\s*\\*[:=]\\*\s*)'
+            + _KEY_NAMES
+            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*\\+")'
+            + r'((?!\[REDACTED\])(?:\\(?!")|[^"\\]){1,})'
+            + r'((?<!\\)\\+")(?=[ \t]*(?:[}\],;:\x27\x22#]|//|[\r\n]|$))'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + _KEY_NAMES
+            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*\\+")'
+            + r'((?!\[REDACTED\])[^\n]{1,})((?<!\\)\\+")'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + _KEY_NAMES
+            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*(?<!\\)")'
+            + r'((?!\[REDACTED\])(?:\\.|[^"\\]){1,})(")'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + _KEY_NAMES
+            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*)'
+            + r'(?!\\*["\'])'
+            + r'((?:\\.|[^\s"\'{]){1,})'
+        ),
+        r"\1[REDACTED]",
+    ),
+    # Unquoted assignment: KEY = value (value may be a \"...\" escaped literal).
+    # Descriptor skipping only applies after `:` (never `=`) and only for
+    # case-sensitive JVM/smali descriptors, so values like `api_key = live/prod;`
+    # or `static_iv = Lfoo/bar/baz/qux;` are never bypassed.
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + _KEY_NAMES + r'\s*\\*(?:=|:(?!\s*(?:'
+            + _SMALI_ANY_DESC + r'[ \t]*=|'
+            + _SMALI_OBJ_DESC + r'[ \t]*(?:$|#|[\r\n]))))\\*\s*)'
             + r'((?:\\.|[^\s"\'{]){1,})'
         ),
         r"\1[REDACTED]",

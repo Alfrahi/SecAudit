@@ -560,12 +560,26 @@ class TestRedactionEdgeCases(unittest.TestCase):
             "AKIAIOSFODNN7EXAMPLE " * 3000,
             "AKIAIOSFODNN7EXAMPLE wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY " * 2000,
             "AKIAIOSFODNN7EXAMPLE " + "a" * 100000,
+            "key" + "_" * 50000,
+            "password_" * 5000,
+            "api_key_" * 5000,
+            "a_b_" * 12000,
+            "api_key" + "_" * 50000 + "=",
+            ".field public static final " + "A_" * 20000 + ':Ljava/lang/String; = "x"',
         ]
         for sample in inputs:
             t0 = time.monotonic()
             _ = C.redact(sample)
             elapsed = time.monotonic() - t0
             self.assertLess(elapsed, 5.0, f"redaction took {elapsed:.2f}s for {len(sample)}-char input")
+
+        prefixed = "password_" * 5000 + 'api_key = "SECRET_CANARY_123"'
+        t0 = time.monotonic()
+        out = C.redact(prefixed)
+        elapsed = time.monotonic() - t0
+        self.assertLess(elapsed, 5.0)
+        self.assertNotIn("SECRET_CANARY_123", out)
+        self.assertIn("[REDACTED]", out)
 
 
 class TestRedactionPropertyFuzz(unittest.TestCase):

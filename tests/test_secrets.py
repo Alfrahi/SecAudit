@@ -1000,5 +1000,182 @@ class TestResourceSecretScan(unittest.TestCase):
         self.assertFalse(SEC.is_jwt("not.a.valid.jwt"))
 
 
+class TestRedactionGrammarParity(unittest.TestCase):
+    """Ensure redaction covers suffixed/uppercase/digit keys, smali fields, and static IVs."""
+
+    def test_suffixed_uppercase_and_digit_keys_masked_standalone_and_in_schema(self):
+        from lib import schema as SC
+
+        cases = [
+            ('api_key_v2 = "sk1234567890abcdef";', "sk1234567890abcdef"),
+            ('API_KEY_PROD = "sk9876543210fedcba";', "sk9876543210fedcba"),
+            ('db_password_2 = "supersecretvalue";', "supersecretvalue"),
+            ('client_secret_dev = "secretvalue12345";', "secretvalue12345"),
+            ('auth-token-canary = "canarytoken12345";', "canarytoken12345"),
+            ('api_key2 = "digitonlykey12345";', "digitonlykey12345"),
+            ('api_key2_prod = "digitsuffixprod99";', "digitsuffixprod99"),
+            ('api_key__v2 = "doublesepkey12345";', "doublesepkey12345"),
+            ('{"API_KEY_STAGING": "jsonsecretvalue99"}', "jsonsecretvalue99"),
+        ]
+        for raw, canary in cases:
+            with self.subTest(raw=raw):
+                out = C.redact(raw)
+                self.assertIn("[REDACTED]", out)
+                self.assertNotIn(canary, out)
+                self.assertEqual(out, C.redact(out))
+
+                finding = SC.from_static({
+                    "rule_id": "SECRET-ASSIGN",
+                    "title": "Hardcoded credential-shaped literal",
+                    "severity": "high",
+                    "masvs": "MASVS-STORAGE-2",
+                    "confidence": "potential",
+                    "evidence": raw,
+                    "snippet": raw,
+                    "location": "sources/com/example/Cfg.java:10",
+                    "locations": [{"file": "sources/com/example/Cfg.java", "line": 10, "snippet": raw}],
+                })
+                import json as _json
+                d = finding.to_dict()
+                serialized = _json.dumps(d)
+                self.assertNotIn(canary, serialized)
+                self.assertIn("[REDACTED]", serialized)
+                self.assertNotIn(canary, finding.evidence.text)
+                self.assertNotIn(canary, finding.evidence.snippet)
+                for loc in d.get("locations") or ():
+                    self.assertNotIn(canary, _json.dumps(loc))
+
+    def test_smali_field_constant_masks_literal_and_preserves_descriptor(self):
+        cases = [
+            (
+                '.field public static final API_KEY:Ljava/lang/String; = "sk1234567890abcdef"',
+                "sk1234567890abcdef",
+            ),
+            (
+                '.field private static final API_KEY_V2:Ljava/lang/String; = "smalisecretv299"',
+                "smalisecretv299",
+            ),
+            (
+                r'.field public static final CLIENT_SECRET:Ljava/lang/String; = \"escsmali99999\"',
+                "escsmali99999",
+            ),
+        ]
+        for raw, canary in cases:
+            with self.subTest(raw=raw):
+                out = C.redact(raw)
+                self.assertIn(":Ljava/lang/String;", out)
+                self.assertIn("[REDACTED]", out)
+                self.assertNotIn(canary, out)
+                self.assertEqual(out, C.redact(out))
+
+        uninit = ".field public static final API_KEY:Ljava/lang/String;"
+        self.assertEqual(C.redact(uninit), uninit)
+
+        benign = '.field public static final APP_NAME:Ljava/lang/String; = "MySampleApp"'
+        self.assertEqual(C.redact(benign), benign)
+
+        # Embedded escaped quotes, non-String descriptors, long modifiers, and
+        # truncated declarations must still mask the entire value without
+        # corrupting the descriptor.
+        embedded = r'.field public static final API_KEY:Ljava/lang/String; = \"foo\\\"barTail\"'
+        out_emb = C.redact(embedded)
+        self.assertIn(":Ljava/lang/String;", out_emb)
+        self.assertNotIn("foo", out_emb)
+        self.assertNotIn("barTail", out_emb)
+        self.assertIn("[REDACTED]", out_emb)
+        self.assertEqual(out_emb, C.redact(out_emb))
+
+        embedded_slash = r'.field public static final API_KEY:Ljava/lang/String; = \"foo\\\"/barTail\"'
+        out_slash = C.redact(embedded_slash)
+        self.assertNotIn("barTail", out_slash)
+        self.assertIn('"[REDACTED]', out_slash.replace(r'\"', '"'))
+
+        esc_comment = r'.field public static final API_KEY:Ljava/lang/String; = \"only_secret\" // note \"x\"'
+        out_comment = C.redact(esc_comment)
+        self.assertNotIn("only_secret", out_comment)
+        self.assertIn(r'// note \"x\"', out_comment)
+
+        prim = ".field public static final API_KEY:I = 0x1234"
+        out_prim = C.redact(prim)
+        self.assertIn(":I = [REDACTED]", out_prim)
+        self.assertNotIn("0x1234", out_prim)
+        self.assertEqual(out_prim, C.redact(out_prim))
+
+        unpackaged = '.field public static final API_KEY:LString; = "secret123"'
+        out_unp = C.redact(unpackaged)
+        self.assertIn(':LString; = "[REDACTED]"', out_unp)
+        self.assertNotIn("secret123", out_unp)
+        self.assertEqual(out_unp, C.redact(out_unp))
+
+        long_mod = '.field public static final synthetic ' + ("a" * 190) + ' API_KEY:Ljava/lang/String; = "secret123"'
+        out_long = C.redact(long_mod)
+        self.assertIn(':Ljava/lang/String; = "[REDACTED]"', out_long)
+        self.assertNotIn("secret123", out_long)
+        self.assertEqual(out_long, C.redact(out_long))
+
+        truncated = 'api_key: Lfoo/bar; = "real_secret"'
+        out_trunc = C.redact(truncated)
+        self.assertIn(': Lfoo/bar; = "[REDACTED]"', out_trunc)
+        self.assertNotIn("real_secret", out_trunc)
+        self.assertEqual(out_trunc, C.redact(out_trunc))
+
+        # Descriptor skipping must never fire after `=` or on lowercase `l.../`.
+        for raw, canary in (
+            ("api_key = Lfoo/bar;", "Lfoo/bar;"),
+            ("api_key = live/prod;", "live/prod;"),
+            ("password = local/dev; # comment", "local/dev;"),
+            ("password = Lorg/secret;=x", "Lorg/secret;=x"),
+            ("static_iv = live/secret12345;", "live/secret12345;"),
+            ("STATIC_IV = Lfoo/bar/baz/qux;", "Lfoo/bar/baz/qux;"),
+            ("api_key: live/prod;", "live/prod;"),
+            ("password: Z", "Z"),
+        ):
+            with self.subTest(raw=raw):
+                out = C.redact(raw)
+                self.assertIn("[REDACTED]", out)
+                self.assertNotIn(canary, out)
+                self.assertEqual(out, C.redact(out))
+
+    def test_native_static_iv_keys_masked_without_redacting_prose(self):
+        for key in ("static_iv", "default_iv", "fixed_iv", "hardcoded_iv", "static-iv", "STATIC_IV"):
+            for sep in (" = ", "=", ": "):
+                raw = f"{key}{sep}ABCDEFGHIJKLMNOPQR"
+                with self.subTest(raw=raw):
+                    out = C.redact(raw)
+                    self.assertIn("[REDACTED]", out)
+                    self.assertNotIn("ABCDEFGHIJKLMNOPQR", out)
+                    self.assertEqual(out, C.redact(out))
+
+        prose = "// Fixed IV: identical records encrypt to identical ciphertext prefixes."
+        self.assertEqual(C.redact(prose), prose)
+
+    def test_secret_assign_suffix_variants_parity_and_idempotency(self):
+        import re
+        from lib.rules.secrets_rules import SECRETS_RULES
+
+        rule = next(r for r in SECRETS_RULES if r["id"] == "SECRET-ASSIGN")
+        pat = re.compile(rule["regex"])
+        bases = ("api_key", "API_KEY", "password", "DB_PASSWORD", "client_secret", "auth-token", "access_token")
+        suffixes = ("", "_v2", "_PROD", "_2", "-dev", "-canary", "__old")
+        digit_suffixes = ("2", "2_staging")
+        canary = "paritySecretVal9876"
+        for base in bases:
+            for suffix in suffixes:
+                sample = f'{base}{suffix} = "{canary}"'
+                with self.subTest(sample=sample):
+                    self.assertIsNotNone(pat.search(sample), f"SECRET-ASSIGN missed {sample!r}")
+                    out = C.redact(sample)
+                    self.assertIn("[REDACTED]", out)
+                    self.assertNotIn(canary, out)
+                    self.assertEqual(out, C.redact(out))
+            for suffix in digit_suffixes:
+                sample = f'{base}{suffix} = "{canary}"'
+                with self.subTest(sample=sample):
+                    out = C.redact(sample)
+                    self.assertIn("[REDACTED]", out)
+                    self.assertNotIn(canary, out)
+                    self.assertEqual(out, C.redact(out))
+
+
 if __name__ == "__main__":
     unittest.main()
