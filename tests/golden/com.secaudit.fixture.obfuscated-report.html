@@ -857,7 +857,7 @@ sheet.present(checkoutSession.getClientSecret());</code></pre></details>
 </ul>
 <details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
 </ul></details>
 <details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 41 chars)</summary><pre><code>const-string v0, &quot;sk_live_9f2a[REDACTED]&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
@@ -1298,7 +1298,7 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 <ul>
 <li><code>smali/com/secaudit/fixture/MainActivity.smali:53</code>: <code>const-string v1, &quot;[REDACTED_JWT]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/SyncService.smali:34</code>: <code>const-string p2, &quot;[REDACTED_JWT]&quot;</code></li>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
 </ul></details>
 <details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 33 chars)</summary><pre><code>const-string v0, &quot;[REDACTED_JWT]&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
@@ -2006,11 +2006,11 @@ Process process = new ProcessBuilder(&quot;/system/bin/ping&quot;, &quot;-c&quot
 </ul>
 <details class="finding-details evidence-details"><summary>Additional locations (3)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:19</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:450</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:19</code>: <code>.field private static final DB_PASSWORD:[REDACTED] = &quot;Sup3rS3cretDbPwd!&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:19</code>: <code>.field private static final DB_PASSWORD:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:450</code>: <code>const-string v1, &quot;secret&quot; const-string v2, &quot;Sup3rS3cretDbPwd!&quot;</code></li>
 </ul></details>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 72 chars)</summary><pre><code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></pre></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 68 chars)</summary><pre><code>.field public static final API_KEY:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>

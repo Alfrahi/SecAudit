@@ -17,6 +17,7 @@ NON_NETWORK_HTTP_HOSTS: tuple[str, ...] = (
     "example.com",
     "schemas.xmlsoap.org",
     "www.springframework.org",
+    "www.openssl.org",
 )
 
 # A denied host only matches at a real host boundary.  Without the trailing

@@ -275,7 +275,7 @@ sheet.present(checkoutSession.getClientSecret());
 - **Occurrences:** 2
 - **Evidence:** 2 occurrence(s) in smali [static call site: getSecret] (CVSS 9.8, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `smali/com/secaudit/fixture/SecretActivity.smali:22`, `smali/com/secaudit/fixture/VulnApp.smali:15`
-  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:Ljava/lang/String; = "[REDACTED]"`
 - **CWE:** CWE-798
 - **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
 - **Remediation:** Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
@@ -698,7 +698,7 @@ HttpURLConnection conn = (HttpURLConnection) new URL(
 **More:** `smali/com/secaudit/fixture/BootReceiver.smali:26`, `smali/com/secaudit/fixture/MainActivity.smali:53`, `smali/com/secaudit/fixture/SyncService.smali:34`, `smali/com/secaudit/fixture/VulnApp$Bridge.smali:49`, `smali/com/secaudit/fixture/VulnApp.smali:17`
   - `smali/com/secaudit/fixture/MainActivity.smali:53`: `const-string v1, "[REDACTED_JWT]"`
   - `smali/com/secaudit/fixture/SyncService.smali:34`: `const-string p2, "[REDACTED_JWT]"`
-  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:Ljava/lang/String; = "[REDACTED]"`
 - **CWE:** CWE-798
 - **Description:** Hardcoded JWT found in bytecode; may grant persistent session privileges.
 - **Remediation:** Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.
@@ -1392,15 +1392,15 @@ Process process = new ProcessBuilder("/system/bin/ping", "-c", "1", validatedHos
 - **Occurrences:** 5
 - **Evidence:** 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.5, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:15`, `smali/com/secaudit/fixture/VulnApp.smali:17`, `smali/com/secaudit/fixture/VulnApp.smali:19`, `smali/com/secaudit/fixture/VulnApp.smali:450`, `smali/com/secaudit/fixture/VulnApp.smali:524`
-  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
-  - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:[REDACTED] = "Sup3rS3cretDbPwd!"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:Ljava/lang/String; = "[REDACTED]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:Ljava/lang/String; = "[REDACTED]"`
   - `smali/com/secaudit/fixture/VulnApp.smali:450`: `const-string v1, "secret" const-string v2, "Sup3rS3cretDbPwd!"`
 - **CWE:** CWE-798
 - **Description:** Hardcoded credential-shaped constant or literal found in bytecode.
 - **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.
 - **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.
 ```text
-.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"
+.field public static final API_KEY:Ljava/lang/String; = "[REDACTED]"
 ```
 
 **Remediation example (Java):** insecure vs. secure pattern. — Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.

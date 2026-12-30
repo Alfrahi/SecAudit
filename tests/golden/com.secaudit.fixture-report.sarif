@@ -2433,22 +2433,9 @@
           "kind": "fail",
           "level": "error",
           "message": {
-            "text": "Dynamic code loading (DexClassLoader): 2 occurrence(s) across 1 file(s)"
+            "text": "Dynamic code loading (DexClassLoader): 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 16,
-                  "snippet": {
-                    "text": "import dalvik.system.DexClassLoader;"
-                  }
-                }
-              }
-            },
             {
               "physicalLocation": {
                 "artifactLocation": {
@@ -2464,25 +2451,9 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "47b8752b62ec723cb6c3e07eb385b3ec6c9ef641e6ff9ebdf99366949d49e290",
-            "primaryLocationLineHash": "96c2cfa2d8eaadc23776aedfb529485b9c70020756156a0767d6f2d1d3dea95f"
+            "primaryLocationHash": "9cf575a85e516cdd2c61f0a64b8c351f38e87538782aefe3c8fcd877a43c4b01",
+            "primaryLocationLineHash": "8d8b7418f2b4056525a4aa17071d26ef38b2101f5dfa215b977dc335230f452d"
           },
-          "relatedLocations": [
-            {
-              "id": 1,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 125,
-                  "snippet": {
-                    "text": "new DexClassLoader(str, null, null, null);"
-                  }
-                }
-              }
-            }
-          ],
           "properties": {
             "severity": "high",
             "confidence": "likely",

@@ -2185,6 +2185,126 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
             )
             self.assertEqual(sp_locs, ["PrefsSP.kt:2"])
 
+    def test_web_intent_redirect_respects_method_boundaries_and_skips_plain_loadurl(self):
+        wir = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "WEB-INTENT-REDIRECT")
+        self.assertIsNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) { return false; }\n"
+            "public void openOther() { startActivity(new Intent(this, Other.class)); }"
+        ))
+        self.assertIsNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) { v.loadUrl(u); return true; }"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) {\n"
+            "  startActivity(Intent.parseUri(u, Intent.URI_INTENT_SCHEME));\n"
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) {\n"
+            '  v.loadUrl(getIntent().getStringExtra("next"));\n'
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) {\n"
+            "  String publicKey = check(u);\n"
+            '  v.loadUrl(Uri.parse(u).getQueryParameter("next"));\n'
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {\n"
+            "  v.loadUrl(String.valueOf(r.getUrl()));\n"
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {\n"
+            "  v.loadUrl(u); foo(r.getUrl());\n"
+            "  return true;\n"
+            "}"
+        ))
+
+    def test_ipc_dynamic_load_and_exec_ignore_bare_imports(self):
+        dyn = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "IPC-DYNAMIC-LOAD")
+        exe = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "IPC-EXEC")
+        self.assertIsNone(dyn.search("import dalvik.system.DexClassLoader;"))
+        self.assertIsNone(dyn.search("private PathClassLoader loader;"))
+        self.assertIsNotNone(dyn.search("new DexClassLoader(dexPath, optDir, null, parent)"))
+        self.assertIsNotNone(dyn.search("InMemoryDexClassLoader(buf, parent)"))
+        self.assertIsNone(exe.search("import java.lang.ProcessBuilder;"))
+        self.assertIsNone(exe.search("private ProcessBuilder pb;"))
+        self.assertIsNotNone(exe.search('new ProcessBuilder("sh", "-c", cmd).start()'))
+        self.assertIsNotNone(exe.search('Runtime.getRuntime().exec("id")'))
+
+    def test_log_sensitive_skips_uppercase_english_prose_acronyms(self):
+        log_r = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "LOG-SENSITIVE")
+        for benign in (
+            'Log.d(TAG, "PAN mode enabled");',
+            'Log.i(TAG, "PIN screen shown");',
+            'Log.w(TAG, "OTP sent successfully");',
+            'Log.d(TAG, "CVV hint displayed");',
+            'Log.d(TAG, "Invalid PIN");',
+            'Log.d(TAG, "Enter your OTP");',
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(log_r.search(benign))
+        for bad in (
+            'Log.d(TAG, "pan=" + pan);',
+            'Log.d(TAG, "PAN=" + pan);',
+            'Log.d(TAG, "PAN: " + pan);',
+            'Log.d(TAG, "PAN " + pan);',
+            'Log.d(TAG, "auth_token: " + tok);',
+            'Log.d(TAG, "user_pin=" + pin);',
+            'Log.d(TAG, "PAN_CODE=" + code);',
+            'Log.d(TAG, "Pin=" + pin);',
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(log_r.search(bad))
+
+    def test_pending_intent_variable_flags_emits_single_canonical_finding(self):
+        from lib import static_scan_code as SSC
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "PendingVar.java").write_text(
+                "import android.app.PendingIntent;\n"
+                "import android.content.Context;\n"
+                "import android.content.Intent;\n"
+                "class PendingVar {\n"
+                "  void mk(Context ctx, Intent i, int flags) {\n"
+                "    PendingIntent.getActivity(ctx, 0, i, flags);\n"
+                "  }\n"
+                "  void mkConst(Context ctx, Intent i) {\n"
+                "    PendingIntent.getActivity(ctx, 0, i, PendingIntent.FLAG_MUTABLE);\n"
+                "  }\n"
+                "  void mkSpaced(Context ctx, Intent i, int flags) {\n"
+                "    PendingIntent . getActivity(ctx, 0, i, flags);\n"
+                "  }\n"
+                "  void mkSemi(Context ctx, int flags) {\n"
+                '    PendingIntent.getActivity(ctx, 0, new Intent("text/plain; charset=utf-8"), flags);\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            hits = [
+                (f.rule_id, occ["line"])
+                for f in SSC.scan_code(src)
+                if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE")
+                for occ in f.extra["locations"]
+            ]
+            self.assertEqual(
+                sorted(hits),
+                [
+                    ("IPC-PENDING-BUILDER", 6),
+                    ("IPC-PENDING-MUTABLE", 9),
+                    ("IPC-PENDING-MUTABLE", 12),
+                    ("IPC-PENDING-MUTABLE", 15),
+                ],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

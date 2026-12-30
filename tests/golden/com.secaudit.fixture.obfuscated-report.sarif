@@ -1851,7 +1851,7 @@
                 "region": {
                   "startLine": 15,
                   "snippet": {
-                    "text": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\""
+                    "text": ".field public static final API_KEY:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -1871,7 +1871,7 @@
                 "region": {
                   "startLine": 15,
                   "snippet": {
-                    "text": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\""
+                    "text": ".field public static final API_KEY:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -2642,7 +2642,7 @@
                 "region": {
                   "startLine": 17,
                   "snippet": {
-                    "text": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\""
+                    "text": ".field public static final AUTH_TOKEN:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -2704,7 +2704,7 @@
                 "region": {
                   "startLine": 17,
                   "snippet": {
-                    "text": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\""
+                    "text": ".field public static final AUTH_TOKEN:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -3866,7 +3866,7 @@
                 "region": {
                   "startLine": 15,
                   "snippet": {
-                    "text": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\""
+                    "text": ".field public static final API_KEY:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -3879,7 +3879,7 @@
                 "region": {
                   "startLine": 17,
                   "snippet": {
-                    "text": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\""
+                    "text": ".field public static final AUTH_TOKEN:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -3892,7 +3892,7 @@
                 "region": {
                   "startLine": 19,
                   "snippet": {
-                    "text": ".field private static final DB_PASSWORD:[REDACTED] = \"Sup3rS3cretDbPwd!\""
+                    "text": ".field private static final DB_PASSWORD:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -3925,8 +3925,8 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "889db5d8b54d13085dfbeec9b5260914a0de975e2a167b50842ede6ad2536eb8",
-            "primaryLocationLineHash": "d9f6199cd57bda04242e7b01ffe0c853712ac3cb0f65cad9dda454a5dfefeec3"
+            "primaryLocationHash": "ef5ba4697301978a195035601ad6b14d5baf11aa5ee7d442b688445c2e6c834c",
+            "primaryLocationLineHash": "e3307479583cb74c5cb4d65881805ee3ef5ef89eec04b4f8f745fce762278e1b"
           },
           "relatedLocations": [
             {
@@ -3938,7 +3938,7 @@
                 "region": {
                   "startLine": 17,
                   "snippet": {
-                    "text": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\""
+                    "text": ".field public static final AUTH_TOKEN:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }
@@ -3952,7 +3952,7 @@
                 "region": {
                   "startLine": 19,
                   "snippet": {
-                    "text": ".field private static final DB_PASSWORD:[REDACTED] = \"Sup3rS3cretDbPwd!\""
+                    "text": ".field private static final DB_PASSWORD:Ljava/lang/String; = \"[REDACTED]\""
                   }
                 }
               }

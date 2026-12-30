@@ -3396,9 +3396,9 @@
       "severity": "high",
       "masvs": "MASVS-RESILIENCE-2",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 1 file(s)",
-      "location": "com/secaudit/fixture/VulnApp.java:16",
-      "snippet": "import dalvik.system.DexClassLoader;",
+      "evidence": "1 occurrence(s) across 1 file(s)",
+      "location": "com/secaudit/fixture/VulnApp.java:125",
+      "snippet": "new DexClassLoader(str, null, null, null);",
       "cwe": "CWE-470",
       "source": "static",
       "finding_kind": "weakness",
@@ -3412,14 +3412,6 @@
         "summary": "single static engine (static)"
       },
       "locations": [
-        {
-          "file": "com/secaudit/fixture/VulnApp.java",
-          "line": 16,
-          "snippet": "import dalvik.system.DexClassLoader;",
-          "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-          "confidence": "likely"
-        },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 125,
@@ -3437,13 +3429,13 @@
       "cls": "com.secaudit.fixture.VulnApp",
       "smali_class": "Lcom/secaudit/fixture/VulnApp;",
       "method": "loadPlugin",
-      "occurrences": 2,
+      "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
       "cvss": 7.8,
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
       "schema_version": "1.0",
-      "finding_id": "f85ea6f54a9b3c4f",
+      "finding_id": "298ceebe4d26f242",
       "canonical_rule_id": "IPC-DYNAMIC-LOAD",
       "taxonomy": {
         "masvs": [
@@ -3462,7 +3454,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "d1317b1d0fd9b427e8712cca172d19076bad574c58356831768c67d668595319",
+      "evidence_sha256": "18e8265e2447e906ccd5fcbf7e66fa8759dacd88dd51a8c8474e466ae71e60b2",
       "source_records": [
         {
           "engine": "static",
@@ -4689,12 +4681,14 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "5003437ec217ff43_5ac6d4b21e1275e4396c0504",
+    "key": "5003437ec217ff43_d50daa8fa1620dd32cdec34c",
+    "scan_config_digest": "cd39b0d82778b6cf",
+    "inv_digest": "e91de7125c54d240",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+2026.12.1+bf62613a2de1",
+    "analyzer_version": "static/1.7+2026.12.1+53bedbcff5ce",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

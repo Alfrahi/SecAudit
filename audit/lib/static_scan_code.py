@@ -1346,6 +1346,13 @@ _DATASTORE_SERIALIZER_DECL_RE = re.compile(
 _STORE_DATASTORE_MATCH_RE = re.compile(
     r'^(?:DataStoreFactory\b|(?:by\s+)?(?:preferencesDataStore|dataStore)\s*\()'
 )
+_PENDING_BUILDER_CALL_RE = re.compile(
+    r'PendingIntent\s*\.\s*get(?:Activity|Service|Broadcast|ForegroundService)\s*\('
+)
+_PENDING_BUILDER_RULE_RE: re.Pattern[str] = next(
+    r["regex_c"] for r in RC.COMPILED if r["id"] == "IPC-PENDING-BUILDER"
+)
+_PENDING_VAR_FLAG_RE = re.compile(r'\b(?:flags|flag|flg|pendingFlags|intFlags)\b')
 _PREF_KEY_SUFFIX_NOISE_RE = re.compile(
     r'_(?:count|total|num|ts|timestamp|time|enabled|flag|attempts|retries|version|idx|index)$',
     re.IGNORECASE,
@@ -2553,6 +2560,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     call_args = _split_top_level_args(comment_mask[open_p + 1:close_p]) if close_p != -1 else []
                     flags_arg = call_args[3].strip() if len(call_args) >= 4 else ""
                     if _var_assigned_flag(comment_mask, m.start(), flags_arg, r'\bFLAG_IMMUTABLE\b'):
+                        continue
+                    is_builder_call = bool(
+                        _PENDING_BUILDER_CALL_RE.match(call_expr)
+                        and _PENDING_VAR_FLAG_RE.search(flags_arg)
+                    )
+                    if rule_id == "IPC-PENDING-MUTABLE" and is_builder_call and _PENDING_BUILDER_RULE_RE.match(comment_mask, m.start()):
+                        continue
+                    if rule_id == "IPC-PENDING-BUILDER" and not is_builder_call:
                         continue
 
                 elif rule_id == "AUTH-BIOMETRIC-NO-CRYPTO":

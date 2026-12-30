@@ -124,12 +124,12 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `SECRET-STRIPE-KEY` | Critical | 2 | 3 |
 | `WEB-SSL-ERROR` | Critical | 2 | 3 |
 | `NET-CLEARTEXT` | High | 2 | 3 |
-| `IPC-DYNAMIC-LOAD` | High | 1 | 2 |
 | `SECRET-JWT-TOKEN` | High | 1 | 2 |
 | `WEB-FILE-ACCESS` | High | 1 | 2 |
 | `STORE-EXTERNAL` | Medium | 1 | 2 |
 | `NET-TRUST-ALL` | Critical | 1 | 1 |
 | `CRYPTO-ECB` | High | 1 | 1 |
+| `IPC-DYNAMIC-LOAD` | High | 1 | 1 |
 | `MANIFEST-CLEARTEXT` | High | 1 | 1 |
 | `MANIFEST-DEBUGGABLE` | High | 1 | 1 |
 | `MANIFEST-NETSEC-CFG` | High | 1 | 1 |
@@ -600,17 +600,15 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
 - **Verification:** `static_observed`
 - **Evidence Quality:** `single_engine_static` — single static engine (static)
 - **Source:** static
-- **Location:** `com/secaudit/fixture/VulnApp.java:16`
-- **Occurrences:** 2
-- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: loadPlugin] (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
-**More:** `com/secaudit/fixture/VulnApp.java:16`, `com/secaudit/fixture/VulnApp.java:125`
-  - `com/secaudit/fixture/VulnApp.java:125`: `new DexClassLoader(str, null, null, null);`
+- **Location:** `com/secaudit/fixture/VulnApp.java:125`
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: loadPlugin] (CVSS 7.8, `CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H`)
+**More:** `com/secaudit/fixture/VulnApp.java:125`
 - **CWE:** CWE-470
 - **Description:** Runtime-loaded code cannot be statically audited and is a common hiding place.
 - **Remediation:** Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.
 - **Verification:** List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.
 ```text
-import dalvik.system.DexClassLoader;
+new DexClassLoader(str, null, null, null);
 ```
 
 **Remediation example (Java):** insecure vs. secure pattern. — Runtime-loaded DEX code hides behaviour from static analysis and is a common hiding place for malicious payloads; remove dynamic loading unless there is a reviewed, integrity-checked reason.

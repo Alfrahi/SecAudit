@@ -3948,9 +3948,9 @@
       "severity": "high",
       "masvs": "MASVS-RESILIENCE-2",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 1 file(s)",
-      "location": "com/secaudit/fixture/VulnApp.java:16",
-      "snippet": "import dalvik.system.DexClassLoader;",
+      "evidence": "1 occurrence(s) across 1 file(s)",
+      "location": "com/secaudit/fixture/VulnApp.java:125",
+      "snippet": "new DexClassLoader(str, null, null, null);",
       "cwe": "CWE-470",
       "source": "static",
       "finding_kind": "weakness",
@@ -3964,14 +3964,6 @@
         "summary": "single static engine (static)"
       },
       "locations": [
-        {
-          "file": "com/secaudit/fixture/VulnApp.java",
-          "line": 16,
-          "snippet": "import dalvik.system.DexClassLoader;",
-          "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-          "confidence": "likely"
-        },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 125,
@@ -3989,13 +3981,13 @@
       "cls": "com.secaudit.fixture.VulnApp",
       "smali_class": "Lcom/secaudit/fixture/VulnApp;",
       "method": "loadPlugin",
-      "occurrences": 2,
+      "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
       "cvss": 7.8,
       "cvss_vector": "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H",
       "schema_version": "1.0",
-      "finding_id": "f85ea6f54a9b3c4f",
+      "finding_id": "298ceebe4d26f242",
       "canonical_rule_id": "IPC-DYNAMIC-LOAD",
       "taxonomy": {
         "masvs": [
@@ -4014,7 +4006,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "d1317b1d0fd9b427e8712cca172d19076bad574c58356831768c67d668595319",
+      "evidence_sha256": "18e8265e2447e906ccd5fcbf7e66fa8759dacd88dd51a8c8474e466ae71e60b2",
       "source_records": [
         {
           "engine": "static",
@@ -4676,7 +4668,7 @@
       "confidence": "potential",
       "evidence": "1 literal(s) in 1 library(ies); impact: Hardcoded initialization vector pattern identified in native library strings.",
       "location": "lib/arm64-v8a/libnative-test.so",
-      "snippet": "static_iv=0123456789abcdef",
+      "snippet": "static_iv=[REDACTED]",
       "cwe": "CWE-1204",
       "source": "static",
       "finding_kind": "weakness",
@@ -4692,7 +4684,7 @@
       "locations": [
         {
           "file": "lib/arm64-v8a/libnative-test.so",
-          "snippet": "static_iv=0123456789abcdef"
+          "snippet": "static_iv=[REDACTED]"
         }
       ],
       "description": "Hardcoded initialization vector pattern identified in native library strings.",
@@ -4709,7 +4701,7 @@
       "cvss": 5.9,
       "cvss_vector": "CVSS:3.1/AV:N/AC:H/PR:N/UI:N/S:U/C:H/I:N/A:N",
       "schema_version": "1.0",
-      "finding_id": "2eb530e088e4bb58",
+      "finding_id": "1648c325697d8aec",
       "canonical_rule_id": "NATIVE-CRYPTO-STATIC-IV",
       "taxonomy": {
         "masvs": [
@@ -4732,7 +4724,7 @@
         "id": "lib/arm64-v8a/libnative-test.so",
         "package": ""
       },
-      "evidence_sha256": "e483f38588875f874591227ad15af87f8994def371aa43889e187f5d42c01335",
+      "evidence_sha256": "897341cf255d729e12351d95b59a8c86631423a9e9145de652f70a893b84a014",
       "source_records": [
         {
           "engine": "static",
@@ -5760,12 +5752,14 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "9fca83cbe061b706_44a93fdc8d6e140003c5a53b",
+    "key": "9fca83cbe061b706_a15d7a3550763de689d70a86",
+    "scan_config_digest": "cd39b0d82778b6cf",
+    "inv_digest": "1020bdbb4488c395",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+2026.12.1+bf62613a2de1",
+    "analyzer_version": "static/1.7+2026.12.1+53bedbcff5ce",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

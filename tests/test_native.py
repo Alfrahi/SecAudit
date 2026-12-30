@@ -773,6 +773,25 @@ class TestNativeElfAnalysis(unittest.TestCase):
         sql_libs = next(f.extra["libraries"] for f in relro_unity if f.origin == "sdk" and f.sdk_package == "sqlite")
         self.assertIn("lib/arm64-v8a/libsqlite3.so", sql_libs)
 
+    def test_openssl_host_and_runtime_libraries_classified(self):
+        nat_clear = next(r["regex_c"] for r in RC.NATIVE_COMPILED if r["id"] == "NATIVE-CLEARTEXT")
+        self.assertIsNone(nat_clear.search("http://www.openssl.org/"))
+        self.assertIsNotNone(nat_clear.search("http://www.openssl.org.evil.test/"))
+
+        unhardened = _build_synthetic_elf(has_gnu_relro=False, bind_now=False)
+        self._write_lib("arm64-v8a", "libcrypto.so", unhardened)
+        self._write_lib("arm64-v8a", "libssl.so", unhardened)
+        findings = S.scan_native(self.lib_dir)
+        relro_openssl = [
+            f for f in findings
+            if f.rule_id == "NATIVE-HARDENING-NO-RELRO"
+            and f.origin == "sdk"
+            and f.sdk_package == "openssl"
+        ]
+        self.assertEqual(len(relro_openssl), 1)
+        libs = set(relro_openssl[0].extra["libraries"])
+        self.assertEqual(libs, {"lib/arm64-v8a/libcrypto.so", "lib/arm64-v8a/libssl.so"})
+
 
 if __name__ == "__main__":
     unittest.main()
