@@ -985,11 +985,26 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     except Exception as exc:
                         C.err(f"{package}: ZAP passive export failed: {C.redact(str(exc))[:160]}")
                     if zap_export_ok:
-                        C.record_stage_status(
-                            base, "zap", "ok",
-                            artefacts=["dynamic/zap/zap_passive.json"],
-                            cfg=c,
-                        )
+                        # A successful export can still cover its alert
+                        # surface only in part (truncated pagination or an
+                        # aborted fetch): the persisted artefact self-declares
+                        # that, and the marker must agree with it — "ok" would
+                        # read as complete proxy evidence.
+                        incompleteness = Z.capture_export_incomplete_reason(
+                            outdir / "zap" / "zap_passive.json")
+                        if incompleteness:
+                            C.record_stage_status(
+                                base, "zap", "partial",
+                                reason=incompleteness,
+                                artefacts=["dynamic/zap/zap_passive.json"],
+                                cfg=c,
+                            )
+                        else:
+                            C.record_stage_status(
+                                base, "zap", "ok",
+                                artefacts=["dynamic/zap/zap_passive.json"],
+                                cfg=c,
+                            )
                     else:
                         C.err(f"{package}: ZAP passive export failed; no proxy "
                               "evidence was persisted for this target")

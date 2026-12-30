@@ -22,6 +22,135 @@ from lib import report as R
 from lib import rules_code as RC
 
 
+class TestCoverageZapSupersessionAgreement(unittest.TestCase):
+    """The stage table must agree with the report loader on ZAP capture currency.
+
+    The loader quarantines a run-superseded capture (a newer failing status
+    marker, or a newer different-run dynamic findings document);
+    ``coverage.stage_status()`` must downgrade the ``zap`` stage the same way
+    so the §1.1 stage table never credits evidence the report dropped.
+    """
+
+    def _zap_workdir(self, root: Path, *, zap_doc: dict, dyn_doc: dict | None = None,
+                     zap_status: dict | None = None, dyn_status: dict | None = None) -> Path:
+        wd = root / "work" / "com.example.demo"
+        (wd / "dynamic" / "zap").mkdir(parents=True)
+        apk = root / "demo.apk"
+        apk.write_bytes(b"PK")
+        (wd / "apk.path").write_text(str(apk))
+        C.write_json(wd / "inventory.json", {
+            "package": "com.example.demo",
+            "sha256": "a" * 64,
+            "assessment": {"target": {"package": "com.example.demo", "sha256": "a" * 64}},
+        })
+        C.write_json(wd / "dynamic" / "zap" / "zap_passive.json", zap_doc)
+        if dyn_doc is not None:
+            C.write_json(wd / "dynamic" / "findings.json", dyn_doc)
+        if zap_status is not None:
+            C.write_json(wd / "zap.status.json", zap_status)
+        if dyn_status is not None:
+            C.write_json(wd / "dynamic.status.json", dyn_status)
+        return wd
+
+    def _zap_doc(self, *, run_id: str, ended_at: str) -> dict:
+        return {
+            "schema_version": "1.0",
+            "scanners": {},
+            "sites": ["http://example.com"],
+            "alerts": [{
+                "id": "1",
+                "alert": "X-Content-Type-Options Header Missing",
+                "risk": "Low",
+                "confidence": "Medium",
+                "url": "http://example.com/",
+            }],
+            "generated_at": ended_at,
+            "capture": {
+                "capture_schema_version": 1,
+                "capture_id": "cap-1",
+                "target": {"package": "com.example.demo", "sha256": "a" * 64},
+                "started_at": ended_at,
+                "ended_at": ended_at,
+                "run": {"run_id": run_id, "started_at": ended_at},
+                "isolation": {"mode": "clean_session"},
+            },
+        }
+
+    def test_superseded_capture_downgrades_zap_stage_like_the_loader(self):
+        import os
+
+        # A newer different-run dynamic findings document supersedes the
+        # capture: the loader quarantines it, so the stage table must too.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._zap_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                dyn_doc={
+                    "package": "com.example.demo",
+                    "findings": [],
+                    "assessment": {
+                        "target": {"package": "com.example.demo", "sha256": "a" * 64},
+                        "run": {"run_id": "run-2", "started_at": "2026-01-01T11:00:00+0000"},
+                    },
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic" / "findings.json", (2000, 2000))
+            status = COV.stage_status(wd)
+            self.assertFalse(status["zap"]["ran"])
+            self.assertEqual(status["zap"]["status"], "error")
+            self.assertIn("superseded", str(status["zap"]["reason"]))
+            self.assertEqual(status["zap"]["findings"], 0)
+
+    def test_completed_same_run_export_is_not_downgraded_by_dynamic_failure(self):
+        import os
+
+        # A completed-export ZAP marker protects the same-invocation capture
+        # from the dynamic phase's later failure, exactly like the loader.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._zap_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                zap_status={"status": "ok", "recorded_at": "2026-01-01T10:00:00+0000"},
+                dyn_status={
+                    "status": "error",
+                    "reason": "dynamic results were only partially persisted",
+                    "recorded_at": "2026-01-01T10:00:01+0000",
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic.status.json", (2000, 2000))
+            status = COV.stage_status(wd)
+            self.assertTrue(status["zap"]["ran"])
+            self.assertEqual(status["zap"]["status"], "ok")
+
+    def test_foreign_target_dynamic_document_does_not_supersede_capture(self):
+        import os
+
+        # The loader keeps a valid current-target capture when the newer
+        # dynamic document belongs to a different target; so must the stage
+        # table.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._zap_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                dyn_doc={
+                    "package": "com.example.demo",
+                    "findings": [],
+                    "assessment": {
+                        "target": {"package": "com.example.demo", "sha256": "b" * 64},
+                        "run": {"run_id": "run-foreign", "started_at": "2026-01-01T12:00:00+0000"},
+                    },
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic" / "findings.json", (2000, 2000))
+            status = COV.stage_status(wd)
+            self.assertTrue(status["zap"]["ran"])
+            self.assertEqual(status["zap"]["status"], "ok")
+            self.assertEqual(status["zap"]["findings"], 1)
+
+
 class TestCoverageRollup(unittest.TestCase):
     """Pessimistic status vocabulary and roll-up ordering."""
 

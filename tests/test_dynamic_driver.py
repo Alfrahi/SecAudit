@@ -1695,6 +1695,47 @@ class TestDynamicZapCaptureIsolation(unittest.TestCase):
         )
 
 
+    def test_truncated_export_records_partial_zap_status(self):
+        import contextlib
+
+        from lib import coverage as COV
+        from tests.test_zap import _FakeZapDaemon
+
+        calls = {"loads": 0}
+        truncated_meta = {
+            "alerts_truncated": True,
+            "pages_fetched": 2,
+            "incomplete_sites": [
+                {"site": "https://com.alpha.app.example", "reason": "pagination aborted"},
+            ],
+        }
+        with contextlib.ExitStack() as stack:
+            for p_ in self._enter(calls, _FakeZapDaemon()):
+                stack.enter_context(p_)
+            # The daemon answered and the artefact was written, but the alert
+            # pagination was cut short: the export "succeeds" with an
+            # incomplete capture.
+            stack.enter_context(mock.patch.object(
+                Z, "_fetch_passive_session_with_meta",
+                return_value=(True, "", {}, ["https://com.alpha.app.example"],
+                              [], truncated_meta),
+            ))
+            rc = D.run([self.apks["com.alpha.app"]], duration=0, via_proxy=True,
+                       cfg=self.cfg)
+            self.assertEqual(rc, 0)
+        marker = C.read_json(self.p / "work" / "com.alpha.app" / "zap.status.json")
+        self.assertEqual(marker.get("status"), "partial",
+                         "a truncated capture must never record a clean ok marker")
+        self.assertIn("incomplete/truncated", str(marker.get("reason")))
+        self.assertTrue(self._zap_doc("com.alpha.app")["alerts_truncated"])
+        # Coverage keeps the stage credit (partial keeps ran=True) but
+        # discloses the incompleteness through the marker's reason.
+        status = COV.stage_status(self.p / "work" / "com.alpha.app")
+        self.assertTrue(status["zap"]["ran"])
+        self.assertEqual(status["zap"]["status"], "partial")
+        self.assertIn("incomplete/truncated", str(status["zap"]["reason"]))
+
+
 class TestHookRuntimeStates(unittest.TestCase):
     """The event-derived hook-install/fire states shared by both drivers."""
 

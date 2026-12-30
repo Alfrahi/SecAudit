@@ -83,7 +83,27 @@ def _is_newer_artefact(
         return False
 
 
-def _zap_superseded_reason(
+# ZAP stage-marker statuses that record a completed export.  ``dynamic/run.py``
+# writes the marker immediately after a successful capture export, so either
+# value is the signature of a capture from the invocation it was recorded in.
+_ZAP_COMPLETED_MARKER_STATUSES = ("ok", "partial")
+
+
+def _zap_stage_completed(base: Path) -> bool:
+    """True when ``zap.status.json`` records a completed ZAP capture export.
+
+    A failing ``dynamic.status.json`` written after such a marker belongs to
+    the same invocation (a partial persist, an instrumentation failure after
+    the export) and must not supersede the healthy capture that invocation
+    produced.
+    """
+    md = C.read_json(base / "zap.status.json")
+    if not isinstance(md, dict):
+        return False
+    return str(md.get("status") or "") in _ZAP_COMPLETED_MARKER_STATUSES
+
+
+def zap_capture_superseded_reason(
     base: Path,
     zapd: dict[str, Any],
     dyn_findings: dict[str, Any] | None,
@@ -95,7 +115,14 @@ def _zap_superseded_reason(
     current dynamic ``run_id`` load normally.  Only a strictly newer failing
     ``zap.status.json`` / ``dynamic.status.json`` marker or a strictly newer
     identity-verified ``dynamic/findings.json`` from a different ``run_id``
-    supersedes the earlier capture.
+    supersedes the earlier capture.  A failing ``dynamic.status.json`` never
+    supersedes while ``zap.status.json`` records a completed export
+    (``ok``/``partial``): that marker is written by the same dynamic
+    invocation that exported the capture, and a dynamic phase that failed
+    after the export must not quarantine the healthy same-run capture.
+
+    Shared with ``coverage.stage_status()`` so the stage table and the report
+    loader agree on which ZAP captures are current.
     """
     raw_cap = zapd.get("capture")
     cap: dict[str, Any] = raw_cap if isinstance(raw_cap, dict) else {}
@@ -114,6 +141,13 @@ def _zap_superseded_reason(
             continue
         m_status = str(md.get("status") or "")
         if m_status not in ("error", "timeout", "unavailable", "not_run"):
+            continue
+        if marker_name == "dynamic.status.json" and _zap_stage_completed(base):
+            # Same-invocation protection: the completed-export marker means
+            # this capture belongs to the invocation whose dynamic phase
+            # failed afterwards; only a newer attempt that produced no
+            # completed ZAP export supersedes it.  Cross-run captures are
+            # still caught below by the different-run_id findings check.
             continue
         m_ts = _first_iso_ts(md.get("recorded_at"), md.get("timestamp"), md.get("generated_at"))
         if _is_newer_artefact(m_ts, zap_ts, marker, zap_path):
@@ -559,7 +593,7 @@ def load_findings_with_diagnostics(
                     "alerts load without target verification"
                 )
         if zap_loadable:
-            superseded_reason = _zap_superseded_reason(
+            superseded_reason = zap_capture_superseded_reason(
                 base,
                 zapd if isinstance(zapd, dict) else {},
                 dyn if (dyn_valid_for_target and isinstance(dyn, dict)) else None,

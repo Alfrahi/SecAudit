@@ -85,6 +85,7 @@ from .report_load import (
     load_findings,
     load_findings_with_diagnostics,
     load_verification_sidecar,
+    zap_capture_superseded_reason,
 )
 from .report_score import (
     CVSS_HEURISTIC_DISCLAIMER,
@@ -1561,6 +1562,7 @@ __all__ = [
     "add_suppression", "list_suppressions", "remove_suppression", "validate_baseline_file",
     "load_findings_with_diagnostics",
     "load_endpoint_evidence",
+    "zap_capture_superseded_reason",
     "build_history_doc",
     "REPORT_ENVELOPE_VERSION", "ReportViewModel", "build_view_model",
     "engagement_info", "history_doc", "report_envelope", "report_timestamp",

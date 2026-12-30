@@ -1207,6 +1207,31 @@ def export_capture(
     return True
 
 
+def capture_export_incomplete_reason(artefact: Path) -> str:
+    """The persisted capture's self-declared incompleteness reason, or "" when complete.
+
+    ``dynamic/run.py`` consults this before recording the ``zap`` stage status
+    so a truncated or interrupted export records ``partial`` on the marker
+    instead of a clean ``ok``: the export call answered and wrote the
+    artefact, but the capture covers its alert surface only in part.
+    Reads the artefact's own completeness metadata (``alerts_truncated`` /
+    ``interrupted`` / ``capture.export``); an unreadable or absent artefact
+    reads as complete — the export call already reports that failure and the
+    caller records it.
+    """
+    data = C.read_json(Path(artefact))
+    if not isinstance(data, dict):
+        return ""
+    cap = data.get("capture") if isinstance(data.get("capture"), dict) else {}
+    exp = cap.get("export") if isinstance(cap.get("export"), dict) else {}
+    if not bool(data.get("alerts_truncated")) and not bool(exp.get("partial")):
+        return ""
+    for candidate in (data.get("interrupted"), exp.get("reason")):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()
+    return "ZAP alerts export incomplete/truncated"
+
+
 def _is_valid_proxy_val(val: str) -> bool:
     """Validate an ``adb settings get global http_proxy`` ``host:port`` value."""
     if not val or ":" not in val:

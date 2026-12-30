@@ -160,6 +160,34 @@ def _stage_identity_verdict(
     return AC.compare_target(target, cur)
 
 
+def _zap_supersession_dynamic_document(
+    base: Path,
+    cur: AC.TargetIdentity,
+    *,
+    cfg: C.Config | dict | None = None,
+) -> dict[str, Any] | None:
+    """The dynamic findings document a ZAP capture gate may consult, or None.
+
+    Mirrors the report loader's pairing rule: only a readable, current-target
+    ``dynamic/findings.json`` may supersede a ZAP capture.  A quarantined or
+    identity-mismatched document is not evidence about this target's runs, so
+    it must not quarantine this target's capture either; a missing or
+    unreadable document contributes nothing (the status-marker path of the
+    shared supersession helper still applies).
+    """
+    if not (base / "dynamic" / "findings.json").is_file():
+        return None
+    health, data = AH.read_artefact(base, "dynamic/findings.json", list_key="findings")
+    if health["status"] not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        return None
+    if not isinstance(data, dict):
+        return None
+    verdict, _vreason = AC.compare_target(AC.doc_target_identity(data), cur)
+    if AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=cfg):
+        return None
+    return data
+
+
 def _artefact_interrupted_reason(stage: str, data: Any) -> str:
     """Self-declared deadline-interruption reason inside a parsed stage artefact.
 
@@ -294,6 +322,26 @@ def stage_status(
                             entry["findings"] = 0
                             out[stage] = entry
                             continue
+                if stage == "zap":
+                    # The report loader quarantines a run-superseded capture
+                    # (a newer failing status marker, or a newer different-run
+                    # dynamic findings document); the stage table must agree
+                    # or it would credit a capture the loader dropped.  Same
+                    # shared helper, same dynamic-document pairing rule.
+                    from . import report_load as RL  # lazy: keep the loader out of the import graph
+
+                    superseded = RL.zap_capture_superseded_reason(
+                        base,
+                        data if isinstance(data, dict) else {},
+                        _zap_supersession_dynamic_document(base, cur_identity, cfg=cfg),
+                    )
+                    if superseded:
+                        entry["ran"] = False
+                        entry["status"] = "error"
+                        entry["reason"] = _clean_reason(superseded)
+                        entry["findings"] = 0
+                        out[stage] = entry
+                        continue
                 try:
                     entry["age_days"] = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
                 except OSError:

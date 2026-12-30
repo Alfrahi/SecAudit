@@ -296,5 +296,81 @@ class TestZapSupersededCaptureGuard(unittest.TestCase):
             self.assertEqual(diag["artefacts"]["dynamic/findings.json"]["status"], "stale_target")
 
 
+    def test_failing_dynamic_marker_does_not_quarantine_completed_same_run_capture(self):
+        import os
+
+        # 1. A completed-export ZAP marker (ok) written by the same dynamic
+        # invocation protects the capture from that invocation's later
+        # dynamic-phase failure (partial persist, post-export error).
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                zap_status={"status": "ok", "recorded_at": "2026-01-01T10:00:00+0000"},
+                dyn_status={
+                    "status": "error",
+                    "reason": "dynamic results were only partially persisted",
+                    "recorded_at": "2026-01-01T10:00:01+0000",
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic.status.json", (2000, 2000))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "ok")
+
+        # 2. A truncated same-run capture (partial marker) is protected the
+        # same way: its incompleteness is disclosed on the marker, and a
+        # failing dynamic marker from the same invocation must not turn it
+        # into "superseded" evidence.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                zap_status={
+                    "status": "partial",
+                    "reason": "ZAP alerts export incomplete/truncated: pagination aborted",
+                    "recorded_at": "2026-01-01T10:00:00+0000",
+                },
+                dyn_status={
+                    "status": "error",
+                    "reason": "dynamic results were only partially persisted",
+                    "recorded_at": "2026-01-01T10:00:01+0000",
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic.status.json", (2000, 2000))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "ok")
+
+        # 3. Supersession is preserved for a genuinely newer failed attempt:
+        # an error ZAP marker still quarantines the earlier capture.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                zap_status={
+                    "status": "error",
+                    "reason": "passive proxy export failed; no ZAP artefact was written",
+                    "recorded_at": "2026-01-01T10:05:00+0000",
+                },
+                dyn_status={
+                    "status": "error",
+                    "reason": "instrumentation failed",
+                    "recorded_at": "2026-01-01T10:05:01+0000",
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "zap.status.json", (2000, 2000))
+            os.utime(wd / "dynamic.status.json", (2005, 2005))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(findings, [])
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "stale_target")
+
+
 if __name__ == "__main__":
     unittest.main()

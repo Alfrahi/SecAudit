@@ -454,6 +454,81 @@ class TestZapCaptureIsolation(unittest.TestCase):
                          "targets of one batch invocation share the batch id")
 
 
+class TestCaptureExportCompletenessProbe(unittest.TestCase):
+    """The persisted artefact's completeness metadata drives the stage marker.
+
+    ``dynamic/run.py`` reads this probe before recording the ``zap`` stage
+    status, so a truncated/interrupted export must read as incomplete and a
+    clean export as complete — the marker can never say "ok" behind an
+    artefact that self-declares an incomplete capture.
+    """
+
+    def _write(self, td, doc):
+        path = Path(td) / "dynamic" / "zap" / "zap_passive.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        C.write_json(path, doc)
+        return path
+
+    def test_clean_export_reads_complete(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = self._write(td, {
+                "schema_version": "1.0",
+                "alerts": [],
+                "alerts_truncated": False,
+                "generated_at": "2026-01-01T10:00:00+0000",
+                "capture": {"export": {"ok": True, "partial": False, "reason": None}},
+            })
+            self.assertEqual(Z.capture_export_incomplete_reason(path), "")
+
+    def test_truncated_and_interrupted_exports_read_incomplete(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = self._write(td, {
+                "schema_version": "1.0",
+                "alerts": [],
+                "alerts_truncated": True,
+                "interrupted": "ZAP alerts export incomplete/truncated: pagination aborted",
+                "generated_at": "2026-01-01T10:00:00+0000",
+                "capture": {
+                    "export": {
+                        "ok": False,
+                        "partial": True,
+                        "reason": "ZAP alerts export incomplete/truncated: pagination aborted",
+                    },
+                },
+            })
+            self.assertEqual(
+                Z.capture_export_incomplete_reason(path),
+                "ZAP alerts export incomplete/truncated: pagination aborted",
+            )
+
+    def test_capture_export_block_alone_flags_incomplete(self):
+        # An artefact whose top-level flags were written by an older build
+        # but whose capture.export block self-declares partial still reads
+        # as incomplete, with a generic reason when no detail survives.
+        with tempfile.TemporaryDirectory() as td:
+            path = self._write(td, {
+                "schema_version": "1.0",
+                "alerts": [],
+                "capture": {"export": {"ok": False, "partial": True, "reason": ""}},
+            })
+            self.assertEqual(
+                Z.capture_export_incomplete_reason(path),
+                "ZAP alerts export incomplete/truncated",
+            )
+
+    def test_missing_or_malformed_artefact_reads_complete(self):
+        # An unreadable artefact is the caller's export failure to record,
+        # not an incompleteness reason.
+        with tempfile.TemporaryDirectory() as td:
+            self.assertEqual(
+                Z.capture_export_incomplete_reason(Path(td) / "dynamic" / "zap" / "zap_passive.json"),
+                "",
+            )
+            path = Path(td) / "zap_passive.json"
+            path.write_text("{corrupt", encoding="utf-8")
+            self.assertEqual(Z.capture_export_incomplete_reason(path), "")
+
+
 class TestZapApiKeyTransport(unittest.TestCase):
     """The daemon API key is authenticated via the request header, never a URL.
 
