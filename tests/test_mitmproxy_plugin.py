@@ -1170,6 +1170,32 @@ class TestMitmproxyPlatformGate(unittest.TestCase):
         self.assertTrue(res["offline"])
         self.assertEqual(res["findings"][0]["rule_id"], "MITM-CLEARTEXT-CREDENTIALS")
 
+    def test_get_and_restore_device_http_proxy_refuse_clear_on_read_failure(self):
+        from lib import device as D
+        from lib import zap as Z
+
+        # Read failure -> None
+        with mock.patch.object(D, "adb", side_effect=OSError("adb offline")):
+            self.assertIsNone(MP._get_device_http_proxy("emulator-5554"))
+        # Unparseable value -> None
+        bad = mock.MagicMock(returncode=0, stdout="not-a-proxy")
+        with mock.patch.object(D, "adb", return_value=bad):
+            self.assertIsNone(MP._get_device_http_proxy("emulator-5554"))
+        # Explicitly unset -> ""
+        unset = mock.MagicMock(returncode=0, stdout="null\n")
+        with mock.patch.object(D, "adb", return_value=unset):
+            self.assertEqual(MP._get_device_http_proxy("emulator-5554"), "")
+        # Restore with None must NOT clear the operator's proxy
+        with mock.patch.object(Z, "clear_proxy_on_device") as clear_mock, \
+             mock.patch.object(C, "warn") as warn_mock:
+            MP._restore_device_http_proxy("emulator-5554", None)
+        clear_mock.assert_not_called()
+        warn_mock.assert_called_once()
+        # Restore with "" clears the proxy
+        with mock.patch.object(Z, "clear_proxy_on_device") as clear_mock:
+            MP._restore_device_http_proxy("emulator-5554", "")
+        clear_mock.assert_called_once_with("emulator-5554")
+
 
 if __name__ == "__main__":
     unittest.main()

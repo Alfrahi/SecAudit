@@ -296,7 +296,20 @@ def read_artefact(
             )
         declared = len(items)
     health = _missing(rel_path)
-    health["status"] = STATUS_VALID_EMPTY if declared == 0 else STATUS_OK
+    interrupted_val = data.get("interrupted") if isinstance(data, dict) else None
+    is_interrupted = bool(
+        (isinstance(interrupted_val, str) and interrupted_val.strip())
+        or interrupted_val is True
+    )
+    if is_interrupted:
+        detail = str(data.get("reason") or "").strip() if isinstance(data, dict) else ""
+        int_label = interrupted_val.strip() if isinstance(interrupted_val, str) else "stage interrupted"
+        health["status"] = STATUS_PARTIAL
+        health["reason"] = cap_reason(
+            f"{int_label}: {detail}" if detail and detail not in int_label else int_label
+        )
+    else:
+        health["status"] = STATUS_VALID_EMPTY if declared == 0 else STATUS_OK
     health["declared"] = declared
     health["bytes"] = size
     return health, data

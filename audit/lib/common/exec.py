@@ -669,7 +669,7 @@ def run(
         popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
 
     results: dict[str, tuple[str, bool]] = {}
-    readers: list = []
+    readers: list[tuple[str, threading.Thread]] = []
     proc = None
     timed_out = False
     # Windows-only: the Job Object the child is assigned to right after spawn,
@@ -695,7 +695,7 @@ def run(
                     kwargs={"tail": tail, "label": shown_log}, daemon=True,
                 )
                 th.start()
-                readers.append(th)
+                readers.append((name, th))
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -725,7 +725,7 @@ def run(
             stop_event.set()
         if hb_thread is not None:
             hb_thread.join(timeout=1.0)
-        for th in readers:
+        for sname, th in readers:
             # A child that leaked a grandchild holding the pipe can keep EOF
             # away past the join deadline; warn instead of blocking the caller.
             th.join(timeout=_READER_JOIN_TIMEOUT)
@@ -733,6 +733,13 @@ def run(
                 from .. import common as C
                 C.warn(f"output reader thread for {shown_log} did not finish within "
                        f"{_READER_JOIN_TIMEOUT}s; captured output may be incomplete")
+                continue
+            pipe = getattr(proc, sname, None) if proc is not None else None
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
 
     # Truncation notes are already embedded in the retained text.
     out_text = results.get("stdout", ("", False))[0]

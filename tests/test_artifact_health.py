@@ -708,3 +708,15 @@ class TestReportIntegrity(unittest.TestCase):
         C.write_json(self.base / "coverage.json", stale_doc)
         rc = R.run([self.apk], fail_on_coverage=True, coverage_gate="control", cfg=self.cfg)
         self.assertEqual(rc, 4)
+
+    def test_interrupted_empty_artefact_reports_partial_not_valid_empty(self):
+        _write(self.base, "mobsf.json", {
+            "schema_version": "1.0",
+            "findings": [],
+            "interrupted": "stage deadline exceeded",
+            "reason": "scan never started",
+        })
+        health, _data = AH.read_artefact(self.base, "mobsf.json")
+        self.assertEqual(health["status"], AH.STATUS_PARTIAL)
+        self.assertIn("stage deadline exceeded", health["reason"])
+        self.assertIn("scan never started", health["reason"])

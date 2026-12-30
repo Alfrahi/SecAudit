@@ -744,7 +744,15 @@ def run_batch_stage(
                              started=started, cfg=cfg, reason=str(exc))
         return (2 if strict else 0), (2 if strict else None)
 
-    failed = isinstance(rc, int) and rc != 0
+    if isinstance(rc, bool) or not isinstance(rc, int):
+        C.warn(
+            f"{stage}: unexpected non-integer return value ({type(rc).__name__}); "
+            "treating as failure"
+        )
+        failed = True
+        rc = 1
+    else:
+        failed = rc != 0
     single = len(included) == 1
     disabled = bool(rule.disabled(cfg)) if rule.disabled is not None else False
     # Match the declared failures (and timeouts) to the entries once, before
@@ -882,7 +890,9 @@ def run_batch_stage(
                          artefacts=[entry.artefact or rule.artefact],
                          tool_versions=tool_versions,
                          custom_hooks=hooks_rec)
-    return (rc if isinstance(rc, int) else 0), (2 if (strict and strict_skip) else None)
+    return (1 if (isinstance(rc, bool) or not isinstance(rc, int)) else rc), (
+        2 if (strict and strict_skip) else None
+    )
 
 
 def _cross_check(

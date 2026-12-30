@@ -3075,6 +3075,26 @@ class TestAnalyzerContainerProvenance(unittest.TestCase):
         self.assertEqual(C.provenance_tool_versions(None), {})
         self.assertEqual(C.provenance_tool_versions((("e", ""),)), {})
 
+    def test_common_run_closes_child_stdout_and_stderr_pipes(self):
+        res = C.run([sys.executable, "-c", "import sys; print('ok'); sys.stderr.write('err\\n')"])
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout.strip(), "ok")
+        self.assertEqual(res.stderr.strip(), "err")
+
+        real_popen = C.subprocess.Popen
+        seen_procs: list = []
+
+        def spy_popen(*args, **kwargs):
+            p = real_popen(*args, **kwargs)
+            seen_procs.append(p)
+            return p
+
+        with mock.patch.object(C.subprocess, "Popen", side_effect=spy_popen):
+            C.run([sys.executable, "-c", "print('pipe-check')"])
+        self.assertEqual(len(seen_procs), 1)
+        self.assertTrue(seen_procs[0].stdout.closed)
+        self.assertTrue(seen_procs[0].stderr.closed)
+
 
 if __name__ == "__main__":
     unittest.main()

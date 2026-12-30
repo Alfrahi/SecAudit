@@ -1086,6 +1086,25 @@ class TestMobsfLogRedactionAndDeadline(unittest.TestCase):
         self.assertEqual(doc2.get("assessment", {}).get("target", {}).get("sha256"),
                          C.sha256_file(apk2))
 
+    def test_write_deadline_partial_preserves_prior_same_target_findings(self):
+        apk = self._apk("keep.apk")
+        wd = self.work / "com.example.keep"
+        wd.mkdir(parents=True)
+        sha = C.sha256_file(apk)
+        existing_finding = {"rule_id": "MOBSF-TEST", "title": "Prior", "severity": "medium"}
+        C.write_json(wd / "mobsf.json", {
+            "schema_version": "1.0",
+            "apk_sha256": sha,
+            "findings": [existing_finding],
+            "assessment": {"target": {"package": "com.example.keep", "sha256": sha}},
+        })
+        cfg = C.Config({"paths": {"work": str(self.work), "reports": str(self.root / "reports")}})
+        M._write_deadline_partial(wd, why="timeout mid-rescan", apk=apk, cfg=cfg)
+        doc = C.read_json(wd / "mobsf.json")
+        self.assertEqual(doc["findings"], [existing_finding])
+        self.assertEqual(doc["interrupted"], "stage deadline exceeded")
+        self.assertEqual(doc["reason"], "timeout mid-rescan")
+
 
 class TestMobsfStubServerIntegration(unittest.TestCase):
     """The MobSF client against a real loopback HTTP server.

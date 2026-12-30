@@ -101,7 +101,6 @@ _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 _URL_SCHEME_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|//)")
 _LOCAL_SERIAL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_VALID_PROXY_VAL_RE = re.compile(r"^[A-Za-z0-9._:\-\[\]]+$")
 _PKG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$")
 _VERSION_RE = re.compile(r"mitm(?:proxy|dump)?\s*[:/]?\s*v?(\d+\.\d+(?:\.\d+)?)", re.IGNORECASE)
 _HSTS_MAX_AGE_RE = re.compile(r"\bmax-age\s*=\s*(-?\d+)\b", re.IGNORECASE)
@@ -1265,21 +1264,33 @@ def _pick_free_port(host: str) -> int:
         return int(s.getsockname()[1])
 
 
-def _get_device_http_proxy(serial: str) -> str:
-    """Return prior device global ``http_proxy`` setting if non-empty and safe to restore."""
+def _get_device_http_proxy(serial: str) -> str | None:
+    """Return prior device global ``http_proxy`` setting.
+
+    Returns ``""`` when genuinely unset (empty, ``null``, or ``:0``), a
+    validated ``host:port`` string when set, or ``None`` when the read failed
+    or returned an unparseable value (so callers refuse to clear an operator's
+    existing proxy setting).
+    """
     try:
         res = D.adb("-s", serial, "shell", "settings", "get", "global", "http_proxy", timeout=20)
     except Exception:
-        return ""
+        return None
     if getattr(res, "returncode", 1) != 0:
-        return ""
+        return None
     val = str(getattr(res, "stdout", "") or "").strip()
     if not val or val.lower() == "null" or val == ":0":
         return ""
-    return val if _VALID_PROXY_VAL_RE.fullmatch(val) else ""
+    return val if Z._is_valid_proxy_val(val) else None
 
 
-def _restore_device_http_proxy(serial: str, prev_proxy: str) -> None:
+def _restore_device_http_proxy(serial: str, prev_proxy: str | None) -> None:
+    if prev_proxy is None:
+        C.warn(
+            f"skipping device http_proxy clear on {serial}: prior proxy setting "
+            "could not be read reliably"
+        )
+        return
     if prev_proxy:
         res = D.adb("-s", serial, "shell", "settings", "put", "global", "http_proxy", prev_proxy, timeout=30)
         if getattr(res, "returncode", 1) == 0:
@@ -1375,7 +1386,7 @@ def _start_live_session(
     package: str,
     host: str,
     eff_port: int,
-    prev_proxy: str,
+    prev_proxy: str | None,
     startup_budget: float,
     max_output: int,
     cfg: C.Config | dict | None,
@@ -1485,7 +1496,8 @@ def _stop_live_session(
         }
     handle["_stopped"] = state["_stopped"] = True
     serial = str(handle.get("serial") or "")
-    prev_proxy = str(handle.get("prev_proxy") or "")
+    raw_prev_proxy = handle.get("prev_proxy")
+    prev_proxy: str | None = None if raw_prev_proxy is None else str(raw_prev_proxy)
     eff_port = int(handle.get("eff_port") or 0)
     host = str(handle.get("host") or DEFAULT_LISTEN_HOST)
     package = str(handle.get("package") or "")
@@ -1563,7 +1575,7 @@ def _run_live_proxy_session(
     package: str,
     host: str,
     eff_port: int,
-    prev_proxy: str,
+    prev_proxy: str | None,
     budget: float,
     obs_duration: float,
     max_output: int,
