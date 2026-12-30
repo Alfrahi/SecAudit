@@ -129,7 +129,7 @@ STORAGE_RULES = [
         cwe="CWE-312",
         glob="*.java",
         confidence="potential",
-        regex=r'openOrCreateDatabase\s*\(\s*"[^"]*(?:user|cred|account|token|secret|auth|login|pass)[^"]*"\s*,|(?:SQLiteOpenHelper|SQLiteDatabase)[\s\S]{0,250}?(?:user|cred|account|token|secret|auth|login|pass)[\s\S]{0,100}?(?:getWritableDatabase|getReadableDatabase)\s*\(',
+        regex=r'openOrCreateDatabase\s*\(\s*"[^"]{0,512}(?:user|cred|account|token|secret|auth|login|pass)[^"]{0,512}"\s*,|(?:SQLiteOpenHelper|SQLiteDatabase)[\s\S]{0,250}?(?:user|cred|account|token|secret|auth|login|pass)[\s\S]{0,100}?(?:getWritableDatabase|getReadableDatabase)\s*\(',
         note="Plaintext SQLite database creation or access for credentials/tokens without database-level encryption.",
     ),
     dict(

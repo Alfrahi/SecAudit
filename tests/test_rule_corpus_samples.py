@@ -370,7 +370,7 @@ class TestRuleCorpus(unittest.TestCase):
                 'editor.putString("last_token_refresh_time", date.getTime() + "");',
                 'val k = stringPreferencesKey("ui_theme");',
                 ("DsKt.kt", 'val retries = intPreferencesKey("pin_retry_count")\nval ts = longPreferencesKey("token_expires_ts")\nval idx = intPreferencesKey("spinner_index")'),
-                ("EncProtoDs.kt", 'import com.google.crypto.tink.Aead\nval ds = DataStoreFactory.create(serializer = EncryptedUserSerializer(aead), produceFile = { filesDir })'),
+                ("EncProtoDs.kt", 'import com.google.crypto.tink.Aead\nclass EncryptedUserSerializer(private val aead: Aead) : Serializer<Prefs> {}\nval ds = DataStoreFactory.create(serializer = EncryptedUserSerializer(aead), produceFile = { filesDir })'),
                 'FileOutputStream fos = openFileOutput("analytics_cache.json", Context.MODE_PRIVATE);',
             ],
         ),
@@ -435,6 +435,8 @@ class TestRuleCorpus(unittest.TestCase):
         "KT-CLEARTEXT": (
             [
                 'suspend fun fetchProfile(): String = withContext(Dispatchers.IO) { URL("http://api.internal.org/data").readText() }',
+                'suspend fun fetchProfile(): String = withContext(Dispatchers.IO) { URL("HTTP://api.internal.org/data").readText() }',
+                ("WsKt.kt", 'suspend fun connect() = withContext(Dispatchers.IO) { URL("WS://api.internal.org/socket") }'),
             ],
             [
                 'suspend fun fetchProfile(): String = withContext(Dispatchers.IO) { URL("https://api.internal.org/data").readText() }',
@@ -918,6 +920,8 @@ class TestRuleCorpus(unittest.TestCase):
                 'String sessionToken = "tok_" + Math.random();',
                 ("PrngKt.kt", 'val salt = ByteArray(16)\njava.util.Random().nextBytes(salt)'),
                 ("PrngKt.kt", 'val rng = java.util.Random()\nval buf = ByteArray(16)\nrng.nextBytes(buf)'),
+                ("PrngKt.kt", 'val rng = Random()\nval buf = ByteArray(16)\nrng.nextBytes(buf)'),
+                ("PrngKt.kt", 'val rng = kotlin.random.Random()\nrng.nextInt(100)'),
             ],
             [
                 'byte[] salt = new byte[16];\nnew SecureRandom().nextBytes(salt);',
@@ -925,6 +929,8 @@ class TestRuleCorpus(unittest.TestCase):
                 'double jitterMs = Math.random() * 500.0;',
                 'double delay = Math.random(); // token retry backoff comment',
                 ("PrngKt.kt", 'val salt = ByteArray(16)\nSecureRandom().nextBytes(salt)'),
+                ("PrngKt.kt", 'val rng = SecureRandom()\nrng.nextBytes(ByteArray(16))'),
+                ("PrngKt.kt", 'val rng = kotlin.random.Random.Default\nrng.nextInt(100)'),
             ],
         ),
         "CRYPTO-KEYSTORE": (

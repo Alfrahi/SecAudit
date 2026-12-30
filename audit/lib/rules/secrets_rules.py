@@ -101,7 +101,7 @@ SECRETS_RULES = [
         cwe="CWE-798",
         glob="*.kt",
         confidence="potential",
-        regex=r'(?:companion\s+object|class\s+Companion|"Companion")[\s\S]{0,400}?(?:const\s+val|val|(?:public\s+)?static\s+final\s+String)\s+[a-zA-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|API_KEY)[a-zA-Z0-9_]*\s*=\s*"[^"]{8,}"',
+        regex=r'(?:companion\s+object|class\s+Companion|"Companion")[\s\S]{0,400}?(?:const\s+val|val|(?:public\s+)?static\s+final\s+String)\s+[a-zA-Z0-9_]{0,128}(?:KEY|SECRET|TOKEN|PASSWORD|API_KEY)[a-zA-Z0-9_]{0,128}\s*=\s*"[^"]{8,}"',
         note="Hardcoded credential constant defined in Kotlin companion object.",
     ),
 ]

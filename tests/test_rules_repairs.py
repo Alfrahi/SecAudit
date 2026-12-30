@@ -2026,6 +2026,82 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
                 self.assertIsNotNone(prng.search(f"Random r = new Random(); r.{call};"))
         self.assertIsNone(prng.search("SecureRandom r = new SecureRandom(); r.nextInt(999999);"))
 
+    def test_kotlin_random_constructor_spellings_detected_and_secure_variants_silent(self):
+        prng = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-INSECURE-PRNG")
+        for bad in (
+            "val r = Random()\nr.nextInt(10)",
+            "var r = Random()\nr.nextBytes(buf)",
+            "Random().nextBytes(buf)",
+            "val r = kotlin.random.Random()\nr.nextLong()",
+            "val r: Random = Random()\nr.nextDouble()",
+            "private val r = Random()\nr.nextInt()",
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(prng.search(bad))
+        for benign in (
+            "val r = SecureRandom()\nr.nextBytes(buf)",
+            "val r: SecureRandom = SecureRandom()\nr.nextBytes(buf)",
+            "val r = kotlin.random.Random.Default\nr.nextInt()",
+            "Random.Default.nextInt()",
+            # The declarator type must be a standalone Random token: the
+            # Random substring inside SecureRandom must not bind the name.
+            "SecureRandom sr = java.util.Random(); sr.nextInt();",
+            "SecureRandom sr = new Random(); sr.nextInt();",
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(prng.search(benign))
+
+    def test_gcm_iv_reuse_and_trust_all_stay_linear_on_adversarial_runs(self):
+        import time
+
+        gcm = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-GCM-IV-REUSE")
+        trust = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "NET-TRUST-ALL")
+        probes = (
+            (gcm, "a" * 50000,
+             "iv = new byte[]{1,2,3,4,5,6,7,8,9}; new GCMParameterSpec(128, iv);"),
+            (trust, "a." * 25000 + "init(",
+             "ctx.init(null, trustAllCerts, new SecureRandom());"),
+        )
+        for pat, adversarial, real in probes:
+            with self.subTest(pattern=pat.pattern[:30]):
+                t0 = time.monotonic()
+                self.assertIsNone(pat.search(adversarial))
+                self.assertLess(time.monotonic() - t0, 1.0)
+                self.assertIsNotNone(pat.search(real))
+
+    def test_cleartext_uppercase_schemes_match_kt_and_smali(self):
+        kt = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "KT-CLEARTEXT")
+        smali = next(r["regex_c"] for r in RC.SMALI_COMPILED if r["id"] == "NET-CLEARTEXT")
+        for scheme in ("HTTP", "Http", "WS", "Ws"):
+            lit = f'"{scheme}://api.internal.org/x"'
+            with self.subTest(scheme=scheme):
+                self.assertIsNotNone(
+                    kt.search(f"suspend fun f() = withContext(IO) {{ URL({lit}) }}"))
+                self.assertIsNotNone(smali.search(f"const-string v0, {lit}"))
+        self.assertIsNone(
+            kt.search('suspend fun f() = withContext(IO) { URL("HTTPS://api.internal.org/x") }'))
+
+    def test_datastore_import_line_alone_does_not_encrypt_short_file(self):
+        from lib import static_scan_code as SSC
+
+        cases = (
+            # Import-only evidence in a two-line file: plaintext must fire.
+            ("import com.google.crypto.tink.Aead\n"
+             'val Context.dataStore by preferencesDataStore(name = "settings")\n',
+             "STORE-PLAINTEXT", "STORE-ENCRYPTED-DATASTORE"),
+            # Crypto referenced inside the call itself still encrypts.
+            ('val Context.dataStore by preferencesDataStore(name = "settings", '
+             "serializer = tinkSerializer(Aead))\n",
+             "STORE-ENCRYPTED-DATASTORE", "STORE-PLAINTEXT"),
+        )
+        for content, present, absent in cases:
+            with self.subTest(present=present), tempfile.TemporaryDirectory() as td:
+                src = Path(td)
+                (src / "Prefs.kt").write_text(content, encoding="utf-8")
+                ids = {f.rule_id for f in SSC.scan_code(src)}
+                self.assertIn(present, ids)
+                self.assertNotIn(absent, ids)
+
     def test_crypto_keystore_does_not_suppress_literal_initialized_ephemeral_name(self):
         from lib import static_scan_code as SSC
 
@@ -2141,8 +2217,11 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNotNone(sp.search(bad))
 
-        # Encrypted and commented preferencesDataStore must honor the DataStore
-        # guard in static_scan_code (_STORE_DATASTORE_MATCH_RE).
+        # An import line alone never encrypts a preferencesDataStore
+        # declaration: the DataStore guard in static_scan_code
+        # (_STORE_DATASTORE_MATCH_RE) masks import lines in its lookback, so
+        # a short file whose only crypto reference is the import still
+        # reports plaintext; a commented declaration reports neither.
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "src"
             src.mkdir()
@@ -2155,9 +2234,16 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
                 '// val Context.dataStore by preferencesDataStore(name = "settings")\n',
                 encoding="utf-8",
             )
-            ids = [f.rule_id for f in SSC.scan_code(src)]
-            self.assertNotIn("STORE-PLAINTEXT", ids)
-            self.assertIn("STORE-ENCRYPTED-DATASTORE", ids)
+            findings = SSC.scan_code(src)
+            ids = [f.rule_id for f in findings]
+            self.assertIn("STORE-PLAINTEXT", ids)
+            self.assertNotIn("STORE-ENCRYPTED-DATASTORE", ids)
+            plaintext_files = {
+                loc["file"]
+                for f in findings if f.rule_id == "STORE-PLAINTEXT"
+                for loc in f.extra["locations"]
+            }
+            self.assertEqual(plaintext_files, {"Prefs.kt"})
 
         # SharedPreferences keys containing "datastore" must still go through
         # the SharedPreferences guards, not the DataStore branch.

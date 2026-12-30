@@ -92,10 +92,10 @@ CRYPTO_RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'(?i)(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long|Double)\s*\('
-            r'|(?:Random|val|var)\s+([A-Za-z0-9_]+)\s*=\s*(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*next(?:Bytes|Int|Long|Double)\s*\('
-            r'|\b[A-Za-z0-9_]*(?:token|secret|session|nonce)[A-Za-z0-9_]*\b[^\n;/]*?Math\s*\.\s*random\s*\(\s*\)'
-            r'|Math\s*\.\s*random\s*\(\s*\)[^\n;/]*?\b[A-Za-z0-9_]*(?:token|secret|session|nonce)[A-Za-z0-9_]*\b'
+            r'(?i)(?:new\s+(?:java\.util\.)?Random|java\.util\.Random|\bRandom)\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long|Double)\s*\('
+            r'|(?<!\w)(?:Random|val|var)\s+([A-Za-z0-9_]+)\s*(?::\s*[A-Za-z_][\w.]*)?\s*=\s*(?:new\s+(?:java\.util\.)?Random|(?:java\.util\.|kotlin\.random\.)?Random)\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*next(?:Bytes|Int|Long|Double)\s*\('
+            r'|\b[A-Za-z0-9_]{0,128}(?:token|secret|session|nonce)[A-Za-z0-9_]{0,128}\b[^\n;/]*?Math\s*\.\s*random\s*\(\s*\)'
+            r'|Math\s*\.\s*random\s*\(\s*\)[^\n;/]*?\b[A-Za-z0-9_]{0,128}(?:token|secret|session|nonce)[A-Za-z0-9_]{0,128}\b'
         ),
         note="java.util.Random and unseeded/seeded PRNGs are predictable and must not be used for cryptographic keys, salts, IVs, or tokens.",
     ),
@@ -276,7 +276,7 @@ CRYPTO_RULES = [
         confidence="potential",
         regex=(
             r'byte\s*\[\s*\]\s+(\w+)\s*=\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{8,}\}[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\1\b'
-            r'|(\w+)\s*=\s*new\s+byte\s*\[\s*\]\s*\{[^}]{8,}\}[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\2\b'
+            r'|(?<![\w$])(\w{1,128})\s*=\s*new\s+byte\s*\[\s*\]\s*\{[^}]{8,}\}[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\2\b'
             r'|GCMParameterSpec\s*\([^,]+,\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{8,}\}'
             r'|(?:val|var)\s+(\w+)\s*=\s*byteArrayOf\s*\([^)]{8,}\)[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\3\b'
             r'|GCMParameterSpec\s*\([^,]+,\s*byteArrayOf\s*\([^)]{8,}\)'

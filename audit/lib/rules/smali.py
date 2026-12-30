@@ -24,7 +24,7 @@ SMALI_RULES: list[dict[str, Any]] = [
         masvs="MASVS-NETWORK-1",
         cwe="CWE-319",
         confidence="likely",
-        regex=rf'const-string[^"]*"(?:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}',
+        regex=rf'const-string[^"]*"(?i:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}',
         note="Plain HTTP exposes traffic to interception on hostile networks.",
     ),
     dict(
@@ -538,7 +538,7 @@ SMALI_RULES: list[dict[str, Any]] = [
         masvs="MASVS-PRIVACY-1",
         cwe="CWE-532",
         confidence="potential",
-        regex=r'const-string\s+[vp]\d+,\s*"[^"\n]*(?:password|passwd|token|secret|api_?key|authorization|bearer|session|otp|pin)[^"\n]*"(?:(?!\.end method)[\s\S]){0,380}?Landroid/util/Log;->(?:d|v|i|w|e|wtf)\(',
+        regex=r'const-string\s+[vp]\d+,\s*"[^"\n]{0,512}(?:password|passwd|token|secret|api_?key|authorization|bearer|session|otp|pin)[^"\n]{0,512}"(?:(?!\.end method)[\s\S]){0,380}?Landroid/util/Log;->(?:d|v|i|w|e|wtf)\(',
         note="Logcat is readable by privileged debugging tools or bugreport captures.",
     ),
     dict(
@@ -598,7 +598,7 @@ SMALI_RULES: list[dict[str, Any]] = [
         masvs="MASVS-STORAGE-2",
         cwe="CWE-798",
         confidence="potential",
-        regex=r'(?:const-string\s+[vp]\d+,\s*"[A-Za-z0-9_]*(?:password|passwd|secret|api_?key|auth_?token|client_secret)[A-Za-z0-9_]*"\s*\n\s*const-string\s+[vp]\d+,\s*"[^"\n]{6,}"|\.field\s+[^\n]*\b[A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|AUTH_TOKEN)\s*:\s*Ljava/lang/String;\s*=\s*"[^"\n]{6,}")',
+        regex=r'(?:const-string\s+[vp]\d+,\s*"[A-Za-z0-9_]{0,128}(?:password|passwd|secret|api_?key|auth_?token|client_secret)[A-Za-z0-9_]{0,128}"\s*\n\s*const-string\s+[vp]\d+,\s*"[^"\n]{6,}"|\.field\s+[^\n]*\b[A-Za-z0-9_]{0,128}(?:PASSWORD|PASSWD|SECRET|API_KEY|AUTH_TOKEN)\s*:\s*Ljava/lang/String;\s*=\s*"[^"\n]{6,}")',
         note="Hardcoded credential-shaped constant or literal found in bytecode.",
     ),
 ]

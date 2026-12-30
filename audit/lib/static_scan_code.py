@@ -1430,7 +1430,23 @@ def _datastore_has_encryption(
         close_p = _matching_paren(comment_mask, open_p)
         if close_p != -1:
             end = close_p + 1
-    stmt = comment_mask[max(0, m.start() - 120):min(len(comment_mask), end)]
+    # Mask import lines inside the 120-char lookback: an import is a
+    # declaration of intent, never encryption evidence, and in a short file
+    # the lookback window reaches the import block regardless of whether
+    # the imported crypto type is used by this declaration at all.  Crypto
+    # references in the call itself (from the match onward) still count.
+    # The mask starts at the window's line start so a window that begins
+    # mid-import-line still sees the whole line.
+    window_start = max(0, m.start() - 120)
+    line_start = comment_mask.rfind("\n", 0, window_start) + 1
+    head = comment_mask[line_start:m.start()]
+    masked_head = re.sub(
+        r"(?m)^[ \t]*import[ \t]+[^\n]*",
+        lambda mm: " " * len(mm.group(0)),
+        head,
+    )
+    lookback = masked_head[window_start - line_start:]
+    stmt = lookback + comment_mask[m.start():min(len(comment_mask), end)]
     if _text_has_datastore_crypto(stmt):
         return True
     if encrypted_serializers:

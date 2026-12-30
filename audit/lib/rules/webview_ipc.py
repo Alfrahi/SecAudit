@@ -168,7 +168,7 @@ WEBVIEW_IPC_RULES: list[dict[str, Any]] = [
         cwe="CWE-200",
         glob="*.java",
         confidence="likely",
-        regex=r'(?i)setPrimaryClip\s*\(\s*ClipData\s*\.\s*newPlainText\s*\(\s*[^,]+,\s*(?:[A-Za-z0-9_.]*(?:password|token|secret|pin|otp|cvv|key|auth)[A-Za-z0-9_.]*|"[^"]*(?:password|token|secret|pin|otp|cvv)[^"]*")',
+        regex=r'(?i)setPrimaryClip\s*\(\s*ClipData\s*\.\s*newPlainText\s*\(\s*[^,]+,\s*(?:[A-Za-z0-9_.]{0,128}(?:password|token|secret|pin|otp|cvv|key|auth)[A-Za-z0-9_.]{0,128}|"[^"]{0,512}(?:password|token|secret|pin|otp|cvv)[^"]{0,512}")',
         note="Data copied to ClipboardManager is accessible to all foreground applications.",
     ),
     # ---------------- Additional WebView ----------------

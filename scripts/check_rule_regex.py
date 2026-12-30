@@ -826,13 +826,18 @@ def _unwrap_unbounded_class(node: _Node) -> "_Node | None":
 
 def _suffix_overlaps_prefix(prefix_cls: _Node, suf: _Node,
                             case_insensitive: bool = False) -> bool:
-    """True when an unbounded suffix group shares characters with prefix.
+    """True when an unbounded suffix shares characters with prefix.
 
-    Scoped to group suffixes (e.g. ``(?:[_-][A-Za-z0-9_.-]*)``) to match the
-    multi-branch prefix/alternation/suffix pattern family without flagging
-    unrelated single-class word tails in other rule tables.
+    Covers group suffixes (e.g. ``(?:[_-][A-Za-z0-9_.-]*)``) and bare class
+    suffixes (``[A-Za-z0-9_]*`` after a keyword alternation): both let the
+    same characters be split between prefix, alternation, and suffix in
+    quadratically many ways on adversarial input.  Bounded suffixes stay
+    clean — the fix for a flagged rule is a bound, not an allowlist entry.
     """
     p_set = _fold_charset(_class_charset(prefix_cls), case_insensitive)
+    if suf.kind == "class":
+        return (suf.qmax is None
+                and _class_pair_overlaps(prefix_cls, suf, case_insensitive))
     if suf.kind != "group" or suf.child is None:
         return False
     for br in suf.child.branches or []:

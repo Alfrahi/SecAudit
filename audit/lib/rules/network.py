@@ -83,7 +83,7 @@ NETWORK_RULES = [
         # while empty stubs, commented/string exception mentions, and swallowed
         # try/catch blocks are detected.
         regex=(r'(?<![.\w$])checkServerTrusted\s*\('
-               r'|\b[\w.]+\.init\s*\(\s*null\s*,\s*[^,;]{0,80}\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'
+               r'|\b[\w.]{1,128}\.init\s*\(\s*null\s*,\s*[^,;]{0,80}\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'
                r'|SSLContext\s*\.\s*init\s*\([^;]{0,150}?\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'),
         note="Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
     ),
@@ -170,7 +170,7 @@ NETWORK_RULES = [
         cwe="CWE-319",
         glob="*.kt",
         confidence="likely",
-        regex=rf'(?:suspend\s+fun|withContext|launch|async|Continuation<|BuildersKt\.(?:launch|withContext))[\s\S]{{0,250}}?"(?:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}',
+        regex=rf'(?:suspend\s+fun|withContext|launch|async|Continuation<|BuildersKt\.(?:launch|withContext))[\s\S]{{0,250}}?"(?i:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}',
         note="Cleartext HTTP or WebSocket endpoint used within Kotlin coroutine or suspending function.",
     ),
     dict(

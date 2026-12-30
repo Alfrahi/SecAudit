@@ -378,6 +378,28 @@ class TestQuadraticOverlapChecks(unittest.TestCase):
         self.assertEqual(_kinds(r"\s+\S+"), set())
         self.assertEqual(_kinds(r".*.*"), set())
 
+    def test_class_suffix_after_alternation_flagged_unbounded_clean_when_bounded(self):
+        # Check 4 covers bare class suffixes as well as group suffixes: an
+        # unbounded identifier tail after a keyword alternation can split
+        # the same characters three ways.  Bounding prefix and suffix (the
+        # fix applied to the flagged rule patterns) stays clean.
+        self.assertIn(
+            "lazy-prefix-alternation-suffix",
+            _kinds(r"[A-Za-z0-9_]*(?:password|token)[A-Za-z0-9_]*"),
+        )
+        self.assertIn(
+            "lazy-prefix-alternation-suffix",
+            _kinds(r'"[^"]*(?:password|token)[^"]*"'),
+        )
+        self.assertEqual(
+            _kinds(r"[A-Za-z0-9_]{0,128}(?:password|token)[A-Za-z0-9_]{0,128}"),
+            set(),
+        )
+        self.assertEqual(
+            _kinds(r'"[^"]{0,512}(?:password|token)[^"]{0,512}"'),
+            set(),
+        )
+
 
 class TestRuleRegexReDoSTripwire(unittest.TestCase):
     """Wall-clock tripwire over every compiled code, native, and smali rule regex."""
@@ -399,19 +421,10 @@ class TestRuleRegexReDoSTripwire(unittest.TestCase):
             ("quotes", ('""' * 10000) + "secret"),
             ("digits", "0x" + ("1" * 20000)),
         ]
-        # CRYPTO-GCM-IV-REUSE (unanchored (\w+)\s*=) and NET-TRUST-ALL
-        # (unanchored \b[\w.]+\.init) carry pre-existing quadratic scans on
-        # 50 KB word/dot runs; keep them covered on a 4 KB corpus until those
-        # rules are refactored separately.
-        short_inputs = [
-            ("password_rep", 'String blob = "' + ("password_" * 400) + '";'),
-            ("pw_trailing_ws", "password" + (" " * 500) + "x"),
-            ("api_key_rep", 'const-string v0, "' + ("api_key_" * 400) + '"'),
-            ("unclosed_http", '"http://foo.example' + ("a" * 4000)),
-            ("subdomain_dots", '"http://' + ("a." * 2000)),
-            ("digits", "0x" + ("1" * 4000)),
-        ]
-        short_rules = {("code", "CRYPTO-GCM-IV-REUSE"), ("code", "NET-TRUST-ALL")}
+        # CRYPTO-GCM-IV-REUSE and NET-TRUST-ALL formerly scanned
+        # quadratically on the 50 KB word/dot runs below; their receiver
+        # and identifier prefixes are now anchored/bounded, so every rule
+        # runs the full corpus.
         budget_sec = 1.0
         for table_name, table in (
             ("code", RC.COMPILED),
@@ -423,8 +436,7 @@ class TestRuleRegexReDoSTripwire(unittest.TestCase):
                 if pat is None:
                     continue
                 rid = rule["id"]
-                corpus = short_inputs if (table_name, rid) in short_rules else full_inputs
-                for label, sample in corpus:
+                for label, sample in full_inputs:
                     with self.subTest(table=table_name, rule=rid, input=label):
                         t0 = time.monotonic()
                         pat.search(sample)
