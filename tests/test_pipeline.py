@@ -1417,3 +1417,37 @@ class TestStageDeadlineContract(_Tmp):
         self.assertEqual(fresh.budget, 30.0)
         self.assertGreaterEqual(fresh.remaining(), 29.0)
         self.assertFalse(fresh.expired())
+
+    def test_batch_stage_fails_closed_on_non_int_and_bool_return_values(self):
+        cfg_on = C.Config({**self.cfg, "mobsf": {"enabled": True}})
+        for idx, bad_rc in enumerate((None, True, False, "ok", {"rc": 0})):
+            with self.subTest(bad_rc=bad_rc):
+                apk = self._apk(f"badrc-{idx}.apk")
+                wd = self._wd_for(apk, f"com.example.badrc{idx}")
+                with mock.patch.object(C, "warn"):
+                    rc, _err = PL.run_batch_stage(
+                        PL.stage_spec("mobsf"),
+                        cfg=cfg_on,
+                        strict=False,
+                        targets=[apk],
+                        run=lambda paths, included, _r=bad_rc: _r,
+                        rule=PL.MOBSF_RULE,
+                        started=0.0,
+                    )
+                self.assertEqual(rc, 1)
+                self.assertEqual(C.load_run_manifest(wd)["mobsf"]["status"], "error")
+
+    def test_run_apkid_stage_records_error_when_artefact_missing(self):
+        apk = self._apk("apkid-miss.apk")
+        wd = self._wd_for(apk, "com.example.apkidmiss")
+        manifest = {"name": "apkid", "stage": "apkid", "artefact": "findings.apkid.json"}
+        runner = mock.MagicMock()
+        runner.run_plugin.return_value = {"status": "ok", "findings": []}
+        with mock.patch.object(C, "warn"):
+            err_rc = AUD._run_apkid_stage(
+                runner, apk, cfg=self.cfg, strict=True, manifest=manifest,
+            )
+        self.assertEqual(err_rc, 2)
+        entry = C.load_run_manifest(wd)["apkid"]
+        self.assertEqual(entry["status"], "error")
+        self.assertIn("missing", entry["reason"])

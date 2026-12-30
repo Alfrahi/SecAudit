@@ -875,14 +875,36 @@ def _write_deadline_partial(
     base.mkdir(parents=True, exist_ok=True)
     assessment = AC.assessment_block(base, apk=apk, cfg=cfg)
     apk_sha = str((assessment.get("target") or {}).get("sha256") or "")
+    existing = C.read_json(base / "mobsf.json")
+    prior_findings: list[Any] = []
+    prior_hash = ""
+    if isinstance(existing, dict):
+        ex_assess = existing.get("assessment")
+        ex_target = ex_assess.get("target") if isinstance(ex_assess, dict) else None
+        ex_top_sha = str(existing.get("apk_sha256") or "")
+        ex_target_sha = str(ex_target.get("sha256") or "") if isinstance(ex_target, dict) else ""
+        sha_present = bool(ex_top_sha or ex_target_sha)
+        sha_ok = bool(
+            apk_sha
+            and sha_present
+            and (not ex_top_sha or ex_top_sha == apk_sha)
+            and (not ex_target_sha or ex_target_sha == apk_sha)
+        )
+        ex_findings = existing.get("findings")
+        if sha_ok and isinstance(ex_findings, list) and ex_findings:
+            prior_findings = ex_findings
+            if isinstance(existing.get("hash"), str) and existing["hash"].strip():
+                prior_hash = existing["hash"].strip()
     doc: dict[str, Any] = {
         "schema_version": SC.SCHEMA_VERSION,
-        "findings": [],
+        "findings": prior_findings,
         "assessment": assessment,
         "interrupted": "stage deadline exceeded",
         "reason": why,
         "generated_at": C.now_iso(),
     }
+    if prior_hash:
+        doc["hash"] = prior_hash
     if apk_sha:
         doc["apk_sha256"] = apk_sha
     C.write_json(base / "mobsf.json", C.redact_data(doc))

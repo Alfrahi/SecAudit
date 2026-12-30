@@ -1294,15 +1294,34 @@ def _run_apkid_stage(
 
     def _run():
         eff_apk = PL.effective_target(apk, cfg=cfg)
-        return plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd())
+        res = plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd())
+        if isinstance(res, dict) and str(res.get("status") or "") == "ok":
+            if not (wd() / artefact).is_file():
+                return {
+                    **res,
+                    "status": "error",
+                    "reason": f"apkid artefact missing: {artefact}",
+                }
+        return res
 
     def _on_ok(res, started):
-        doc = C.read_json(wd() / artefact)
+        art_path = wd() / artefact
+        art_exists = art_path.is_file()
+        if not art_exists and str(res.get("status") or "") == "ok":
+            reason = f"apkid artefact missing: {artefact}"
+            PL.record_stage_run(wd(), "apkid", status="error", started=started, cfg=cfg,
+                                reason=reason,
+                                network_isolation=res.get("network_isolation"),
+                                config_keys_forwarded=res.get("config_keys_forwarded"))
+            C.warn(f"{apk.name}: {reason}")
+            return
+        doc = C.read_json(art_path) if art_exists else None
         counts = doc.get("counts", {}) if isinstance(doc, dict) else {}
         ver = str(doc.get("apkid_version") or "").strip() if isinstance(doc, dict) else ""
         tool_vers = {"apkid": ver} if ver else None
         PL.record_stage_run(wd(), "apkid", status="ok", started=started, cfg=cfg,
-                            artefacts=[artefact], tool_versions=tool_vers,
+                            artefacts=([artefact] if art_exists else None),
+                            tool_versions=tool_vers,
                             network_isolation=res.get("network_isolation"),
                             config_keys_forwarded=res.get("config_keys_forwarded"))
         C.ok(f"{apk.name}: apkid {counts}")
