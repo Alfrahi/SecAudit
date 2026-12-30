@@ -15,7 +15,14 @@ import re
 # keyword list without slicing into the suffix.  Bounded/disjoint segment
 # lengths keep matching linear across long runs of underscores or repeated
 # keywords; conservative suffix matching intentionally mirrors SECRET-ASSIGN.
-_KEY_PREFIX = r"(?:[A-Za-z0-9][A-Za-z0-9_]{0,63}[ _-]|[ _-])?"
+# The third prefix branch matches camelCase/PascalCase compound keys
+# (googleApiKey, myApiKey, awsSecretKey, dbPassword) only at a lowercase/digit
+# -> uppercase boundary so ordinary words ending in sink keywords (discard,
+# spin, opinion) are never matched.
+_KEY_PREFIX = (
+    r"(?:[A-Za-z0-9][A-Za-z0-9_]{0,63}[ _-]|[ _-]"
+    r"|[A-Za-z0-9_]{0,62}(?-i:[a-z0-9])(?=(?-i:[A-Z])))?"
+)
 _KEY_CORE = (
     r"(?:password|passwd|pwd|db[ _-]?password|secrets?|"
     r"secret[ _-]?(?:access[ _-]?)?key|"
@@ -113,11 +120,13 @@ _redact_patterns = [
     # escaped (\\+), the closing quote must NOT be preceded by an escape
     # backslash (so an interior \\\" cannot terminate the value), and the
     # match must end at JSON structure.  Anything else falls through to the
-    # greedy pattern, which masks the whole value.
+    # greedy pattern, which masks the whole value.  Atomic backslash/whitespace
+    # runs and the boundary guard keep matching linear on long backslash runs.
     (
         re.compile(
-            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
-            + r'\\+["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\+")'
+            r'(?i)(?:^|(?<=[^A-Za-z0-9\\])|(?<=\\)(?!\\))('
+            + r'(?>\\+)["\']?' + _KEY_NAMES
+            + r'(?>\\*)["\']?(?>\s*)(?>\\*)[:=](?:(?>\\*)(?>\s+)(?>\\+)|(?>\\+))")'
             + r'((?:\\(?!")|[^"\\]){1,})((?<!\\)\\+")(?=[\s]*[}\],;:)\x27\x22]|$)'
         ),
         r"\1[REDACTED]\3",
@@ -125,28 +134,34 @@ _redact_patterns = [
     # Escaped-JSON wrapper, value without escaped quotes: '...'
     (
         re.compile(
-            r"(?i)(?:^|(?<=[^A-Za-z0-9]))("
-            + r'\\+["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\+\')'
+            r"(?i)(?:^|(?<=[^A-Za-z0-9\\])|(?<=\\)(?!\\))("
+            + r'(?>\\+)["\']?' + _KEY_NAMES
+            + r"(?>\\*)[\"']?(?>\s*)(?>\\*)[:=](?:(?>\\*)(?>\s+)(?>\\+)|(?>\\+))')"
             + r"((?:\\(?!')|[^'\\]){1,})((?<!\\)\\+')(?=[\s]*[}\],;:)\x27\x22]|$)"
         ),
         r"\1[REDACTED]\3",
     ),
-    # Quoted with double-quotes: "..." (value may contain \" escapes; never
-    # re-matches an already-redacted value, which keeps structure intact)
+    # Quoted with double-quotes: "..." (value may contain \" escapes; skip
+    # only already-redacted values whose marker ends at a closing delimiter,
+    # never values like "[REDACTED]secret123").
     (
         re.compile(
-            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
-            + r'\\*["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\*")'
-            + r'((?!\[REDACTED\])(?:\\.|[^"\\]){1,})(\\*")'
+            r'(?i)(?:^|(?<=[^A-Za-z0-9\\])|(?<=\\)(?!\\))('
+            + r'(?>\\*)["\']?' + _KEY_NAMES
+            + r'(?>\\*)["\']?(?>\s*)(?>\\*)[:=](?>\\*)(?>\s*)(?>\\*)")'
+            + r'((?!\[REDACTED\]\\*"(?=[ \t]*(?:[}\],;:\x27\x22#]|//|[\r\n]|$)))'
+            + r'(?:\\.|[^"\\]){1,})((?>\\*)")'
         ),
         r"\1[REDACTED]\3",
     ),
     # Quoted with single-quotes: '...' (value may contain \' escapes)
     (
         re.compile(
-            r"(?i)(?:^|(?<=[^A-Za-z0-9]))("
-            + r'\\*["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\*\')'
-            + r"((?!\[REDACTED\])(?:\\.|[^'\\]){1,})(\\*')"
+            r"(?i)(?:^|(?<=[^A-Za-z0-9\\])|(?<=\\)(?!\\))("
+            + r'(?>\\*)["\']?' + _KEY_NAMES
+            + r"(?>\\*)[\"']?(?>\s*)(?>\\*)[:=](?>\\*)(?>\s*)(?>\\*)')"
+            + r"((?!\[REDACTED\]\\*'(?=[ \t]*(?:[}\],;:\x27\x22#]|//|[\r\n]|$)))"
+            + r"(?:\\.|[^'\\]){1,})((?>\\*)')"
         ),
         r"\1[REDACTED]\3",
     ),
@@ -160,8 +175,9 @@ _redact_patterns = [
         re.compile(
             r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
             + _KEY_NAMES
-            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*\\+")'
-            + r'((?!\[REDACTED\])(?:\\(?!")|[^"\\]){1,})'
+            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*(?>\\+)")'
+            + r'((?!\[REDACTED\]\\+"(?=[ \t]*(?:[}\],;:\x27\x22#]|//|[\r\n]|$)))'
+            + r'(?:\\(?!")|[^"\\]){1,})'
             + r'((?<!\\)\\+")(?=[ \t]*(?:[}\],;:\x27\x22#]|//|[\r\n]|$))'
         ),
         r"\1[REDACTED]\3",
@@ -170,8 +186,9 @@ _redact_patterns = [
         re.compile(
             r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
             + _KEY_NAMES
-            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*\\+")'
-            + r'((?!\[REDACTED\])[^\n]{1,})((?<!\\)\\+")'
+            + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*(?>\\+)")'
+            + r'((?!\[REDACTED\]\\+"(?=[ \t]*(?:[}\],;:\x27\x22#]|//|[\r\n]|$)))'
+            + r'[^\n]{1,})((?<!\\)\\+")'
         ),
         r"\1[REDACTED]\3",
     ),
@@ -180,7 +197,7 @@ _redact_patterns = [
             r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
             + _KEY_NAMES
             + r'\s*:\s*' + _SMALI_ANY_DESC + r'\s*=\s*(?<!\\)")'
-            + r'((?!\[REDACTED\])(?:\\.|[^"\\]){1,})(")'
+            + r'((?!\[REDACTED\]")(?:\\.|[^"\\]){1,})(")'
         ),
         r"\1[REDACTED]\3",
     ),

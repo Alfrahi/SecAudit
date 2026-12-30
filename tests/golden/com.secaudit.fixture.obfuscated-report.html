@@ -1310,7 +1310,7 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 String bundledSession = &quot;header.payload.signature&quot;;</code></pre>
 <p class="remex-label">Secure pattern</p>
 <pre><code>// Fresh token from the OAuth/OIDC authorization server for this session.
-String sessionToken = authServer.exchangeCodeForToken(authorizationCode);</code></pre></details>
+String session = authServer.exchangeCodeForToken(authorizationCode);</code></pre></details>
 <div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
 </div>
 </details>

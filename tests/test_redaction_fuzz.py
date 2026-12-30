@@ -566,6 +566,12 @@ class TestRedactionEdgeCases(unittest.TestCase):
             "a_b_" * 12000,
             "api_key" + "_" * 50000 + "=",
             ".field public static final " + "A_" * 20000 + ':Ljava/lang/String; = "x"',
+            # backslash runs targeting escaped-JSON and quoted assignment patterns
+            "\\" * 2000 + 'api_key=' + "\\" * 2000 + 'x',
+            'api_key' + "\\" * 2000 + ':' + "\\" * 2000 + '"x"',
+            r'\"api_key\"=' + "\\" * 2000 + r'\"secret\"',
+            r'\"api_key\": \"' + "\\" * 2000 + 'a',
+            'api_key="' + "\\" * 2000 + '"',
         ]
         for sample in inputs:
             t0 = time.monotonic()
@@ -580,6 +586,54 @@ class TestRedactionEdgeCases(unittest.TestCase):
         self.assertLess(elapsed, 5.0)
         self.assertNotIn("SECRET_CANARY_123", out)
         self.assertIn("[REDACTED]", out)
+
+    def test_camelcase_and_pascalcase_keys_redacted(self):
+        cases = [
+            ('googleApiKey = "SECRET_CAMEL_1"', "SECRET_CAMEL_1"),
+            ('GoogleApiKey = "SECRET_CAMEL_2"', "SECRET_CAMEL_2"),
+            ('{"myApiKey": "SECRET_CAMEL_3"}', "SECRET_CAMEL_3"),
+            ('{"awsSecretKey": "SECRET_CAMEL_4"}', "SECRET_CAMEL_4"),
+            ('{"dbPassword": "SECRET_CAMEL_5"}', "SECRET_CAMEL_5"),
+            ('String k = "{\\"googleApiKey\\": \\"SECRET_CAMEL_6\\"}";', "SECRET_CAMEL_6"),
+            ('<string name="awsSecretKey">SECRET_CAMEL_7</string>', "SECRET_CAMEL_7"),
+            ('foo_barApiKey = "SECRET_CAMEL_8"', "SECRET_CAMEL_8"),
+            ('mToken = "SECRET_CAMEL_9"', "SECRET_CAMEL_9"),
+            ('user2Token = "SECRET_CAMEL_10"', "SECRET_CAMEL_10"),
+        ]
+        for sample, canary in cases:
+            with self.subTest(sample=sample):
+                out = C.redact(sample)
+                self.assertIn("[REDACTED]", out)
+                self.assertNotIn(canary, out)
+                self.assertEqual(out, C.redact(out))
+
+        for safe in (
+            'secretary = "hello world"',
+            'monkey = "hello world"',
+            'myKeyword = "hello world"',
+            'publicKey = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A"',
+        ):
+            self.assertEqual(C.redact(safe), safe, safe)
+
+    def test_redacted_marker_prefix_does_not_bypass_redaction(self):
+        cases = [
+            ('API_KEY = "[REDACTED]secret123"', "secret123"),
+            ("API_KEY = '[REDACTED]secret123'", "secret123"),
+            ('API_KEY:Ljava/lang/String; = "[REDACTED]secret123"', "secret123"),
+            ('API_KEY:Ljava/lang/String; = \\"[REDACTED]secret123\\"', "secret123"),
+            ('API_KEY = "[REDACTED]\\"secret123\\""', "secret123"),
+            ('{"api_key": "[REDACTED]secret123", "other": "keep"}', "secret123"),
+        ]
+        for sample, canary in cases:
+            with self.subTest(sample=sample):
+                out = C.redact(sample)
+                self.assertIn("[REDACTED]", out)
+                self.assertNotIn(canary, out)
+                self.assertEqual(out, C.redact(out))
+
+        self.assertEqual(C.redact('API_KEY = "[REDACTED]"'), 'API_KEY = "[REDACTED]"')
+        self.assertEqual(C.redact('API_KEY = "[REDACTED]" + "hello"'), 'API_KEY = "[REDACTED]" + "hello"')
+        self.assertEqual(C.redact('API_KEY = "[REDACTED]" // comment'), 'API_KEY = "[REDACTED]" // comment')
 
 
 class TestRedactionPropertyFuzz(unittest.TestCase):
