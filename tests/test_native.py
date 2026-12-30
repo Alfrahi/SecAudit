@@ -457,7 +457,7 @@ class TestNativeElfAnalysis(unittest.TestCase):
         # A second, separate string run adds its own occurrence.
         self._write_lib(
             "arm64-v8a", "libmultimatch.so",
-            one_run + b"see http://c.example.com/x too\x00",
+            one_run + b"see http://c.example.org/x too\x00",
         )
         findings = [f for f in S.scan_native(self.lib_dir) if f.rule_id == "NATIVE-CLEARTEXT"]
         self.assertEqual(findings[0].extra["occurrences"], 3)

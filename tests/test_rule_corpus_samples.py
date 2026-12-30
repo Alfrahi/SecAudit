@@ -1,7 +1,6 @@
 """Rule corpus and metadata: positive/negative samples, parity, remediation-guidance metadata, precision analysis, and the scripts/check_rule_corpus.py enforcement tests."""
 
 import io
-import re
 import subprocess
 import sys
 import tempfile
@@ -1565,11 +1564,48 @@ class TestRuleParity(unittest.TestCase):
     """Parity tests between Java/Kotlin and smali fallback rule implementations."""
 
     @staticmethod
-    def _lookahead(pattern: str) -> str | None:
-        # Every denylist entry carries a nested host-boundary lookahead, so the
-        # extractor has to accept one level of inner groups.
-        m = re.search(r"\(\?\!((?:[^()]|\([^()]*\))*)\)", pattern)
-        return m.group(1) if m else None
+    def _is_escaped(pattern: str, idx: int) -> bool:
+        """Return True when ``pattern[idx]`` is preceded by an odd number of backslashes."""
+        slashes = 0
+        pos = idx - 1
+        while pos >= 0 and pattern[pos] == "\\":
+            slashes += 1
+            pos -= 1
+        return (slashes % 2) == 1
+
+    @classmethod
+    def _lookahead(cls, pattern: str) -> str | None:
+        # Extract the balanced body of the first negative lookahead; if the
+        # entire body is one ``(?i:...)`` group (closing only at the final
+        # char), unwrap it so the assertion compares against NET_CLEARTEXT_DENYLIST.
+        start = pattern.find("(?!")
+        if start == -1:
+            return None
+        depth = 0
+        for idx in range(start, len(pattern)):
+            ch = pattern[idx]
+            if ch == "(" and not cls._is_escaped(pattern, idx):
+                depth += 1
+            elif ch == ")" and not cls._is_escaped(pattern, idx):
+                depth -= 1
+                if depth == 0:
+                    body = pattern[start + 3:idx]
+                    if body.startswith("(?i:") and body.endswith(")"):
+                        inner_depth = 0
+                        closes_at_end = True
+                        for j in range(len(body)):
+                            bch = body[j]
+                            if bch == "(" and not cls._is_escaped(body, j):
+                                inner_depth += 1
+                            elif bch == ")" and not cls._is_escaped(body, j):
+                                inner_depth -= 1
+                                if inner_depth == 0 and j != len(body) - 1:
+                                    closes_at_end = False
+                                    break
+                        if closes_at_end:
+                            return body[4:-1]
+                    return body
+        return None
 
     def test_net_cleartext_denylists_are_byte_identical(self):
         java_rule = next(r for r in RC.RULES if r["id"] == "NET-CLEARTEXT")

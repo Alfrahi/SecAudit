@@ -1932,6 +1932,43 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
             )
             self.assertIn("CRYPTO-GCM-IV-REUSE", {f.rule_id for f in SSM.scan_smali(Path(td) / "smali")})
 
+    def test_net_cleartext_denylist_case_subdomain_and_linear_time(self):
+        import time
+
+        nc = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "NET-CLEARTEXT")
+        kt = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "KT-CLEARTEXT")
+
+        suppressed = (
+            '"http://localhost/a"',
+            '"http://Localhost/a"',
+            '"http://EXAMPLE.com/a"',
+            '"http://WWW.W3.org/ns"',
+            '"http://api.example.com/a"',
+            '"http://a.b.example.com/a"',
+        )
+        for sample in suppressed:
+            with self.subTest(suppressed=sample):
+                self.assertIsNone(nc.search(sample))
+                self.assertIsNone(kt.search(f"suspend fun f() {{ val u = {sample} }}"))
+
+        flagged = (
+            '"http://localhost.attacker.test"',
+            '"http://example.com.evil.test"',
+            '"http://localhost-example.com"',
+            '"http://api.evil-example.com"',
+            '"http://api.real-backend.test"',
+            '"http://sub.localhost/a"',
+        )
+        for sample in flagged:
+            with self.subTest(flagged=sample):
+                self.assertIsNotNone(nc.search(sample))
+                self.assertIsNotNone(kt.search(f"suspend fun f() {{ val u = {sample} }}"))
+
+        unclosed = '"http://foo.example' + ("a" * 200000)
+        t0 = time.monotonic()
+        self.assertIsNone(nc.search(unclosed))
+        self.assertLess(time.monotonic() - t0, 0.2)
+
 
 if __name__ == "__main__":
     unittest.main()

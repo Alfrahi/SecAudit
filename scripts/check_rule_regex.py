@@ -112,12 +112,13 @@ class _Node:
     sequences; leaves carry neither.
     """
 
-    __slots__ = ("kind", "qmin", "qmax", "child", "branches", "src", "start", "end")
+    __slots__ = ("kind", "qmin", "qmax", "child", "branches", "src", "start", "end", "atomic")
 
     def __init__(self, kind: str, qmin: int = 1, qmax: int | None = 1,
                  child: "_Node | None" = None,
                  branches: "list[list[_Node]] | None" = None,
-                 src: str = "", start: int = 0, end: int = 0):
+                 src: str = "", start: int = 0, end: int = 0,
+                 atomic: bool = False):
         self.kind = kind  # group | alt | lit | class | dot | anchor | look | backref
         self.qmin = qmin
         self.qmax = qmax
@@ -126,6 +127,7 @@ class _Node:
         self.src = src
         self.start = start
         self.end = end
+        self.atomic = atomic
 
     def text(self) -> str:
         """The node's original source text."""
@@ -311,7 +313,7 @@ class _Parser:
                 child = self._parse_alt()
                 self._expect(")")
                 return _Node("group", child=child, src=self.p,
-                             start=start, end=self.i)
+                             start=start, end=self.i, atomic=True)
             elif ch == ":":
                 self._take()
                 # fall through: a non-capturing group body follows
@@ -758,6 +760,157 @@ def _check_variable_width_loop(root: _Node,
     return out
 
 
+_WS_CHARS = frozenset(" \t\n\r\f\v")
+_COMPLEMENT_PAIRS = frozenset({
+    (r"\s", r"\S"), (r"\S", r"\s"),
+    (r"\d", r"\D"), (r"\D", r"\d"),
+    (r"\w", r"\W"), (r"\W", r"\w"),
+})
+
+
+def _fold_charset(chars: "frozenset[str] | None",
+                  case_insensitive: bool) -> "frozenset[str] | None":
+    """Case-fold a concrete charset when ``case_insensitive`` is True."""
+    if chars is None or not case_insensitive:
+        return chars
+    return frozenset(c.lower() for c in chars)
+
+
+def _negated_class_excluded(node: _Node,
+                            case_insensitive: bool = False) -> "frozenset[str] | None":
+    """Characters explicitly excluded by a negated class ``[^...]``, or None."""
+    src = node.text()
+    if not (src.startswith("[^") and src.endswith("]")):
+        return None
+    inner = "[" + src[2:]
+    fake = _Node("class", src=inner, start=0, end=len(inner))
+    return _fold_charset(_class_charset(fake), case_insensitive)
+
+
+def _class_pair_overlaps(left: _Node, right: _Node,
+                         case_insensitive: bool = False) -> bool:
+    """Return True when two class nodes can match a common character."""
+    if (left.text(), right.text()) in _COMPLEMENT_PAIRS:
+        return False
+    l_set = _fold_charset(_class_charset(left), case_insensitive)
+    r_set = _fold_charset(_class_charset(right), case_insensitive)
+    if l_set is not None and r_set is not None:
+        return bool(l_set & r_set)
+    # Check disjoint positive vs negated class (e.g. `[a-z]+[^a-z]*`).
+    if l_set is not None and r_set is None:
+        r_excl = _negated_class_excluded(right, case_insensitive)
+        if r_excl is not None and l_set <= r_excl:
+            return False
+    if r_set is not None and l_set is None:
+        l_excl = _negated_class_excluded(left, case_insensitive)
+        if l_excl is not None and r_set <= l_excl:
+            return False
+    return True
+
+
+def _unwrap_unbounded_class(node: _Node) -> "_Node | None":
+    """Return the underlying unbounded class node, skipping non-atomic wrappers."""
+    if node.atomic:
+        return None
+    if node.kind == "class" and node.qmax is None:
+        return node
+    if (node.kind == "group" and node.child is not None
+            and len(node.child.branches or []) == 1):
+        br = node.child.branches[0]
+        if len(br) == 1 and br[0].kind == "class":
+            inner = br[0]
+            if node.qmax is None or inner.qmax is None:
+                return inner
+    return None
+
+
+def _suffix_overlaps_prefix(prefix_cls: _Node, suf: _Node,
+                            case_insensitive: bool = False) -> bool:
+    """True when an unbounded suffix group shares characters with prefix.
+
+    Scoped to group suffixes (e.g. ``(?:[_-][A-Za-z0-9_.-]*)``) to match the
+    multi-branch prefix/alternation/suffix pattern family without flagging
+    unrelated single-class word tails in other rule tables.
+    """
+    p_set = _fold_charset(_class_charset(prefix_cls), case_insensitive)
+    if suf.kind != "group" or suf.child is None:
+        return False
+    for br in suf.child.branches or []:
+        if not br:
+            continue
+        # Inspect leading char and any unbounded class inside the branch body
+        # (so `(?:[_-][A-Za-z0-9_.-]*)` is caught while `(?:=[a-z]*)` only
+        # overlaps when `=` or `[a-z]` overlaps the prefix).
+        first = br[0]
+        if first.kind == "class" and first.qmax is None:
+            if _class_pair_overlaps(prefix_cls, first, case_insensitive):
+                return True
+            if first.qmin >= 1:
+                continue
+        f_lead = _element_leading_chars(first, False)
+        if case_insensitive and f_lead is not None:
+            f_lead = _fold_charset(f_lead, True)
+        for el in br:
+            if el.kind == "class" and el.qmax is None and _class_pair_overlaps(prefix_cls, el, case_insensitive):
+                return True
+        if suf.qmax is None and (p_set is None or f_lead is None or bool(p_set & f_lead)):
+            return True
+    return False
+
+
+def _check_quadratic_overlap(root: _Node,
+                             case_insensitive: bool = False) -> "list[tuple[str, str]]":
+    """Check 4: sibling unbounded quantifiers that can backtrack quadratically.
+
+    Flags two concrete shapes:
+    - Adjacent non-atomic unbounded character classes (including single-class
+      non-atomic groups) where a non-whitespace class is immediately followed
+      by an overlapping unbounded class (e.g. ``[A-Za-z0-9._-]{3,}[^"]*``).
+      Bare ``.*.*``, exact shorthand complements (``\\s+\\S+``, ``\\d+\\D+``,
+      ``\\w+\\W+``), and disjoint negated pairs (``[a-z]+[^a-z]*``) stay clean.
+    - A non-whitespace unbounded prefix class immediately before a keyword
+      alternation group and an unbounded suffix over the same alphabet (e.g.
+      ``[A-Za-z0-9_.-]*?(?:key|secret)(?:[_-][A-Za-z0-9_.-]*)``).
+    Atomic groups ``(?>...)`` never backtrack out into a following sibling and
+    are excluded as the left-hand side of a pair.
+    """
+    out: "list[tuple[str, str]]" = []
+    for node in _iter_nodes(root):
+        if node.kind != "alt" or node.branches is None:
+            continue
+        for branch in node.branches:
+            for i in range(len(branch) - 1):
+                cur = branch[i]
+                cur_cls = _unwrap_unbounded_class(cur)
+                if cur_cls is None:
+                    continue
+                c_set = _fold_charset(_class_charset(cur_cls), case_insensitive)
+                if c_set is not None and c_set <= _WS_CHARS:
+                    continue
+                nxt = branch[i + 1]
+                # Adjacent overlapping unbounded character classes.
+                if (nxt.kind == "class" and nxt.qmax is None
+                        and _class_pair_overlaps(cur_cls, nxt, case_insensitive)):
+                    out.append((
+                        "overlapping-unbounded-tail",
+                        f"adjacent overlapping unbounded classes "
+                        f"{cur.text()!r}{nxt.text()!r} can backtrack quadratically",
+                    ))
+                # Unbounded identifier/content prefix + alternation group + unbounded suffix.
+                if (i + 2 < len(branch)
+                        and nxt.kind == "group" and nxt.child is not None
+                        and len(nxt.child.branches or []) >= 2):
+                    suf = branch[i + 2]
+                    suf_unbounded = suf.qmax is None or _body_has_unbounded_quantifier(suf)
+                    if suf_unbounded and _suffix_overlaps_prefix(cur_cls, suf, case_insensitive):
+                        out.append((
+                            "lazy-prefix-alternation-suffix",
+                            f"unbounded prefix {cur.text()!r}, alternation group, "
+                            f"and unbounded suffix {suf.text()!r} can backtrack quadratically",
+                        ))
+    return out
+
+
 def check_pattern(pattern: str,
                   case_insensitive: bool | None = None) -> "list[tuple[str, str]]":
     """Run every check over one pattern; returns (kind, detail) findings.
@@ -779,6 +932,7 @@ def check_pattern(pattern: str,
     findings = _check_nested_unbounded(tree)
     findings += _check_ambiguous_alternation(tree, case_insensitive)
     findings += _check_variable_width_loop(tree, case_insensitive)
+    findings += _check_quadratic_overlap(tree, case_insensitive)
     return findings
 
 

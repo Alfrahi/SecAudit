@@ -30,15 +30,23 @@ NON_NETWORK_HTTP_HOSTS: tuple[str, ...] = (
 # Resource references (`@string/`, `?attr/`) intentionally keep prefix semantics.
 _HOST_BOUNDARY = r"(?!\.?[A-Za-z0-9-])"
 
+# Subdomains of trusted non-network documentation/schema hosts are accepted
+# only as dot-separated hostname labels ending at _HOST_BOUNDARY, bounded to
+# 8 labels (within DNS name limits) to avoid nested-loop backtracking.
+# Local addresses (`localhost`, `127.0.0.1`, `10.0.2.2`) intentionally omit
+# this prefix, and lookalikes like `example.com.evil.test` or
+# `api.evil-example.com` continue to fire.
+_SUBDOMAIN_PREFIX = r"(?:[A-Za-z0-9-]{1,63}\.){0,8}"
+
 NET_CLEARTEXT_DENYLIST: tuple[str, ...] = (
     r"localhost" + _HOST_BOUNDARY,
     r"127\.0\.0\.1" + _HOST_BOUNDARY,
     r"10\.0\.2\.2" + _HOST_BOUNDARY,
     r"@string/",
     r"\?attr/",
-) + tuple(h.replace(".", r"\.") + _HOST_BOUNDARY for h in NON_NETWORK_HTTP_HOSTS)
+) + tuple(_SUBDOMAIN_PREFIX + h.replace(".", r"\.") + _HOST_BOUNDARY for h in NON_NETWORK_HTTP_HOSTS)
 
-_NET_CLEARTEXT_LOOKAHEAD = f"(?!{'|'.join(NET_CLEARTEXT_DENYLIST)})"
+_NET_CLEARTEXT_LOOKAHEAD = f"(?!(?i:{'|'.join(NET_CLEARTEXT_DENYLIST)}))"
 
 # Each rule: id, title, severity, masvs, cwe, regex, glob, confidence, notes
 NETWORK_RULES = [
@@ -51,7 +59,7 @@ NETWORK_RULES = [
         cwe="CWE-319",
         glob="*.java",
         confidence="likely",
-        regex=rf'"(?:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}[A-Za-z0-9._-]{{3,}}[^"]*"',
+        regex=rf'"(?i:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}(?>[A-Za-z0-9._-]{{3,}})[^"\r\n]*"',
         note="Plain HTTP exposes traffic to interception on hostile networks.",
     ),
     dict(
