@@ -3800,8 +3800,11 @@ engine's population.
   the score never drops below 5.
 * Severity clamps (`critical >= 2` → critical ≤ 29, `critical == 1` → poor ≤ 54,
   `high >= 1` → acceptable/poor ≤ 74) are evaluated against confirmed and likely
-  findings only (`confident` bucket). A `potential` finding alone never triggers
-  a severity clamp.
+  findings only (`confident` bucket). First-party findings and third-party
+  `critical` findings enter the `confident` bucket; non-critical third-party SDK
+  findings (including `high`) still weigh into the numeric curve at
+  `scan.thirdparty_weight` without triggering severity clamps. A `potential`
+  finding alone never triggers a severity clamp.
 * A weighted score below 30 carries the rating `critical (score)` when the
   confident bucket contains no critical finding; plain `critical` is reserved
   for reports with critical findings. The qualified label describes the score,
@@ -4075,8 +4078,16 @@ versions by id rather than by line numbers that shift with every build.
   count as improvements and never trip it).
 * **`scripts/compare_runs.py CURRENT.json PREVIOUS.json [--out diff.json]
   [--fail-on-regressed] [--summary-out FILE]`** is the CI entry point
-  (exit codes `0` clean, `3` regressions, `2` unusable input).  Output is
-  deterministic for identical inputs.  The CI workflow's `differential` job
+  (exit codes `0` clean or when `--fail-on-regressed` is not passed, `3`
+  regressions with `--fail-on-regressed`, `2` unusable input).  Output is
+  deterministic for identical inputs.  Health-aware diffing (`unmeasured` vs
+  `new`/`fixed`) requires `--compact-json` snapshots: default-format JSON
+  omits top-level `coverage.stages`, so any side lacking it defaults to
+  `unknown` stage health and absences fall back to prior classification
+  (`report --compare` supplies current-side health from the work directory,
+  leaving only the previous snapshot dependent on `coverage.stages`;
+  `scripts/compare_runs.py` needs `--compact-json` on both snapshots).  The CI
+  workflow's `differential` job
   proves the tool's integrity both ways — comparing a golden report against
   itself must exit clean and produce an identical diff document, and
   comparing a golden report with one injected new finding proves
