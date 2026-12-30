@@ -943,6 +943,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                 cfg=c,
                 files=undecompiled_smali,
                 coverage=smali_cov,
+                target_sdk=target_sdk or None,
                 **_deadline_kw(dl),
             )
             # The partial-smali fallback scans into its own sink; a deadline
@@ -981,6 +982,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             include_sdk_sources=effective_sdk_scan,
             cfg=c,
             coverage=cov_markers,
+            target_sdk=target_sdk or None,
             **_deadline_kw(dl),
         )
         findings += smali_findings

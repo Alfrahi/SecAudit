@@ -9,7 +9,7 @@
 **Assessed:** 2026-01-01T00:00:00+0000
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
 
-_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._
+_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 10 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._
 
 ## Executive summary
 
@@ -25,7 +25,7 @@ _0 = critical risk, 100 = secure posture; the grade reflects unresolved findings
 - **[TLS trust manager accepts any certificate](#4-tls-trust-manager-accepts-any-certificate)** (NET-TRUST-ALL) — Critical severity, likely confidence, CVSS 9.1 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`) — `smali/com/secaudit/fixture/VulnApp$2.smali:6` — Remediation: Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.
 - **[WebView proceeds through TLS errors](#5-webview-proceeds-through-tls-errors)** (WEB-SSL-ERROR) — Critical severity, likely confidence, CVSS 9.1 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N`) — `smali/com/secaudit/fixture/VulnApp$1.smali:47` — Remediation: Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.
 
-_22 further finding(s) are itemised in §4._
+_21 further finding(s) are itemised in §4._
 
 **MASVS domain readiness:**
 
@@ -34,7 +34,7 @@ _22 further finding(s) are itemised in §4._
 | MASVS-STORAGE | 6 | Critical | 0 |
 | MASVS-NETWORK | 5 | Critical | 0 |
 | MASVS-CRYPTO | 3 | Critical | 0 |
-| MASVS-PLATFORM | 10 | High | 0 |
+| MASVS-PLATFORM | 9 | High | 0 |
 | MASVS-RESILIENCE | 2 | High | 1 |
 | MASVS-CODE | 1 | Low | 0 |
 
@@ -49,22 +49,22 @@ _Readiness is per observed domain only: a domain with no defect was not proven s
 | Critical | 5 |
 | High | 12 |
 | Medium | 7 |
-| Low | 2 |
+| Low | 1 |
 | Informational | 1 |
-| Heuristic leads (Appendix B) | 9 |
+| Heuristic leads (Appendix B) | 10 |
 
 **Risk score: 5/100** — critical — posture grade E
 
 _0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._
-_Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
+_Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit's aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._
 
 ```text
 Score: 5 (critical)
-Base: 100 - total_penalty(144.4312) -> raw_score=5
+Base: 100 - total_penalty(143.8443) -> raw_score=5
   critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
   high: count=16 total_weight=11.6500 weight=18.0 cap=50.0 penalty=49.2457
   medium: count=10 total_weight=7.3000 weight=6.0 cap=25.0 penalty=20.6643
-  low: count=2 total_weight=1.7500 weight=2.0 cap=10.0 penalty=2.9531
+  low: count=2 total_weight=1.3500 weight=2.0 cap=10.0 penalty=2.3662
 Clamp: critical >= 2 or (critical == 1 and score < 30) -> <= 29
 ```
 
@@ -97,7 +97,7 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 | MASVS-NETWORK-1 | MASVS-NETWORK | `not_run` | 1/4 (+1 gaps) | 3 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+18) |
 | MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 0/1 | 2 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+15) |
 | MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_run` | 2/5 (+1 gaps) | 0 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+10) |
-| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 3/4 | 9 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+18) |
+| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 3/4 | 8 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+18) |
 | MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_run` | 3/6 | 1 | `CHAIN-EXPORTED-INPUT-SINK`, `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS` (+22) |
 | MASVS-CODE-1 | MASVS-CODE | `partial` | 3/3 | 1 | `MANIFEST-SDK` |
 | MASVS-CODE-2 | MASVS-CODE | `not_run` | 0/1 | 0 | `CODE-ENFORCED-UPDATE`, `DYN-CODE-ENFORCED-UPDATE` |
@@ -139,7 +139,6 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `MANIFEST-ALLOWBACKUP` | Medium | 1 | 1 |
 | `MANIFEST-DEEPLINK` | Medium | 1 | 1 |
 | `MANIFEST-SDK` | Low | 1 | 1 |
-| `WEB-JS-ENABLED` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
 
 
@@ -152,7 +151,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | MASVS-CRYPTO-2 | 1 | Medium | fail | Legacy/deprecated cipher or hash |
 | MASVS-NETWORK-1 | 3 | High | fail | Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses |
 | MASVS-NETWORK-2 | 2 | Critical | fail | TLS trust manager accepts any certificate; WebView proceeds through TLS errors |
-| MASVS-PLATFORM-2 | 9 | High | fail | Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView |
+| MASVS-PLATFORM-2 | 8 | High | fail | Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView |
 | MASVS-PLATFORM-3 | 1 | Medium | fail | Deep link / App Link handler on exported component |
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
 | MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
@@ -275,7 +274,7 @@ sheet.present(checkoutSession.getClientSecret());
 - **Occurrences:** 2
 - **Evidence:** 2 occurrence(s) in smali [static call site: getSecret] (CVSS 9.8, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H`)
 **More:** `smali/com/secaudit/fixture/SecretActivity.smali:22`, `smali/com/secaudit/fixture/VulnApp.smali:15`
-  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:Ljava/lang/String; = "[REDACTED]"`
 - **CWE:** CWE-798
 - **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
 - **Remediation:** Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
@@ -698,7 +697,7 @@ HttpURLConnection conn = (HttpURLConnection) new URL(
 **More:** `smali/com/secaudit/fixture/BootReceiver.smali:26`, `smali/com/secaudit/fixture/MainActivity.smali:53`, `smali/com/secaudit/fixture/SyncService.smali:34`, `smali/com/secaudit/fixture/VulnApp$Bridge.smali:49`, `smali/com/secaudit/fixture/VulnApp.smali:17`
   - `smali/com/secaudit/fixture/MainActivity.smali:53`: `const-string v1, "[REDACTED_JWT]"`
   - `smali/com/secaudit/fixture/SyncService.smali:34`: `const-string p2, "[REDACTED_JWT]"`
-  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:Ljava/lang/String; = "[REDACTED]"`
 - **CWE:** CWE-798
 - **Description:** Hardcoded JWT found in bytecode; may grant persistent session privileges.
 - **Remediation:** Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.
@@ -1143,46 +1142,7 @@ Secure pattern:
 <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="35" />
 ```
 
-### 26. WebView JavaScript execution enabled
-
-- **ID:** WEB-JS-ENABLED
-- **Severity:** Low
-- **MASVS:** MASVS-PLATFORM-2
-- **Confidence:** likely
-- **Kind:** `weakness`
-- **Verification:** `static_observed`
-- **Evidence Quality:** `single_engine_static` — single static engine (static)
-- **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
-- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N`)
-**More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
-- **CWE:** CWE-749
-- **Description:** Only an issue when combined with remote content or bridges.
-- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.
-- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.
-```text
-const/4 v1, 0x1
-
-    .line 100
-    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
-```
-
-**Remediation example (Java):** insecure vs. secure pattern. — JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.
-
-Insecure pattern:
-```java
-// Scripting enabled for arbitrary remote content, with no compensating controls.
-webSettings.setJavaScriptEnabled(true);
-webView.loadUrl(remotePageUrl);
-```
-
-Secure pattern:
-```java
-// JavaScript stays off unless bundled first-party content truly requires it.
-webSettings.setJavaScriptEnabled(false);
-```
-
-### 27. Exported component inventory
+### 26. Exported component inventory
 
 - **ID:** MANIFEST-EXPORTED-COMPONENTS
 - **Severity:** Informational
@@ -1246,7 +1206,7 @@ SCA stage was not run; bundled library inventory not assessed.
 
 ## Appendix B — Analyst triage (unverified leads)
 
-**Count:** 9
+**Count:** 10
 
 _Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._
 
@@ -1392,15 +1352,15 @@ Process process = new ProcessBuilder("/system/bin/ping", "-c", "1", validatedHos
 - **Occurrences:** 5
 - **Evidence:** 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp] (CVSS 7.5, `CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`)
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:15`, `smali/com/secaudit/fixture/VulnApp.smali:17`, `smali/com/secaudit/fixture/VulnApp.smali:19`, `smali/com/secaudit/fixture/VulnApp.smali:450`, `smali/com/secaudit/fixture/VulnApp.smali:524`
-  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
-  - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:[REDACTED] = "Sup3rS3cretDbPwd!"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:Ljava/lang/String; = "[REDACTED]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:Ljava/lang/String; = "[REDACTED]"`
   - `smali/com/secaudit/fixture/VulnApp.smali:450`: `const-string v1, "secret" const-string v2, "Sup3rS3cretDbPwd!"`
 - **CWE:** CWE-798
 - **Description:** Hardcoded credential-shaped constant or literal found in bytecode.
 - **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.
 - **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.
 ```text
-.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"
+.field public static final API_KEY:Ljava/lang/String; = "[REDACTED]"
 ```
 
 **Remediation example (Java):** insecure vs. secure pattern. — Hardcoded credential-shaped literals are compromised the moment the APK ships; remove them from source, rotate exposed values, and fetch short-lived server-issued credentials at runtime.
@@ -1538,7 +1498,46 @@ Intent update = new Intent("com.example.SESSION").setPackage(getPackageName());
 sendBroadcast(update, "com.example.permission.INTERNAL_ONLY");
 ```
 
-### B8. No FLAG_SECURE protection on activity
+### B8. WebView JavaScript execution enabled
+
+- **ID:** WEB-JS-ENABLED
+- **Severity:** Low
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** potential
+- **Kind:** `weakness`
+- **Verification:** `static_observed`
+- **Evidence Quality:** `single_engine_static` — single static engine (static)
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, `CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N`)
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+- **CWE:** CWE-749
+- **Description:** Only an issue when combined with remote content or bridges.
+- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.
+- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.
+```text
+const/4 v1, 0x1
+
+    .line 100
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
+```
+
+**Remediation example (Java):** insecure vs. secure pattern. — JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.
+
+Insecure pattern:
+```java
+// Scripting enabled for arbitrary remote content, with no compensating controls.
+webSettings.setJavaScriptEnabled(true);
+webView.loadUrl(remotePageUrl);
+```
+
+Secure pattern:
+```java
+// JavaScript stays off unless bundled first-party content truly requires it.
+webSettings.setJavaScriptEnabled(false);
+```
+
+### B9. No FLAG_SECURE protection on activity
 
 - **ID:** MANIFEST-FLAG-SECURE
 - **Severity:** Informational
@@ -1576,7 +1575,7 @@ protected void onCreate(Bundle savedInstanceState) {
 }
 ```
 
-### B9. No certificate pinning declared
+### B10. No certificate pinning declared
 
 - **ID:** MANIFEST-NO-PINNING
 - **Severity:** Informational

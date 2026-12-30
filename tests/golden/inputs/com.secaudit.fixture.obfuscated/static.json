@@ -1666,7 +1666,7 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 17,
-          "snippet": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\"",
+          "snippet": ".field public static final AUTH_TOKEN:Ljava/lang/String; = \"[REDACTED]\"",
           "cls": "com.secaudit.fixture.VulnApp",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
@@ -1770,7 +1770,7 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 15,
-          "snippet": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\"",
+          "snippet": ".field public static final API_KEY:Ljava/lang/String; = \"[REDACTED]\"",
           "cls": "com.secaudit.fixture.VulnApp",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
@@ -2769,7 +2769,7 @@
       "title": "WebView JavaScript execution enabled",
       "severity": "low",
       "masvs": "MASVS-PLATFORM-2",
-      "confidence": "likely",
+      "confidence": "potential",
       "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:99",
       "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V",
@@ -2838,7 +2838,7 @@
           "engine": "static",
           "rule_id": "WEB-JS-ENABLED",
           "severity": "low",
-          "confidence": "likely",
+          "confidence": "potential",
           "analyzer": "static/1.0",
           "tool_version": "",
           "raw_finding_id": "",
@@ -3833,7 +3833,7 @@
       "confidence": "potential",
       "evidence": "5 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:15",
-      "snippet": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\"",
+      "snippet": ".field public static final API_KEY:Ljava/lang/String; = \"[REDACTED]\"",
       "cwe": "CWE-798",
       "source": "static",
       "finding_kind": "weakness",
@@ -3850,21 +3850,21 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 15,
-          "snippet": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\"",
+          "snippet": ".field public static final API_KEY:Ljava/lang/String; = \"[REDACTED]\"",
           "cls": "com.secaudit.fixture.VulnApp",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         },
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 17,
-          "snippet": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\"",
+          "snippet": ".field public static final AUTH_TOKEN:Ljava/lang/String; = \"[REDACTED]\"",
           "cls": "com.secaudit.fixture.VulnApp",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         },
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 19,
-          "snippet": ".field private static final DB_PASSWORD:[REDACTED] = \"Sup3rS3cretDbPwd!\"",
+          "snippet": ".field private static final DB_PASSWORD:Ljava/lang/String; = \"[REDACTED]\"",
           "cls": "com.secaudit.fixture.VulnApp",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         },
@@ -3898,7 +3898,7 @@
       "cvss": 7.5,
       "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
       "schema_version": "1.0",
-      "finding_id": "10d932d3ce6a2ccf",
+      "finding_id": "6b5660d90655e2e6",
       "canonical_rule_id": "SECRET-ASSIGN",
       "taxonomy": {
         "masvs": [
@@ -3922,7 +3922,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "05eefde376dc790681ae6fc4256373c1084b9496b69d67e91d3c1775cf2b75a1",
+      "evidence_sha256": "9c556a75b96d3987be2df307e926bf17368c2e3c8c68f09c508507195eac0ecd",
       "source_records": [
         {
           "engine": "static",
@@ -4344,12 +4344,14 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_87251d776a28123e332ea19f",
+    "key": "146a30145eba5b31_774b6b3040aa6d5ddbd58fa2",
+    "scan_config_digest": "cd39b0d82778b6cf",
+    "inv_digest": "53de42f881b24605",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.7+2026.12.1+bf62613a2de1",
+    "analyzer_version": "static/1.7+2026.12.1+4f424eaf98b4",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

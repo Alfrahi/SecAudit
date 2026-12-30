@@ -1969,6 +1969,422 @@ class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
         self.assertIsNone(nc.search(unclosed))
         self.assertLess(time.monotonic() - t0, 0.2)
 
+    def test_crypto_weak_rsa_key_binds_initialize_to_generator(self):
+        rsa = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-WEAK-RSA-KEY")
+        self.assertIsNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'SomeConfig config = new SomeConfig();\n'
+            'config.initialize(480);'
+        ))
+        self.assertIsNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'kpg.initialize(2048);'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'kpg.initialize(1024);'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'val kpg: KeyPairGenerator = KeyPairGenerator.getInstance("RSA")\n'
+            'kpg.initialize(1024)'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'this.kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'this.kpg.initialize(1024);'
+        ))
+        self.assertIsNotNone(rsa.search(
+            'val kpg: KeyPairGenerator? = KeyPairGenerator.getInstance("RSA")\n'
+            'kpg?.initialize(1024)'
+        ))
+        self.assertIsNone(rsa.search(
+            'other.kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'this.kpg.initialize(1024);'
+        ))
+        self.assertIsNone(rsa.search(
+            'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");\n'
+            'other.kpg.initialize(480);'
+        ))
+        self.assertIsNotNone(rsa.search('KeyPairGenerator.getInstance("RSA").initialize(512);'))
+        self.assertIsNotNone(rsa.search('new RSAKeyGenParameterSpec(512, RSAKeyGenParameterSpec.F4);'))
+
+    def test_crypto_low_iterations_handles_inline_salt_zero_and_underscores(self):
+        low_it = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-LOW-ITERATIONS")
+        self.assertIsNone(low_it.search('new PBEKeySpec(password, new byte[]{1,2,3,4,5,6,7,8}, 100000, 256)'))
+        self.assertIsNone(low_it.search('new PBEKeySpec(password, byteArrayOf(1,2,3,4), 10_000, 256)'))
+        self.assertIsNone(low_it.search('new PBEKeySpec(pw, Arrays.copyOfRange(src, 0, 16), 100000, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(pw, byteArrayOf(foo(1, 2), 3), 500, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(pw, a.b(c(1), d(2), e(3), f(4), g(5)), 500, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, salt, 0, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, salt, 1_000, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, new byte[]{1,2,3,4}, 500, 256)'))
+        self.assertIsNotNone(low_it.search('new PBEKeySpec(password, salt, 9_999, 256)'))
+
+    def test_crypto_insecure_prng_variable_covers_next_int_long_double(self):
+        prng = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "CRYPTO-INSECURE-PRNG")
+        for call in ("nextBytes(buf)", "nextInt(999999)", "nextLong()", "nextDouble()"):
+            with self.subTest(call=call):
+                self.assertIsNotNone(prng.search(f"Random r = new Random(); r.{call};"))
+        self.assertIsNone(prng.search("SecureRandom r = new SecureRandom(); r.nextInt(999999);"))
+
+    def test_crypto_keystore_does_not_suppress_literal_initialized_ephemeral_name(self):
+        from lib import static_scan_code as SSC
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "LitKey.java").write_text(
+                "import javax.crypto.spec.SecretKeySpec;\n"
+                "class LitKey {\n"
+                '  private static final byte[] sessionKeyField = "0123456789abcdef".getBytes();\n'
+                "  SecretKeySpec bad() {\n"
+                '    byte[] sessionKey = "0123456789abcdef".getBytes();\n'
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "  SecretKeySpec badEscaped() {\n"
+                '    byte[] sessionKey = "012345\\"6789abcdef".getBytes();\n'
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "  SecretKeySpec badTry() {\n"
+                '    byte[] sessionKey = "0123456789abcdef".getBytes();\n'
+                "    try {\n"
+                '      return new SecretKeySpec(sessionKey, "AES");\n'
+                "    } catch (Exception e) {\n"
+                "      return null;\n"
+                "    }\n"
+                "  }\n"
+                "  SecretKeySpec badField() {\n"
+                '    return new SecretKeySpec(sessionKeyField, "AES");\n'
+                "  }\n"
+                "  SecretKeySpec ok(byte[] secret) {\n"
+                '    other.sessionKey = "0123456789abcdef".getBytes();\n'
+                "    byte[] sessionKey = secret;\n"
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "LitKey.kt").write_text(
+                "import javax.crypto.spec.SecretKeySpec\n"
+                "fun badKt(): SecretKeySpec {\n"
+                '  val sessionKey = "0123456789abcdef".toByteArray()\n'
+                "  return run {\n"
+                '    SecretKeySpec(sessionKey, "AES")\n'
+                "  }\n"
+                "}\n"
+                "fun badKtTyped(): SecretKeySpec {\n"
+                '  val sessionKey: ByteArray = "0123456789abcdef".toByteArray()\n'
+                '  return SecretKeySpec(sessionKey, "AES")\n'
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "Nested.java").write_text(
+                "import javax.crypto.spec.SecretKeySpec;\n"
+                "class Outer {\n"
+                "  static class A {\n"
+                '    private static final byte[] sessionKey = "0123456789abcdef".getBytes();\n'
+                "  }\n"
+                "  static class B {\n"
+                "    SecretKeySpec ok(byte[] secret) {\n"
+                "      byte[] sessionKey = secret;\n"
+                '      return new SecretKeySpec(sessionKey, "AES");\n'
+                "    }\n"
+                "  }\n"
+                "  SecretKeySpec outerOk(byte[] secret) {\n"
+                "    byte[] sessionKey = secret;\n"
+                '    return new SecretKeySpec(sessionKey, "AES");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = [f for f in SSC.scan_code(src) if f.rule_id == "CRYPTO-KEYSTORE"]
+            locs = sorted(
+                f"{occ['file']}:{occ['line']}"
+                for f in findings
+                for occ in f.extra["locations"]
+            )
+            self.assertEqual(
+                locs,
+                [
+                    "LitKey.java:10",
+                    "LitKey.java:15",
+                    "LitKey.java:21",
+                    "LitKey.java:6",
+                    "LitKey.kt:10",
+                    "LitKey.kt:5",
+                ],
+            )
+
+    def test_store_plaintext_excludes_url_metadata_suffixes_and_catches_prefs_datastore(self):
+        from lib import static_scan_code as SSC
+
+        sp = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "STORE-PLAINTEXT")
+        for benign in (
+            'ed.putString("password_reset_url", u)',
+            'ed.putString("token_image_url", u)',
+            'ed.putString("secret_policy", p)',
+            'stringPreferencesKey("api_key_label")',
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(sp.search(benign))
+        for bad in (
+            'ed.putString("user_token", t)',
+            'ed.putString("secret_message", s)',
+            'ed.putString("password_error", e)',
+            'ed.putString("token_min", t)',
+            'ed.putString("token_url_v2", u)',
+            'new FileOutputStream(new File(dir, "password_url/actual_data"))',
+            'new FileOutputStream(new File(password_url, "actual_data"))',
+            'new FileOutputStream(new File(dir, "password.txt"), has_url)',
+            'new FileOutputStream(new File(dir, "password_url" + "/actual_data"))',
+            'val Context.dataStore by preferencesDataStore(name = "settings")',
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(sp.search(bad))
+
+        # Encrypted and commented preferencesDataStore must honor the DataStore
+        # guard in static_scan_code (_STORE_DATASTORE_MATCH_RE).
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "Prefs.kt").write_text(
+                "import com.google.crypto.tink.Aead\n"
+                'val Context.dataStore by preferencesDataStore(name = "settings")\n',
+                encoding="utf-8",
+            )
+            (src / "Commented.kt").write_text(
+                '// val Context.dataStore by preferencesDataStore(name = "settings")\n',
+                encoding="utf-8",
+            )
+            ids = [f.rule_id for f in SSC.scan_code(src)]
+            self.assertNotIn("STORE-PLAINTEXT", ids)
+            self.assertIn("STORE-ENCRYPTED-DATASTORE", ids)
+
+        # SharedPreferences keys containing "datastore" must still go through
+        # the SharedPreferences guards, not the DataStore branch.
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "PrefsSP.kt").write_text(
+                "import com.google.crypto.tink.Aead\n"
+                'ed.putString("datastore_token", tok)\n',
+                encoding="utf-8",
+            )
+            (src / "PrefsMetric.java").write_text(
+                "class PrefsMetric {\n"
+                "  void save(SharedPreferences.Editor ed) {\n"
+                '    ed.putString("datastore_token", "true");\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            sp_locs = sorted(
+                f"{occ['file']}:{occ['line']}"
+                for f in SSC.scan_code(src)
+                if f.rule_id == "STORE-PLAINTEXT"
+                for occ in f.extra["locations"]
+            )
+            self.assertEqual(sp_locs, ["PrefsSP.kt:2"])
+
+    def test_web_intent_redirect_respects_method_boundaries_and_skips_plain_loadurl(self):
+        wir = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "WEB-INTENT-REDIRECT")
+        self.assertIsNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) { return false; }\n"
+            "public void openOther() { startActivity(new Intent(this, Other.class)); }"
+        ))
+        self.assertIsNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) { v.loadUrl(u); return true; }"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) {\n"
+            "  startActivity(Intent.parseUri(u, Intent.URI_INTENT_SCHEME));\n"
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) {\n"
+            '  v.loadUrl(getIntent().getStringExtra("next"));\n'
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, String u) {\n"
+            "  String publicKey = check(u);\n"
+            '  v.loadUrl(Uri.parse(u).getQueryParameter("next"));\n'
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNotNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {\n"
+            "  v.loadUrl(String.valueOf(r.getUrl()));\n"
+            "  return true;\n"
+            "}"
+        ))
+        self.assertIsNone(wir.search(
+            "public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {\n"
+            "  v.loadUrl(u); foo(r.getUrl());\n"
+            "  return true;\n"
+            "}"
+        ))
+
+    def test_ipc_dynamic_load_and_exec_ignore_bare_imports(self):
+        dyn = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "IPC-DYNAMIC-LOAD")
+        exe = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "IPC-EXEC")
+        self.assertIsNone(dyn.search("import dalvik.system.DexClassLoader;"))
+        self.assertIsNone(dyn.search("private PathClassLoader loader;"))
+        self.assertIsNotNone(dyn.search("new DexClassLoader(dexPath, optDir, null, parent)"))
+        self.assertIsNotNone(dyn.search("InMemoryDexClassLoader(buf, parent)"))
+        self.assertIsNone(exe.search("import java.lang.ProcessBuilder;"))
+        self.assertIsNone(exe.search("private ProcessBuilder pb;"))
+        self.assertIsNotNone(exe.search('new ProcessBuilder("sh", "-c", cmd).start()'))
+        self.assertIsNotNone(exe.search('Runtime.getRuntime().exec("id")'))
+
+    def test_log_sensitive_skips_uppercase_english_prose_acronyms(self):
+        log_r = next(r["regex_c"] for r in RC.COMPILED if r["id"] == "LOG-SENSITIVE")
+        for benign in (
+            'Log.d(TAG, "PAN mode enabled");',
+            'Log.i(TAG, "PIN screen shown");',
+            'Log.w(TAG, "OTP sent successfully");',
+            'Log.d(TAG, "CVV hint displayed");',
+            'Log.d(TAG, "Invalid PIN");',
+            'Log.d(TAG, "Enter your OTP");',
+        ):
+            with self.subTest(benign=benign):
+                self.assertIsNone(log_r.search(benign))
+        for bad in (
+            'Log.d(TAG, "pan=" + pan);',
+            'Log.d(TAG, "PAN=" + pan);',
+            'Log.d(TAG, "PAN: " + pan);',
+            'Log.d(TAG, "PAN " + pan);',
+            'Log.d(TAG, "auth_token: " + tok);',
+            'Log.d(TAG, "user_pin=" + pin);',
+            'Log.d(TAG, "PAN_CODE=" + code);',
+            'Log.d(TAG, "Pin=" + pin);',
+        ):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(log_r.search(bad))
+
+    def test_pending_intent_variable_flags_emits_single_canonical_finding(self):
+        from lib import static_scan_code as SSC
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "PendingVar.java").write_text(
+                "import android.app.PendingIntent;\n"
+                "import android.content.Context;\n"
+                "import android.content.Intent;\n"
+                "class PendingVar {\n"
+                "  void mk(Context ctx, Intent i, int flags) {\n"
+                "    PendingIntent.getActivity(ctx, 0, i, flags);\n"
+                "  }\n"
+                "  void mkConst(Context ctx, Intent i) {\n"
+                "    PendingIntent.getActivity(ctx, 0, i, PendingIntent.FLAG_MUTABLE);\n"
+                "  }\n"
+                "  void mkSpaced(Context ctx, Intent i, int flags) {\n"
+                "    PendingIntent . getActivity(ctx, 0, i, flags);\n"
+                "  }\n"
+                "  void mkSemi(Context ctx, int flags) {\n"
+                '    PendingIntent.getActivity(ctx, 0, new Intent("text/plain; charset=utf-8"), flags);\n'
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            hits = [
+                (f.rule_id, occ["line"])
+                for f in SSC.scan_code(src)
+                if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE")
+                for occ in f.extra["locations"]
+            ]
+            self.assertEqual(
+                sorted(hits),
+                [
+                    ("IPC-PENDING-BUILDER", 6),
+                    ("IPC-PENDING-MUTABLE", 9),
+                    ("IPC-PENDING-MUTABLE", 12),
+                    ("IPC-PENDING-MUTABLE", 15),
+                ],
+            )
+
+    def test_smali_min_target_sdk_enforced_for_unsafe_implicit_pending_intent(self):
+        from lib import static_scan_smali as SSM
+
+        with tempfile.TemporaryDirectory() as td:
+            sm_dir = Path(td) / "smali"
+            sm_dir.mkdir()
+            (sm_dir / "Pi.smali").write_text(
+                ".class public Lcom/example/Pi;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method public mk(Landroid/content/Context;Landroid/content/Intent;)V\n"
+                "    const/high16 v0, 0x1000000\n"
+                "    invoke-static {p1, v0, p2, v0}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+                "    return-void\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            ids_33 = {f.rule_id for f in SSM.scan_smali(sm_dir, target_sdk=33)}
+            ids_34 = {f.rule_id for f in SSM.scan_smali(sm_dir, target_sdk=34)}
+            ids_none = {f.rule_id for f in SSM.scan_smali(sm_dir, target_sdk=None)}
+            self.assertNotIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_33)
+            self.assertIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_34)
+            self.assertIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_none)
+
+    def test_smali_confidence_never_exceeds_java_twin(self):
+        rank = {"potential": 1, "likely": 2, "confirmed": 3}
+        allowed_downgrades = {
+            "NET-SSLSOCKET-NO-HOSTNAME",
+            "WEB-HTTPAUTH-PROCEED",
+            "WEB-INTENT-SCHEME",
+            "CRYPTO-INSECURE-PRNG",
+            "CRYPTO-SIGNATURE-WEAK",
+            "IPC-INTENT-REDIRECT",
+            "IPC-IMPLICIT-SERVICE-INTENT",
+        }
+        java_by_id = {r["id"]: r for r in RC.RULES}
+        actual_downgrades: set[str] = set()
+        for sm in RC.SMALI_RULES:
+            j = java_by_id.get(sm["id"])
+            if j is None:
+                continue
+            sm_r = rank[sm["confidence"]]
+            j_r = rank[j["confidence"]]
+            self.assertLessEqual(
+                sm_r,
+                j_r,
+                f"Smali rule {sm['id']} ({sm['confidence']}) exceeds Java twin ({j['confidence']})",
+            )
+            if sm_r < j_r:
+                actual_downgrades.add(sm["id"])
+        self.assertEqual(actual_downgrades, allowed_downgrades)
+
+    def test_smali_code_zip_slip_requires_file_construction(self):
+        zs = next(r["regex_c"] for r in RC.SMALI_COMPILED if r["id"] == "CODE-ZIP-SLIP")
+        self.assertIsNone(zs.search(
+            "invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n"
+            "check-cast v1, Ljava/io/File;\n"
+        ))
+        self.assertIsNotNone(zs.search(
+            "invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n"
+            "new-instance v1, Ljava/io/File;\n"
+            "invoke-direct {v1, p2, v0}, Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V\n"
+        ))
+
+    def test_smali_store_plaintext_matches_java_key_class_and_exclusions(self):
+        sp = next(r["regex_c"] for r in RC.SMALI_COMPILED if r["id"] == "STORE-PLAINTEXT")
+        for key in ("user_token", "user_pin", "session_token", "otp", "cvv", "credit_card", "account_id", "secret"):
+            with self.subTest(bad=key):
+                smali = (
+                    f'    const-string v0, "{key}"\n'
+                    "    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"
+                )
+                self.assertIsNotNone(sp.search(smali))
+        for key in ("token_count", "is_token", "password_reset_url", "api_key_enabled", "ssn_last4"):
+            with self.subTest(benign=key):
+                smali = (
+                    f'    const-string v0, "{key}"\n'
+                    "    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;"
+                )
+                self.assertIsNone(sp.search(smali))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -166,9 +166,9 @@ def _index_findings_by_rule(
     return defects, positives, suppressed
 
 
-# Code rules gated to a minimum target SDK (``scan_code`` skips them as
-# inapplicable when the app's ``targetSdkVersion`` is lower); the smali
-# scanner applies no such gate.
+# Code rules gated to a minimum target SDK (both ``scan_code`` and
+# ``scan_smali`` skip them as inapplicable when the app's ``targetSdkVersion``
+# is lower).
 MIN_TARGET_SDK_BY_RULE = {
     r["id"]: int(r.get("min_target_sdk") or 0) for r in RC.RULES
 }
@@ -409,11 +409,9 @@ def evaluate_coverage(
     # Mach-O) did not run, so a weakness whose every evidence rule was forced
     # must not be credited as automated coverage — the §1.2
     # weaknesses_automated ratio would otherwise be inflated.  The same holds
-    # for rules scan_code skipped as inapplicable (min_target_sdk above the
-    # app's targetSdkVersion) whenever the Java/Kotlin scanner was the
-    # executor (jadx / jadx+smali): skipped-as-inapplicable is not evidence of
-    # coverage.  The pure smali scanner applies no target-SDK gate, so a gated
-    # rule with a smali implementation genuinely ran there and stays credited.
+    # for rules skipped as inapplicable (min_target_sdk above the app's
+    # targetSdkVersion) in both jadx and smali modes: skipped-as-inapplicable
+    # is not evidence of coverage.
     # Known conservatism: an inapplicable rule's *status* is not remodelled
     # (jadx mode keeps the pre-existing tested_no_finding, smali mode its
     # forced partial) — only the automated-coverage credit is withheld.
@@ -421,8 +419,7 @@ def evaluate_coverage(
         rid: stage_states.get(rule_stage(rid)) in ("ok", "partial")
         and rid not in partial_rules
         and not (
-            code_engine != "smali"
-            and bool(target_sdk)
+            bool(target_sdk)
             and MIN_TARGET_SDK_BY_RULE.get(rid, 0) > target_sdk
         )
         for rid in rule_tax

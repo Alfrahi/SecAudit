@@ -545,7 +545,7 @@ li { overflow-wrap: anywhere; }
 <strong>Toolkit:</strong> 2026.12.1<br>
 <strong>Assessed:</strong> 2026-01-01T00:00:00+0000<br>
 <strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
-<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
+<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 10 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="executive-summary">Executive summary</h2>
 <p><strong>Risk posture:</strong> risk score 5/100 — critical (posture grade E). Highest CVSS base score among the reported findings: 9.8 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H</code>).</p>
 <p>_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._</p>
@@ -557,7 +557,7 @@ li { overflow-wrap: anywhere; }
 <li><strong><a href="#4-tls-trust-manager-accepts-any-certificate">TLS trust manager accepts any certificate</a></strong> (NET-TRUST-ALL) — Critical severity, likely confidence, CVSS 9.1 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>) — <code>smali/com/secaudit/fixture/VulnApp$2.smali:6</code> — Remediation: Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
 <li><strong><a href="#5-webview-proceeds-through-tls-errors">WebView proceeds through TLS errors</a></strong> (WEB-SSL-ERROR) — Critical severity, likely confidence, CVSS 9.1 (<code>CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N</code>) — <code>smali/com/secaudit/fixture/VulnApp$1.smali:47</code> — Remediation: Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.</li>
 </ul>
-<p>_22 further finding(s) are itemised in §4._</p>
+<p>_21 further finding(s) are itemised in §4._</p>
 <p><strong>MASVS domain readiness:</strong></p>
 <div class="table-wrap">
 <table>
@@ -565,7 +565,7 @@ li { overflow-wrap: anywhere; }
 <tr><td>MASVS-STORAGE</td><td>6</td><td>Critical</td><td>0</td></tr>
 <tr><td>MASVS-NETWORK</td><td>5</td><td>Critical</td><td>0</td></tr>
 <tr><td>MASVS-CRYPTO</td><td>3</td><td>Critical</td><td>0</td></tr>
-<tr><td>MASVS-PLATFORM</td><td>10</td><td>High</td><td>0</td></tr>
+<tr><td>MASVS-PLATFORM</td><td>9</td><td>High</td><td>0</td></tr>
 <tr><td>MASVS-RESILIENCE</td><td>2</td><td>High</td><td>1</td></tr>
 <tr><td>MASVS-CODE</td><td>1</td><td>Low</td><td>0</td></tr>
 </table>
@@ -575,8 +575,8 @@ li { overflow-wrap: anywhere; }
 <section class="visual-summary" aria-label="Visual security summary">
 <div class="visual-summary-grid">
 <div class="visual-chart-box"><svg viewBox="0 0 120 76" width="160" height="100" role="img" aria-label="Risk score 5 out of 100 (critical)"><title>Risk score 5 out of 100 (critical)</title><path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#d0d7de" stroke-width="10" stroke-linecap="round"/><path d="M 18 62 A 42 42 0 0 1 102 62" fill="none" stroke="#b60205" stroke-width="10" stroke-linecap="round" stroke-dasharray="6.60 125.35"/><text x="60" y="54" text-anchor="middle" font-size="22" font-weight="700" fill="currentColor">5</text><text x="60" y="69" text-anchor="middle" font-size="8.5" fill="currentColor">/ 100</text></svg><div class="visual-legend"><span>critical</span></div></div>
-<div class="visual-chart-box"><svg viewBox="0 0 240 20" width="240" height="20" role="img" aria-label="Severity distribution: 27 finding(s)"><title>Severity distribution: 27 finding(s)</title><g><rect x="0.00" y="0" width="44.44" height="18" fill="#b60205"><title>Critical: 5</title></rect><rect x="44.44" y="0" width="106.67" height="18" fill="#d93f0b"><title>High: 12</title></rect><rect x="151.11" y="0" width="62.22" height="18" fill="#dbab09"><title>Medium: 7</title></rect><rect x="213.33" y="0" width="17.78" height="18" fill="#0e8a16"><title>Low: 2</title></rect><rect x="231.11" y="0" width="8.89" height="18" fill="#6a737d"><title>Info: 1</title></rect></g></svg><div class="visual-legend"><span class="visual-legend-item"><span class="visual-swatch" style="background:#b60205"></span>Critical (5)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#d93f0b"></span>High (12)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#dbab09"></span>Medium (7)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#0e8a16"></span>Low (2)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#6a737d"></span>Info (1)</span></div></div>
-<div class="visual-chart-box"><svg viewBox="0 0 250 102" width="250" height="102" role="img" aria-label="MASVS domain breakdown (6 domain(s))"><title>MASVS domain breakdown (6 domain(s))</title><text x="0" y="12" font-size="9" fill="currentColor">MASVS-PLATFORM</text><rect x="118" y="4" width="110.00" height="10" rx="2" fill="#0969da"><title>MASVS-PLATFORM: 10</title></rect><text x="232.00" y="12" font-size="9" fill="currentColor">10</text><text x="0" y="28" font-size="9" fill="currentColor">MASVS-STORAGE</text><rect x="118" y="20" width="66.00" height="10" rx="2" fill="#0969da"><title>MASVS-STORAGE: 6</title></rect><text x="188.00" y="28" font-size="9" fill="currentColor">6</text><text x="0" y="44" font-size="9" fill="currentColor">MASVS-NETWORK</text><rect x="118" y="36" width="55.00" height="10" rx="2" fill="#0969da"><title>MASVS-NETWORK: 5</title></rect><text x="177.00" y="44" font-size="9" fill="currentColor">5</text><text x="0" y="60" font-size="9" fill="currentColor">MASVS-CRYPTO</text><rect x="118" y="52" width="33.00" height="10" rx="2" fill="#0969da"><title>MASVS-CRYPTO: 3</title></rect><text x="155.00" y="60" font-size="9" fill="currentColor">3</text><text x="0" y="76" font-size="9" fill="currentColor">MASVS-RESILIENCE</text><rect x="118" y="68" width="22.00" height="10" rx="2" fill="#0969da"><title>MASVS-RESILIENCE: 2</title></rect><text x="144.00" y="76" font-size="9" fill="currentColor">2</text><text x="0" y="92" font-size="9" fill="currentColor">MASVS-CODE</text><rect x="118" y="84" width="11.00" height="10" rx="2" fill="#0969da"><title>MASVS-CODE: 1</title></rect><text x="133.00" y="92" font-size="9" fill="currentColor">1</text></svg></div>
+<div class="visual-chart-box"><svg viewBox="0 0 240 20" width="240" height="20" role="img" aria-label="Severity distribution: 26 finding(s)"><title>Severity distribution: 26 finding(s)</title><g><rect x="0.00" y="0" width="46.15" height="18" fill="#b60205"><title>Critical: 5</title></rect><rect x="46.15" y="0" width="110.77" height="18" fill="#d93f0b"><title>High: 12</title></rect><rect x="156.92" y="0" width="64.62" height="18" fill="#dbab09"><title>Medium: 7</title></rect><rect x="221.54" y="0" width="9.23" height="18" fill="#0e8a16"><title>Low: 1</title></rect><rect x="230.77" y="0" width="9.23" height="18" fill="#6a737d"><title>Info: 1</title></rect></g></svg><div class="visual-legend"><span class="visual-legend-item"><span class="visual-swatch" style="background:#b60205"></span>Critical (5)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#d93f0b"></span>High (12)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#dbab09"></span>Medium (7)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#0e8a16"></span>Low (1)</span><span class="visual-legend-item"><span class="visual-swatch" style="background:#6a737d"></span>Info (1)</span></div></div>
+<div class="visual-chart-box"><svg viewBox="0 0 250 102" width="250" height="102" role="img" aria-label="MASVS domain breakdown (6 domain(s))"><title>MASVS domain breakdown (6 domain(s))</title><text x="0" y="12" font-size="9" fill="currentColor">MASVS-PLATFORM</text><rect x="118" y="4" width="110.00" height="10" rx="2" fill="#0969da"><title>MASVS-PLATFORM: 9</title></rect><text x="232.00" y="12" font-size="9" fill="currentColor">9</text><text x="0" y="28" font-size="9" fill="currentColor">MASVS-STORAGE</text><rect x="118" y="20" width="73.33" height="10" rx="2" fill="#0969da"><title>MASVS-STORAGE: 6</title></rect><text x="195.33" y="28" font-size="9" fill="currentColor">6</text><text x="0" y="44" font-size="9" fill="currentColor">MASVS-NETWORK</text><rect x="118" y="36" width="61.11" height="10" rx="2" fill="#0969da"><title>MASVS-NETWORK: 5</title></rect><text x="183.11" y="44" font-size="9" fill="currentColor">5</text><text x="0" y="60" font-size="9" fill="currentColor">MASVS-CRYPTO</text><rect x="118" y="52" width="36.67" height="10" rx="2" fill="#0969da"><title>MASVS-CRYPTO: 3</title></rect><text x="158.67" y="60" font-size="9" fill="currentColor">3</text><text x="0" y="76" font-size="9" fill="currentColor">MASVS-RESILIENCE</text><rect x="118" y="68" width="24.44" height="10" rx="2" fill="#0969da"><title>MASVS-RESILIENCE: 2</title></rect><text x="146.44" y="76" font-size="9" fill="currentColor">2</text><text x="0" y="92" font-size="9" fill="currentColor">MASVS-CODE</text><rect x="118" y="84" width="12.22" height="10" rx="2" fill="#0969da"><title>MASVS-CODE: 1</title></rect><text x="134.22" y="92" font-size="9" fill="currentColor">1</text></svg></div>
 </div></section>
 <h2 id="1-summary">1. Summary</h2>
 <div class="table-wrap">
@@ -585,19 +585,19 @@ li { overflow-wrap: anywhere; }
 <tr><td>Critical</td><td>5</td></tr>
 <tr><td>High</td><td>12</td></tr>
 <tr><td>Medium</td><td>7</td></tr>
-<tr><td>Low</td><td>2</td></tr>
+<tr><td>Low</td><td>1</td></tr>
 <tr><td>Informational</td><td>1</td></tr>
-<tr><td>Heuristic leads (Appendix B)</td><td>9</td></tr>
+<tr><td>Heuristic leads (Appendix B)</td><td>10</td></tr>
 </table>
 </div>
 <p><strong>Risk score: 5/100</strong> — critical — posture grade E</p>
-<p>_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._ _Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
+<p>_0 = critical risk, 100 = secure posture; the grade reflects unresolved findings._ _Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 33 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score. This 0–100 rating is SecAudit&#x27;s aggregate summary score (distinct from per-finding CVSS 3.1/4.0 base scores)._</p>
 <pre><code>Score: 5 (critical)
-Base: 100 - total_penalty(144.4312) -&gt; raw_score=5
+Base: 100 - total_penalty(143.8443) -&gt; raw_score=5
   critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
   high: count=16 total_weight=11.6500 weight=18.0 cap=50.0 penalty=49.2457
   medium: count=10 total_weight=7.3000 weight=6.0 cap=25.0 penalty=20.6643
-  low: count=2 total_weight=1.7500 weight=2.0 cap=10.0 penalty=2.9531
+  low: count=2 total_weight=1.3500 weight=2.0 cap=10.0 penalty=2.3662
 Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</code></pre>
 <h3 id="1-1-stage-coverage">1.1 Stage coverage</h3>
 <div class="table-wrap">
@@ -626,7 +626,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td><code>not_run</code></td><td>1/4 (+1 gaps)</td><td>3</td><td><code>DYN-NET-CLEARTEXT</code>, <code>DYN-NET-OBS</code>, <code>DYN-WEB-OBS</code> (+18)</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td><code>not_run</code></td><td>0/1</td><td>2</td><td><code>DYN-SSL-CUSTOM-TM</code>, <code>DYN-SSL-OBS</code>, <code>DYN-SSL-PINNING-ACTIVE</code> (+15)</td></tr>
 <tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>2/5 (+1 gaps)</td><td>0</td><td><code>CHAIN-EXPORTED-PROVIDER-TRAVERSAL</code>, <code>DYN-CONTENT-RESOLVER</code>, <code>DYN-EXEC</code> (+10)</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>3/4</td><td>9</td><td><code>DYN-WEB-INTENT-REDIRECT</code>, <code>DYN-WEBVIEW</code>, <code>DYN-WEBVIEW-BRIDGE</code> (+18)</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>3/4</td><td>8</td><td><code>DYN-WEB-INTENT-REDIRECT</code>, <code>DYN-WEBVIEW</code>, <code>DYN-WEBVIEW-BRIDGE</code> (+18)</td></tr>
 <tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>3/6</td><td>1</td><td><code>CHAIN-EXPORTED-INPUT-SINK</code>, <code>CHAIN-PENDINGINTENT-HIJACK</code>, <code>DYN-IPC-EXTRAS</code> (+22)</td></tr>
 <tr><td>MASVS-CODE-1</td><td>MASVS-CODE</td><td><code>partial</code></td><td>3/3</td><td>1</td><td><code>MANIFEST-SDK</code></td></tr>
 <tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>0/1</td><td>0</td><td><code>CODE-ENFORCED-UPDATE</code>, <code>DYN-CODE-ENFORCED-UPDATE</code></td></tr>
@@ -668,7 +668,6 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>MANIFEST-ALLOWBACKUP</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-DEEPLINK</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-SDK</code></td><td>Low</td><td>1</td><td>1</td></tr>
-<tr><td><code>WEB-JS-ENABLED</code></td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
 </div>
@@ -681,7 +680,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-CRYPTO-2</td><td>1</td><td>Medium</td><td>fail</td><td>Legacy/deprecated cipher or hash</td></tr>
 <tr><td>MASVS-NETWORK-1</td><td>3</td><td>High</td><td>fail</td><td>Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>2</td><td>Critical</td><td>fail</td><td>TLS trust manager accepts any certificate; WebView proceeds through TLS errors</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>9</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>8</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView</td></tr>
 <tr><td>MASVS-PLATFORM-3</td><td>1</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>1</td><td>High</td><td>fail</td><td>Application declares android:debuggable=true</td></tr>
 <tr><td>MASVS-RESILIENCE-2</td><td>1</td><td>High</td><td>fail</td><td>Dynamic code loading (DexClassLoader)</td></tr>
@@ -857,7 +856,7 @@ sheet.present(checkoutSession.getClientSecret());</code></pre></details>
 </ul>
 <details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/SecretActivity.smali:22</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
 </ul></details>
 <details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 41 chars)</summary><pre><code>const-string v0, &quot;sk_live_9f2a[REDACTED]&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
@@ -1298,7 +1297,7 @@ Class&lt;?&gt; plugin = com.example.Plugin.class;</code></pre></details>
 <ul>
 <li><code>smali/com/secaudit/fixture/MainActivity.smali:53</code>: <code>const-string v1, &quot;[REDACTED_JWT]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/SyncService.smali:34</code>: <code>const-string p2, &quot;[REDACTED_JWT]&quot;</code></li>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
 </ul></details>
 <details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 33 chars)</summary><pre><code>const-string v0, &quot;[REDACTED_JWT]&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
@@ -1756,48 +1755,9 @@ prefs.edit().putString(KEY_SESSION_STATE,
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="11383258bc7d1704" data-severity="low" data-confidence="likely" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="WEB-JS-ENABLED 26. WebView JavaScript execution enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
+<article class="finding-card" data-triage-id="6090295a7c0f43c0" data-severity="informational" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-COMPONENTS 26. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="26-webview-javascript-execution-enabled">26. WebView JavaScript execution enabled</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-JS-ENABLED</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
-<div class="finding-content">
-<ul>
-<li><strong>ID:</strong> WEB-JS-ENABLED</li>
-<li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> <span class="badge conf-likely">likely</span></li>
-<li><strong>Kind:</strong> <code>weakness</code></li>
-<li><strong>Verification:</strong> <code>static_observed</code></li>
-<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N</code>)</li>
-<li><strong>CWE:</strong> CWE-749</li>
-<li><strong>Description:</strong> Only an issue when combined with remote content or bridges.</li>
-</ul>
-<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (4 lines, 114 chars)</summary><pre><code>const/4 v1, 0x1
-
-    .line 100
-    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V</code></pre></details>
-<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
-<li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
-<li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
-</ul></details>
-<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.</p>
-<p class="remex-label">Insecure pattern</p>
-<pre><code>// Scripting enabled for arbitrary remote content, with no compensating controls.
-webSettings.setJavaScriptEnabled(true);
-webView.loadUrl(remotePageUrl);</code></pre>
-<p class="remex-label">Secure pattern</p>
-<pre><code>// JavaScript stays off unless bundled first-party content truly requires it.
-webSettings.setJavaScriptEnabled(false);</code></pre></details>
-<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
-</div>
-</details>
-</article>
-<article class="finding-card" data-triage-id="6090295a7c0f43c0" data-severity="informational" data-confidence="confirmed" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="MANIFEST-EXPORTED-COMPONENTS 27. Exported component inventory AndroidManifest.xml CWE-926 MASVS-PLATFORM-2">
-<details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="27-exported-component-inventory">27. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">observation</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><span class="badge expl-not_applicable">not_applicable</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="26-exported-component-inventory">26. Exported component inventory</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-confirmed">confirmed</span><span class="badge badge-neutral">observation</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><span class="badge expl-not_applicable">not_applicable</span><code class="pill-id">MANIFEST-EXPORTED-COMPONENTS</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
@@ -1851,7 +1811,7 @@ webSettings.setJavaScriptEnabled(false);</code></pre></details>
 <h2 id="software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</h2>
 <p>SCA stage was not run; bundled library inventory not assessed.</p>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
-<p><strong>Count:</strong> 9</p>
+<p><strong>Count:</strong> 10</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
 <article class="finding-card" data-triage-id="c70e185ea5256c24" data-severity="high" data-confidence="potential" data-masvs="MASVS-CRYPTO" data-verification="static_observed" data-search="CRYPTO-KEYSTORE B1. Key material stored outside Android Keystore smali/com/secaudit/fixture/VulnApp.smali:155 CWE-922 MASVS-CRYPTO-1  smali/com/secaudit/fixture/VulnApp.smali:155 ,  smali/com/secaudit/fixture/VulnApp.smali:212 ,  smali/com/secaudit/fixture/VulnApp.smali:269 ">
 <details class="finding-disclosure" open>
@@ -2006,11 +1966,11 @@ Process process = new ProcessBuilder(&quot;/system/bin/ping&quot;, &quot;-c&quot
 </ul>
 <details class="finding-details evidence-details"><summary>Additional locations (3)</summary><p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:19</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:450</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:19</code>: <code>.field private static final DB_PASSWORD:[REDACTED] = &quot;Sup3rS3cretDbPwd!&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:19</code>: <code>.field private static final DB_PASSWORD:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:450</code>: <code>const-string v1, &quot;secret&quot; const-string v2, &quot;Sup3rS3cretDbPwd!&quot;</code></li>
 </ul></details>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 72 chars)</summary><pre><code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></pre></details>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 68 chars)</summary><pre><code>.field public static final API_KEY:Ljava/lang/String; = &quot;[REDACTED]&quot;</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
@@ -2151,9 +2111,48 @@ sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="8a067567764c2362" data-severity="informational" data-confidence="potential" data-masvs="MASVS-PRIVACY" data-verification="static_observed" data-search="MANIFEST-FLAG-SECURE B8. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
+<article class="finding-card" data-triage-id="c3e04a4c1b17a460" data-severity="low" data-confidence="potential" data-masvs="MASVS-PLATFORM" data-verification="static_observed" data-search="WEB-JS-ENABLED B8. WebView JavaScript execution enabled smali/com/secaudit/fixture/VulnApp.smali:99 CWE-749 MASVS-PLATFORM-2  smali/com/secaudit/fixture/VulnApp.smali:99 ">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b8-no-flag-secure-protection-on-activity">B8. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-FLAG-SECURE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b8-webview-javascript-execution-enabled">B8. WebView JavaScript execution enabled</h3><span class="finding-meta-pills"><span class="badge sev-low">Low</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">WEB-JS-ENABLED</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<div class="finding-content">
+<ul>
+<li><strong>ID:</strong> WEB-JS-ENABLED</li>
+<li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> <span class="badge conf-potential">potential</span></li>
+<li><strong>Kind:</strong> <code>weakness</code></li>
+<li><strong>Verification:</strong> <code>static_observed</code></li>
+<li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) in smali [static call site: configureWebView] (CVSS 3.1, <code>CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N</code>)</li>
+<li><strong>CWE:</strong> CWE-749</li>
+<li><strong>Description:</strong> Only an issue when combined with remote content or bridges.</li>
+</ul>
+<p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:99</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (4 lines, 114 chars)</summary><pre><code>const/4 v1, 0x1
+
+    .line 100
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;-&gt;setJavaScriptEnabled(Z)V</code></pre></details>
+<details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
+<li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
+<li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
+</ul></details>
+<details class="finding-details remediation-examples"><summary>Remediation example (Java)</summary><p class="remex-note">JavaScript is only a risk when combined with remote content or bridges; disable it by default, and when required restrict file access, avoid bridges, and validate every navigation.</p>
+<p class="remex-label">Insecure pattern</p>
+<pre><code>// Scripting enabled for arbitrary remote content, with no compensating controls.
+webSettings.setJavaScriptEnabled(true);
+webView.loadUrl(remotePageUrl);</code></pre>
+<p class="remex-label">Secure pattern</p>
+<pre><code>// JavaScript stays off unless bundled first-party content truly requires it.
+webSettings.setJavaScriptEnabled(false);</code></pre></details>
+<div class="triage-controls js-only"><label class="triage-field">Disposition <select class="triage-disposition" aria-label="Triage disposition"><option value="">—</option><option value="reviewed">Reviewed</option><option value="fixed">Fixed</option><option value="false_positive">False positive</option><option value="risk_accepted">Risk accepted</option></select></label><input type="text" class="triage-note" placeholder="Triage note" maxlength="500" autocomplete="off" aria-label="Triage note"><button type="button" class="triage-save ctrl-btn">Save triage</button></div>
+</div>
+</details>
+</article>
+<article class="finding-card" data-triage-id="8a067567764c2362" data-severity="informational" data-confidence="potential" data-masvs="MASVS-PRIVACY" data-verification="static_observed" data-search="MANIFEST-FLAG-SECURE B9. No FLAG_SECURE protection on activity CWE-200 MASVS-PRIVACY-1">
+<details class="finding-disclosure" open>
+<summary class="finding-summary"><h3 id="b9-no-flag-secure-protection-on-activity">B9. No FLAG_SECURE protection on activity</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-FLAG-SECURE</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
@@ -2191,9 +2190,9 @@ sendBroadcast(update, &quot;com.example.permission.INTERNAL_ONLY&quot;);</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="419b554ca2812dca" data-severity="informational" data-confidence="potential" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="MANIFEST-NO-PINNING B9. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
+<article class="finding-card" data-triage-id="419b554ca2812dca" data-severity="informational" data-confidence="potential" data-masvs="MASVS-NETWORK" data-verification="static_observed" data-search="MANIFEST-NO-PINNING B10. No certificate pinning declared CWE-295 MASVS-NETWORK-2">
 <details class="finding-disclosure" open>
-<summary class="finding-summary"><h3 id="b9-no-certificate-pinning-declared">B9. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-NO-PINNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
+<summary class="finding-summary"><h3 id="b10-no-certificate-pinning-declared">B10. No certificate pinning declared</h3><span class="finding-meta-pills"><span class="badge sev-informational">Informational</span><span class="badge conf-potential">potential</span><span class="badge badge-neutral">configuration_issue</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">MANIFEST-NO-PINNING</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
 <ul>
 <li><strong>ID:</strong> MANIFEST-NO-PINNING</li>

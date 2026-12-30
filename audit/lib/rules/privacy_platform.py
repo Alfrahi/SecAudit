@@ -17,7 +17,14 @@ PRIVACY_PLATFORM_RULES: list[dict[str, Any]] = [
         cwe="CWE-532",
         glob="*.java",
         confidence="potential",
-        regex=r'(?i)Log\s*\.\s*[vdiwe]\s*\([^)]*"(?:[^"]*(?:(?<![a-zA-Z])|(?<=[a-z])(?=(?-i:[A-Z])))(?:api[_-]?key|apikey|secret[_-]?key|token|password|passwd|pwd|secret|pin|otp|cvv|pan|authorization|bearer)(?!(?-i:[a-z]))(?!(?-i:[A-Z]+(?:[^A-Za-z]|$)))[^"]*)"',
+        regex=(
+            r'(?i)Log\s*\.\s*[vdiwe]\s*\([^)]*"(?:[^"]*'
+            r'(?:(?<![a-zA-Z])|(?<=[a-z])(?=(?-i:[A-Z])))'
+            r'(?:(?:api[_-]?key|apikey|secret[_-]?key|token|password|passwd|secret|authorization|bearer)'
+            r'|(?-i:(?:PIN|OTP|CVV|PAN|PWD)(?=\s*(?:[:=$]|"\s*\+)|[_-]))'
+            r'|(?!(?-i:(?:PIN|OTP|CVV|PAN|PWD)\b))(?:pin|otp|cvv|pan|pwd))'
+            r'(?!(?-i:[a-z]))(?!(?-i:[A-Z]+(?:[^A-Za-z]|$)))[^"]*)"'
+        ),
         note="Logcat is readable by any app with READ_LOGS on older platforms.",
     ),
     dict(

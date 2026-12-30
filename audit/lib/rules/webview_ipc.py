@@ -106,7 +106,7 @@ WEBVIEW_IPC_RULES: list[dict[str, Any]] = [
         cwe="CWE-78",
         glob="*.java",
         confidence="potential",
-        regex=r'Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec|ProcessBuilder',
+        regex=r'Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec\s*\(|\bProcessBuilder\s*\(',
         note="Native execution widens impact of any code-exec flaw.",
     ),
     dict(
@@ -134,7 +134,7 @@ WEBVIEW_IPC_RULES: list[dict[str, Any]] = [
         cwe="CWE-470",
         glob="*.java",
         confidence="likely",
-        regex=r'(?:DexClassLoader|PathClassLoader|InMemoryDexClassLoader)',
+        regex=r'\b(?:DexClassLoader|PathClassLoader|InMemoryDexClassLoader)\s*\(',
         note="Runtime-loaded code cannot be statically audited and is a common hiding place.",
     ),
     dict(
@@ -305,7 +305,12 @@ WEBVIEW_IPC_RULES: list[dict[str, Any]] = [
         cwe="CWE-926",
         glob="*.java",
         confidence="potential",
-        regex=r'shouldOverrideUrlLoading\s*\([^)]*\)[\s\S]{0,400}?(?:startActivity|parseUri|loadUrl)\s*\(',
+        regex=(
+            r'shouldOverrideUrlLoading\s*\([^)]{0,200}\)'
+            r'(?:(?!@Override|\b(?:p(?:ublic|r(?:ivate|otected))|fun|class)\b)[\s\S]){0,400}?'
+            r'(?:(?:startActivity(?:ForResult)?|parseUri)\s*\('
+            r'|loadUrl\s*\(\s*(?:[^();]{0,120}\(){0,3}[^();]{0,120}(?:\([^()]{0,120}\)[^();]{0,120}){0,3}(?:getIntent|getStringExtra|getQueryParameter|getUrl)\s*\()'
+        ),
         note="shouldOverrideUrlLoading implementations launching external intents or loading unvalidated URLs allow attackers to trigger arbitrary activities or bypass origin restrictions.",
     ),
     dict(

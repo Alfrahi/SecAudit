@@ -92,8 +92,8 @@ CRYPTO_RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'(?i)(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long)\s*\('
-            r'|(?:Random|val|var)\s+([A-Za-z0-9_]+)\s*=\s*(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*nextBytes\s*\('
+            r'(?i)(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long|Double)\s*\('
+            r'|(?:Random|val|var)\s+([A-Za-z0-9_]+)\s*=\s*(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*next(?:Bytes|Int|Long|Double)\s*\('
             r'|\b[A-Za-z0-9_]*(?:token|secret|session|nonce)[A-Za-z0-9_]*\b[^\n;/]*?Math\s*\.\s*random\s*\(\s*\)'
             r'|Math\s*\.\s*random\s*\(\s*\)[^\n;/]*?\b[A-Za-z0-9_]*(?:token|secret|session|nonce)[A-Za-z0-9_]*\b'
         ),
@@ -107,7 +107,7 @@ CRYPTO_RULES = [
         cwe="CWE-916",
         glob="*.java",
         confidence="likely",
-        regex=r'new\s+PBEKeySpec\s*\(\s*[^,]+,\s*[^,]+,\s*(?:[1-9][0-9]{0,3})\s*,',
+        regex=r'new\s+PBEKeySpec\s*\(\s*[^,]+,(?>\s*)(?>new\s+byte\s*\[\s*\]\s*\{[^}]*\}|[A-Za-z_][A-Za-z0-9_.]*\s*\([^()]{0,120}(?:\([^()]{0,120}\)[^()]{0,120}){0,8}\)|[^,]+)\s*,\s*(?:0+|[1-9](?:_?[0-9]){0,3})\s*,',
         note="PBKDF2 iteration count below 10,000 is vulnerable to GPU-accelerated brute-force attacks.",
     ),
     # ---------------- Crypto padding & TLS authentication ----------------
@@ -224,7 +224,8 @@ CRYPTO_RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'KeyPairGenerator\s*\.\s*getInstance\s*\(\s*"RSA"[^)]*\)[\s\S]{0,400}?\.initialize\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
+            r'KeyPairGenerator\s*\.\s*getInstance\s*\(\s*"RSA"[^)]*\)\s*\.\s*initialize\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
+            r'|(?:(?<!\.)|(?<=\bthis\.))\b([A-Za-z_][A-Za-z0-9_]*)(?:\s*:\s*[A-Za-z0-9_.<>?]+)?\s*=\s*KeyPairGenerator\s*\.\s*getInstance\s*\(\s*"RSA"[^)]*\)[\s\S]{0,400}?(?:(?<!\.)|(?<=\bthis\.))\b\1\s*\??\.\s*initialize\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
             r'|RSAKeyGenParameterSpec\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
             r'|KEY_ALGORITHM_RSA[\s\S]{0,500}?\.setKeySize\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
         ),

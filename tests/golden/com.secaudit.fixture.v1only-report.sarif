@@ -2711,22 +2711,9 @@
           "kind": "fail",
           "level": "error",
           "message": {
-            "text": "Dynamic code loading (DexClassLoader): 2 occurrence(s) across 1 file(s)"
+            "text": "Dynamic code loading (DexClassLoader): 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 16,
-                  "snippet": {
-                    "text": "import dalvik.system.DexClassLoader;"
-                  }
-                }
-              }
-            },
             {
               "physicalLocation": {
                 "artifactLocation": {
@@ -2742,25 +2729,9 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "47b8752b62ec723cb6c3e07eb385b3ec6c9ef641e6ff9ebdf99366949d49e290",
-            "primaryLocationLineHash": "96c2cfa2d8eaadc23776aedfb529485b9c70020756156a0767d6f2d1d3dea95f"
+            "primaryLocationHash": "9cf575a85e516cdd2c61f0a64b8c351f38e87538782aefe3c8fcd877a43c4b01",
+            "primaryLocationLineHash": "8d8b7418f2b4056525a4aa17071d26ef38b2101f5dfa215b977dc335230f452d"
           },
-          "relatedLocations": [
-            {
-              "id": 1,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 125,
-                  "snippet": {
-                    "text": "new DexClassLoader(str, null, null, null);"
-                  }
-                }
-              }
-            }
-          ],
           "properties": {
             "severity": "high",
             "confidence": "likely",
@@ -4910,8 +4881,8 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "ac5d4e5bc60d3f58005c5a0b12443f3108782d35598617908acfe35f1b7ee252",
-            "primaryLocationLineHash": "7a39a6c44defd1bd263a746dacad113a8ddf488b252f64adadbda1c048103cfa"
+            "primaryLocationHash": "efc19f95d252f49224ac19699bb3a0e7e6c9db4f6d7e0442e6544a82bd2b1d44",
+            "primaryLocationLineHash": "fef7b89cf52220b37c9fa278e10084195e8656d9bd77602c18cc4185fb2bf04c"
           },
           "properties": {
             "severity": "medium",

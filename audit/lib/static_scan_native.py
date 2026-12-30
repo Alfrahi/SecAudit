@@ -57,6 +57,8 @@ _THIRD_PARTY_RUNTIME_LIBS: tuple[tuple[str, str], ...] = (
     ("libsqlite", "sqlite"),
     ("librealm", "realm"),
     ("libv8", "v8-runtime"),
+    ("libcrypto", "openssl"),
+    ("libssl", "openssl"),
 )
 
 

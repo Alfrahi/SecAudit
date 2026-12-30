@@ -651,13 +651,13 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>STORE-PLAINTEXT</code></td><td>Medium</td><td>1</td><td>4</td></tr>
 <tr><td><code>CRYPTO-HARDCODED-KEY</code></td><td>Critical</td><td>1</td><td>3</td></tr>
 <tr><td><code>SECRET-STRIPE-KEY</code></td><td>Critical</td><td>2</td><td>2</td></tr>
-<tr><td><code>IPC-DYNAMIC-LOAD</code></td><td>High</td><td>1</td><td>2</td></tr>
 <tr><td><code>SECRET-JWT-TOKEN</code></td><td>High</td><td>1</td><td>2</td></tr>
 <tr><td><code>WEB-FILE-ACCESS</code></td><td>High</td><td>1</td><td>2</td></tr>
 <tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>2</td></tr>
 <tr><td><code>NET-TRUST-ALL</code></td><td>Critical</td><td>1</td><td>1</td></tr>
 <tr><td><code>WEB-SSL-ERROR</code></td><td>Critical</td><td>1</td><td>1</td></tr>
 <tr><td><code>CRYPTO-ECB</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>IPC-DYNAMIC-LOAD</code></td><td>High</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-CLEARTEXT</code></td><td>High</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-DEBUGGABLE</code></td><td>High</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-NETSEC-CFG</code></td><td>High</td><td>1</td><td>1</td></tr>
@@ -1168,7 +1168,7 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code><
 </div>
 </details>
 </article>
-<article class="finding-card" data-triage-id="6e0e24057d72f247" data-severity="high" data-confidence="likely" data-masvs="MASVS-RESILIENCE" data-verification="static_observed" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) com/secaudit/fixture/VulnApp.java:16 CWE-470 MASVS-RESILIENCE-2  com/secaudit/fixture/VulnApp.java:16 ,  com/secaudit/fixture/VulnApp.java:125 ">
+<article class="finding-card" data-triage-id="0cc00ac4c0a8fbc6" data-severity="high" data-confidence="likely" data-masvs="MASVS-RESILIENCE" data-verification="static_observed" data-search="IPC-DYNAMIC-LOAD 12. Dynamic code loading (DexClassLoader) com/secaudit/fixture/VulnApp.java:125 CWE-470 MASVS-RESILIENCE-2  com/secaudit/fixture/VulnApp.java:125 ">
 <details class="finding-disclosure" open>
 <summary class="finding-summary"><h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3><span class="finding-meta-pills"><span class="badge sev-high">High</span><span class="badge conf-likely">likely</span><span class="badge badge-neutral">weakness</span><span class="badge badge-neutral">static_observed</span><span class="badge badge-neutral">single_engine_static</span><code class="pill-id">IPC-DYNAMIC-LOAD</code><span class="badge triage-badge" data-triage-badge hidden></span></span></summary>
 <div class="finding-content">
@@ -1181,17 +1181,13 @@ cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));</code><
 <li><strong>Verification:</strong> <code>static_observed</code></li>
 <li><strong>Evidence Quality:</strong> <code>single_engine_static</code> — single static engine (static)</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:16</code></li>
-<li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static call site: loadPlugin] (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:125</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: loadPlugin] (CVSS 7.8, <code>CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H</code>)</li>
 <li><strong>CWE:</strong> CWE-470</li>
 <li><strong>Description:</strong> Runtime-loaded code cannot be statically audited and is a common hiding place.</li>
 </ul>
-<details class="finding-details evidence-details" open><summary>Additional locations (1)</summary><p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:16</code>, <code>com/secaudit/fixture/VulnApp.java:125</code></p>
-<ul>
-<li><code>com/secaudit/fixture/VulnApp.java:125</code>: <code>new DexClassLoader(str, null, null, null);</code></li>
-</ul></details>
-<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 36 chars)</summary><pre><code>import dalvik.system.DexClassLoader;</code></pre></details>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:125</code></p>
+<details class="finding-details evidence-details" open><summary>Evidence snippet (1 line, 42 chars)</summary><pre><code>new DexClassLoader(str, null, null, null);</code></pre></details>
 <details class="finding-details remediation-details"><summary>Remediation &amp; verification guidance</summary><ul>
 <li><strong>Remediation:</strong> Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.</li>
 <li><strong>Verification:</strong> List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.</li>
