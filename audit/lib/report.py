@@ -704,12 +704,14 @@ def render_app(apk: Path, include_potential: bool = False,
         "\n_Population: primary defects (including potential leads via `--include-potential`), "
         "positive controls, and arbitration-downgraded first-party findings "
         "(rendered as `refuted`, not counted as defects; excluding third-party SDK findings; "
-        "suppressed-only controls appear as `accepted risk`)._\n"
+        "controls without active defects or positives appear as `accepted risk` when any "
+        "of their findings is suppressed; refuted-only controls appear as `refuted`)._\n"
         if include_potential
         else "\n_Population: primary defects (`confirmed`/`likely`), positive controls, and "
         "arbitration-downgraded first-party findings (rendered as `refuted`, not counted as "
         "defects; excluding Appendix B potential leads and third-party SDK findings; "
-        "suppressed-only controls appear as `accepted risk`)._\n"
+        "controls without active defects or positives appear as `accepted risk` when any "
+        "of their findings is suppressed; refuted-only controls appear as `refuted`)._\n"
     )
     context = {
         "pkg": vm.package,

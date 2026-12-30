@@ -1524,7 +1524,12 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
         value = _clean_prose(raw_value)
         if value:
             lines.append(f"- **{label}:** {value}")
-    arb = f.get("arbitration") or {}
+    # Tolerate malformed shapes: compare inputs include operator-supplied
+    # snapshot files, so a truthy non-dict arbitration field must degrade to
+    # "no arbitration" instead of raising AttributeError — the same posture
+    # as report_score._is_refuted and the SARIF renderer.
+    arb_raw = f.get("arbitration")
+    arb = arb_raw if isinstance(arb_raw, dict) else {}
     arb_state = arb.get("state")
     arb_tier = _clean_prose(arb.get("match_tier"))
     if arb_state == "corroborated":

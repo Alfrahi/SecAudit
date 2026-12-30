@@ -30,6 +30,28 @@ from lib import schema as SC
 from lib import static as S
 
 
+class TestAmbiguityScanProvenanceScope(unittest.TestCase):
+    """The ambiguity scan's MobSF copy scope is one named, tested predicate."""
+
+    def test_mobsf_provenance_without_static_is_copy_scope(self):
+        from lib.correlate import _mobsf_sourced_without_static as scope
+
+        # MobSF-only and auxiliary-combined MobSF provenance is the judged
+        # copy population; a local that absorbed an anchored MobSF copy
+        # carries {"static","mobsf"} and stays a candidate local site.
+        for srcs, expected in (
+            ({"mobsf"}, True),
+            ({"mobsf", "semgrep"}, True),
+            ({"mobsf", "sca"}, True),
+            ({"static", "mobsf"}, False),
+            ({"static"}, False),
+            ({"flowdroid"}, False),
+            (set(), False),
+        ):
+            with self.subTest(srcs=sorted(srcs)):
+                self.assertEqual(scope({"sources": list(srcs)}), expected)
+
+
 class TestSchemaJoinKeysAndStates(unittest.TestCase):
     """Verify runtime join keys, correlation fields, and schema validation."""
 

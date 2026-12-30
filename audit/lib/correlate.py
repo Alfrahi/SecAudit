@@ -1132,6 +1132,21 @@ def _allows_unanchored_rule_fold(copy: dict) -> bool:
     return False
 
 
+def _mobsf_sourced_without_static(f: dict) -> bool:
+    """MobSF provenance with no static corroboration.
+
+    This is the ambiguity scan's copy scope: a MobSF-only report (``{"mobsf"}``,
+    ``{"mobsf","semgrep"}``, ``{"mobsf","sca"}``) is itself a cross-engine copy
+    — the population the fold machinery judges — so it never counts as a
+    candidate local site, and a local that already absorbed an anchored MobSF
+    copy carries ``{"static","mobsf"}`` provenance and stays a real local site
+    (the one widening beyond "the original rule"); excluding that local let a
+    locationless copy escape the ambiguity scan when only two locals existed.
+    """
+    srcs = sources_of(f)
+    return "mobsf" in srcs and "static" not in srcs
+
+
 def correlate_findings(
     findings: list[dict],
     *,
@@ -1538,18 +1553,13 @@ def correlate_findings(
         for canon, hits in by_rule.items():
             locals_of_rule = [
                 m for m in hits
-                # Candidate sites a locationless MobSF copy may duplicate. This
-                # is the original rule ("mobsf" not in sources) widened by
-                # exactly one case: a local that already absorbed an anchored
-                # MobSF copy now carries {"static","mobsf"} provenance and is
-                # still a real local site, so excluding it let such a copy
-                # escape the ambiguity scan when only two locals existed. A
-                # MobSF-provenance finding without static provenance ({"mobsf"},
-                # {"mobsf","semgrep"}, {"mobsf","sca"}) is itself the copy being
-                # judged and stays excluded, and unattributed Semgrep findings
-                # keep counting toward the two-candidate threshold as before.
+                # Candidate sites a locationless MobSF copy may duplicate: the
+                # copy scope is _mobsf_sourced_without_static (see its
+                # docstring for the {"static","mobsf"} widening).  Unattributed
+                # Semgrep findings keep counting toward the two-candidate
+                # threshold as before.
                 if not _is_dynamic_only(m)
-                and ("mobsf" not in sources_of(m) or "static" in sources_of(m))
+                and not _mobsf_sourced_without_static(m)
             ]
             if len(locals_of_rule) < 2:
                 continue
@@ -1559,7 +1569,7 @@ def correlate_findings(
                 # a lone local site would have absorbed.  Combined auxiliary
                 # provenance (e.g. {"mobsf", "semgrep"} from an exact-duplicate
                 # fold between copies) qualifies the same way.
-                if not _is_aux_only(m) or "mobsf" not in sources_of(m):
+                if not _is_aux_only(m) or not _mobsf_sourced_without_static(m):
                     continue
                 if has_entity_context(extract_anchors(m)):
                     continue

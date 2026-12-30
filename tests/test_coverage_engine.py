@@ -151,6 +151,83 @@ class TestCoverageZapSupersessionAgreement(unittest.TestCase):
             self.assertEqual(status["zap"]["findings"], 1)
 
 
+class TestCoverageFindingBucketing(unittest.TestCase):
+    """§1.2 control bucketing matches scoring: multi-control and positive ids."""
+
+    def test_multi_control_finding_counts_under_every_control(self):
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td) / "work" / "com.example.app"
+            wd.mkdir(parents=True)
+            findings = [
+                {"rule_id": "R1", "severity": "high", "confidence": "confirmed",
+                 "masvs": "MASVS-CRYPTO-1",
+                 "masvs_controls": ["MASVS-CRYPTO-1", "MASVS-CRYPTO-2"]},
+            ]
+            doc = CE.evaluate_coverage(wd, findings, package="com.example.app")
+            by = {c["id"]: c for c in doc["controls"]}
+            self.assertEqual(by["MASVS-CRYPTO-1"]["findings"], 1)
+            self.assertEqual(by["MASVS-CRYPTO-2"]["findings"], 1,
+                             "a multi-control finding must count under every control it covers")
+            self.assertEqual(by["MASVS-CRYPTO-1"]["leads"], 0)
+
+    def test_positive_ids_membership_counts_as_positive_without_the_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td) / "work" / "com.example.app"
+            wd.mkdir(parents=True)
+            findings = [
+                # POSITIVE_IDS member whose positive flag was not persisted
+                # (operator-supplied snapshot): scoring treats it as a
+                # positive control, so the coverage tables must too.
+                {"rule_id": "STORE-ENCRYPTED-DATASTORE", "severity": "info",
+                 "confidence": "confirmed", "masvs": "MASVS-STORAGE-1"},
+            ]
+            doc = CE.evaluate_coverage(wd, findings, package="com.example.app")
+            by = {c["id"]: c for c in doc["controls"]}
+            self.assertEqual(by["MASVS-STORAGE-1"]["positive"], 1)
+            self.assertEqual(by["MASVS-STORAGE-1"]["findings"], 0,
+                             "a positive control must not count as an active defect")
+
+
+class TestCoverageDynamicCoverageFallback(unittest.TestCase):
+    """The dynamic-coverage re-derivation runs only for caller-supplied tables."""
+
+    def _workdir_with_plain_dynamic(self, td: Path) -> Path:
+        wd = Path(td) / "work" / "com.example.app"
+        (wd / "dynamic").mkdir(parents=True)
+        # A healthy dynamic artefact whose document carries no coverage
+        # details: COV.stage_status runs it and derives no dynamic_coverage.
+        C.write_json(wd / "dynamic" / "findings.json",
+                     {"package": "com.example.app", "findings": []})
+        return wd
+
+    def test_internally_computed_table_never_rederives_dynamic_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._workdir_with_plain_dynamic(Path(td))
+            with mock.patch.object(COV, "stage_status", wraps=COV.stage_status) as spy:
+                CE.evaluate_coverage(wd, [], package="com.example.app")
+            self.assertEqual(
+                spy.call_count, 1,
+                "the table COV.stage_status produced must not be re-derived "
+                "for the same inputs",
+            )
+
+    def test_caller_supplied_table_keeps_the_rederivation(self):
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._workdir_with_plain_dynamic(Path(td))
+            supplied = {
+                "dynamic": {"stage": "dynamic", "ran": True, "status": "ok",
+                            "findings": 0, "health": {"status": "ok"}},
+            }
+            with mock.patch.object(COV, "stage_status", wraps=COV.stage_status) as spy:
+                CE.evaluate_coverage(wd, [], package="com.example.app",
+                                     stage_status=supplied)
+            self.assertEqual(
+                spy.call_count, 1,
+                "a caller-supplied table may predate the coverage extraction "
+                "and still gets one re-derivation call",
+            )
+
+
 class TestCoverageRollup(unittest.TestCase):
     """Pessimistic status vocabulary and roll-up ordering."""
 

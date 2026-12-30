@@ -168,6 +168,27 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         )
         self.assertEqual(merged_promoted[0]["confidence"], "confirmed")
 
+    def test_report_block_tolerates_malformed_truthy_non_dict_arbitration(self):
+        # Compare inputs include operator-supplied snapshot files: a truthy
+        # non-dict arbitration field must degrade to "no arbitration" exactly
+        # like report_score._is_refuted and the SARIF renderer, never raise.
+        block = R._block({
+            "rule_id": "CRYPTO-ECB", "title": "Weak cipher mode",
+            "severity": "high", "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely", "evidence": "AES/ECB",
+            "arbitration": "refuted_by_observation",
+        }, 1)
+        self.assertIn("### 1. Weak cipher mode", block)
+        self.assertNotIn("Arbitration:", block)
+        # A well-formed dict still renders its arbitration line.
+        kept = R._block({
+            "rule_id": "CRYPTO-ECB", "title": "Weak cipher mode",
+            "severity": "high", "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely", "evidence": "AES/ECB",
+            "arbitration": {"state": "corroborated", "evidence": "runtime call"},
+        }, 1)
+        self.assertIn("Corroborated by runtime observation", kept)
+
     def test_report_block_renders_impact(self):
         block = R._block({
             "rule_id": "CRYPTO-ECB", "title": "Weak cipher mode",

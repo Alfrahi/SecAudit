@@ -15,6 +15,7 @@ from . import artifact_health as AH
 from . import assessment_context as AC
 from . import common as C
 from . import coverage as COV
+from .report_common import _is_positive
 from .report_score import _is_refuted
 from . import deep_native as DN
 from . import masvs_taxonomy as MT
@@ -240,6 +241,26 @@ def _resolve_coverage_platform(
     return "android"
 
 
+def _finding_controls(f: dict) -> list[str]:
+    """The catalogue control ids one finding reports against.
+
+    Mirrors the report table's multi-control rule (``_controls_of``): a
+    finding mapped to several MASVS controls counts under each of them —
+    bucketing by the single ``masvs`` field under-counted every other
+    control the rule covers (``to_v1`` preserves the full list in
+    ``masvs_controls``).  No ``unmapped`` bucket here: the coverage tables
+    iterate the vendored catalogue, so an unmapped finding simply appears
+    under no control.
+    """
+    out: list[str] = []
+    raw = [str(f.get("masvs") or "").strip()]
+    raw.extend(str(x).strip() for x in (f.get("masvs_controls") or []) if str(x).strip())
+    for cid in raw:
+        if cid and cid not in out:
+            out.append(cid)
+    return out
+
+
 def _is_potential_lead(f: dict) -> bool:
     """True for non-positive, non-suppressed heuristic leads segregated to Appendix B."""
     if f.get("suppressed") or f.get("positive"):
@@ -305,6 +326,11 @@ def evaluate_coverage(
 ) -> dict[str, Any]:
     """Compute control, weakness, and MASTG test coverage for one app."""
     wd = Path(workdir)
+    # A table computed here came from COV.stage_status itself, so its dynamic
+    # entry already reflects everything a re-run could derive (the fallback
+    # below must not call it a second time); a caller-supplied table may
+    # predate the dynamic-coverage extraction and keeps the re-derivation.
+    status_is_fresh_stage_table = stage_status is None
     status = stage_status if stage_status is not None else COV.stage_status(wd, stale_after_days=stale_after_days, cfg=cfg)
     run_manifest = C.load_run_manifest(wd)
     stage_states = {
@@ -503,11 +529,11 @@ def evaluate_coverage(
             "evidence_rules": mapped_rules,
         })
 
-    # Group findings per MASVS control
+    # Group findings per MASVS control (a multi-control finding counts
+    # under each control it covers, like the report's own table).
     findings_by_ctrl: dict[str, list[dict]] = {}
     for f in findings:
-        cid = str(f.get("masvs") or "").strip()
-        if cid:
+        for cid in _finding_controls(f):
             findings_by_ctrl.setdefault(cid, []).append(f)
 
     # Evaluate all 24 MASVS controls
@@ -535,20 +561,22 @@ def evaluate_coverage(
         active_defects = [
             f for f in first_party
             if not f.get("suppressed")
-            and not f.get("positive")
+            and not _is_positive(f)
             and not _is_refuted(f)
             and (include_potential or not _is_potential_lead(f))
         ]
         c_leads = [
             f for f in first_party
             if not f.get("suppressed")
-            and not f.get("positive")
+            and not _is_positive(f)
             and not _is_refuted(f)
             and not include_potential
             and _is_potential_lead(f)
         ]
         c_suppressed = [f for f in c_findings if f.get("suppressed")]
-        c_positive = [f for f in c_findings if not f.get("suppressed") and f.get("positive")]
+        # Positive controls are identified the same way scoring identifies
+        # them (flag or POSITIVE_IDS membership), not by the flag alone.
+        c_positive = [f for f in c_findings if not f.get("suppressed") and _is_positive(f)]
 
         observed_rules = {
             str(f.get("canonical_rule_id") or f.get("rule_id") or "")
@@ -654,9 +682,15 @@ def evaluate_coverage(
     dyn_cov: dict[str, Any] | None
     if isinstance(dyn_entry, dict):
         dyn_cov = dyn_entry.get("dynamic_coverage") if dyn_entry.get("ran") else None
-        if dyn_cov is None and dyn_entry.get("ran") and (
-            (dyn_entry.get("health") or {}).get("status") not in AH.UNUSABLE_STATUSES
+        if (
+            dyn_cov is None
+            and dyn_entry.get("ran")
+            and not status_is_fresh_stage_table
+            and (dyn_entry.get("health") or {}).get("status") not in AH.UNUSABLE_STATUSES
         ):
+            # Caller-supplied table only: re-derive from a fresh stage table.
+            # A table produced by COV.stage_status above already carries every
+            # detail a second call would return (None again).
             dyn_cov = (COV.stage_status(wd, stale_after_days=stale_after_days, cfg=cfg).get("dynamic") or {}).get("dynamic_coverage")
     else:
         dyn_cov = (COV.stage_status(wd, stale_after_days=stale_after_days, cfg=cfg).get("dynamic") or {}).get("dynamic_coverage")

@@ -647,7 +647,7 @@ Base: 100 - total_penalty(0.0000) -&gt; raw_score=100</code></pre>
 <tr><td>MASVS-STORAGE-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 </table>
 </div>
-<p>_Population: primary defects (<code>confirmed</code>/<code>likely</code>), positive controls, and arbitration-downgraded first-party findings (rendered as <code>refuted</code>, not counted as defects; excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
+<p>_Population: primary defects (<code>confirmed</code>/<code>likely</code>), positive controls, and arbitration-downgraded first-party findings (rendered as <code>refuted</code>, not counted as defects; excluding Appendix B potential leads and third-party SDK findings; controls without active defects or positives appear as <code>accepted risk</code> when any of their findings is suppressed; refuted-only controls appear as <code>refuted</code>)._</p>
 <p>_No failures for a control means no defect was *detected*, not that the control was exhaustively verified; &quot;positive&quot; rows are controls observed in the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
 <h2 id="3-positive-controls-public-configuration">3. Positive controls / public configuration</h2>
 <ul>
