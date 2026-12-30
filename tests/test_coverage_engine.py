@@ -1105,3 +1105,57 @@ class TestCoverageProfiles(unittest.TestCase):
             with self.assertRaises(SystemExit) as cm:
                 CLI.main(["report", "--coverage-profile", "nope"])
             self.assertEqual(cm.exception.code, 2)
+
+    def test_unhealthy_dynamic_artefact_omits_dynamic_coverage_in_every_format(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk, app_dir, cfg = self._workdir(root)
+            (app_dir / "dynamic").mkdir(exist_ok=True)
+            # Parseable JSON dict carrying coverage metrics but missing the
+            # required list-valued ``findings`` key (fails artifact_health).
+            C.write_json(app_dir / "dynamic" / "findings.json", {
+                "package": "com.example.app",
+                "exercise_coverage": {
+                    "mode": "deep",
+                    "counts": {"activities_exercised": 2},
+                    "targets_discovered": {"activities": 4},
+                },
+            })
+            md_res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            md = md_res.path.read_text(encoding="utf-8")
+            self.assertIn("| dynamic | error (", md)
+            self.assertNotIn("Dynamic Runtime & Exercise Coverage", md)
+
+            cov = C.read_json(app_dir / "coverage.json")
+            self.assertNotIn("dynamic", cov)
+
+            full_res = R.render_app(apk, cfg=cfg, fmt="json")
+            full_doc = json.loads(full_res.path.read_text(encoding="utf-8"))
+            self.assertNotIn("dynamic_coverage", full_doc.get("metadata", {}))
+
+            non_compact = R.build_json_report_doc(apk, cfg=cfg, compact_json=False)
+            self.assertNotIn("dynamic_coverage", non_compact.get("metadata", {}))
+
+            compact = R.build_json_report_doc(apk, cfg=cfg, compact_json=True)
+            self.assertNotIn("dynamic", compact.get("coverage", {}))
+
+            # A healthy dynamic/findings.json paired with a newer failure
+            # marker must likewise omit dynamic coverage across every mode.
+            C.write_json(app_dir / "dynamic" / "findings.json", {
+                "package": "com.example.app",
+                "findings": [],
+                "exercise_coverage": {
+                    "mode": "deep",
+                    "counts": {"activities_exercised": 2},
+                    "targets_discovered": {"activities": 4},
+                },
+            })
+            C.record_stage_status(app_dir, "dynamic", "error", "frida crashed", cfg=cfg)
+            self.assertNotIn(
+                "dynamic_coverage",
+                R.build_json_report_doc(apk, cfg=cfg, compact_json=False).get("metadata", {}),
+            )
+            self.assertNotIn(
+                "dynamic",
+                R.build_json_report_doc(apk, cfg=cfg, compact_json=True).get("coverage", {}),
+            )

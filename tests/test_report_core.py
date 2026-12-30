@@ -3349,6 +3349,49 @@ class TestHtmlVisualSummaryAndBadges(unittest.TestCase):
         for cls in ("verif-unverified", "expl-possible", "expl-unknown", "expl-not-applicable", "expl-not_applicable"):
             self.assertIn(f".{cls}", html_out)
 
+    def test_refuted_only_control_renders_zero_defects_and_refuted_verdict(self):
+        refuted_finding = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Refuted cleartext finding",
+            "severity": "high",
+            "confidence": "confirmed",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:10",
+            "evidence": "http://api.backend.test",
+            "arbitration": {"state": "refuted_by_observation"},
+        }
+        table = R._masvs_table([refuted_finding])
+        self.assertIn("| MASVS-NETWORK-1 | 0 | Informational | refuted | — |", table)
+        self.assertNotIn("| fail |", table)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            wd = work / "com.example.refuted"
+            wd.mkdir(parents=True)
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {
+                "package": "com.example.refuted",
+                "sha256": C.sha256_file(apk),
+                "version_name": "1.0.0",
+            })
+            C.write_json(wd / "static.json", {
+                "package": "com.example.refuted",
+                "findings": [refuted_finding],
+            })
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            md = res.path.read_text(encoding="utf-8")
+            self.assertIn("rendered as `refuted`, not counted as defects", md)
+            self.assertIn("| MASVS-NETWORK-1 | 0 | Informational | refuted | — |", md)
+            cov = C.read_json(wd / "coverage.json")
+            ctrl = next(c for c in cov["controls"] if c["id"] == "MASVS-NETWORK-1")
+            self.assertEqual(ctrl["findings"], 0)
+            self.assertEqual(ctrl["leads"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

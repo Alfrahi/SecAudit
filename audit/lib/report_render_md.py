@@ -38,6 +38,7 @@ from .report_render_common import (
     render_owasp_top10_markdown,
 )
 from .report_score import (
+    _is_refuted,
     CVSS_HEURISTIC_DISCLAIMER,
     SCORE_LEGEND,
     _sdk_findings_cap,
@@ -673,8 +674,9 @@ def _masvs_table(findings: list[dict]) -> str:
         fs = active_by.get(control, [])
         sups = suppressed_by.get(control, [])
         numsup = len(sups)
-        defects = [f for f in fs if not _is_positive(f)]
+        defects = [f for f in fs if not _is_positive(f) and not _is_refuted(f)]
         positives = [f for f in fs if _is_positive(f)]
+        refuted = [f for f in fs if not _is_positive(f) and _is_refuted(f)]
         if defects:
             worst = max(
                 (str(f.get("severity", "info")) for f in defects),
@@ -697,6 +699,8 @@ def _masvs_table(findings: list[dict]) -> str:
             verdict = "positive"
         elif numsup:
             verdict = "accepted risk"
+        elif refuted:
+            verdict = "refuted"
         else:
             verdict = "info"
         examples = "; ".join(sorted({_clean_cell(f.get("title")) for f in defects})[:3]) or "—"
