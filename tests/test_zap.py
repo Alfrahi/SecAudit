@@ -1668,6 +1668,109 @@ class TestZapStubServerIntegration(unittest.TestCase):
                           "api": "false", "proxy": "true"})
         self._assert_header_auth()
 
+    def test_begin_capture_clean_session_configures_passive_posture(self):
+        self.stub.alerts = []
+        with mock.patch.object(Z, "_daemon_alert_count", return_value=0), \
+             mock.patch.object(Z, "config_passive", wraps=Z.config_passive) as cp:
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.a"})
+        self.assertEqual(cap["isolation"]["mode"], "clean_session")
+        cp.assert_called_once_with(cfg=self.cfg)
+        paths = [r.path for r in self.stub.requests]
+        self.assertIn("/JSON/core/action/setMode/", paths)
+        self.assertIn("/JSON/pscan/action/setEnabled/", paths)
+        self.assertIn("/JSON/ascan/action/disableAllScanners/", paths)
+
+    def test_export_discloses_mid_pagination_failures_as_truncated(self):
+        from tests import stubs
+
+        self.stub.sites = ["https://app.example.com"]
+        self.stub.alerts = stubs.zap_alerts(600)
+        self.stub.alerts_error_from = 500
+        self.stub.alerts_payload = None
+        outdir = self.root / "trunc_http"
+        self.assertTrue(Z.export(outdir, cfg=self.cfg))
+        doc = C.read_json(outdir / "zap_passive.json")
+        self.assertTrue(doc["alerts_truncated"])
+        self.assertEqual(len(doc["alerts"]), 500)
+        self.assertEqual(len(doc["incomplete_sites"]), 1)
+        self.assertTrue(doc.get("interrupted"))
+
+        cap_dir = self.root / "trunc_http_cap"
+        cap = Z.manual_capture(target={"package": "com.a"})
+        self.assertTrue(Z.export_capture(cap, cap_dir, cfg=self.cfg))
+        cdoc = C.read_json(cap_dir / "zap_passive.json")
+        self.assertTrue(cdoc["alerts_truncated"])
+        self.assertFalse(cdoc["capture"]["export"]["ok"])
+        self.assertTrue(cdoc["capture"]["export"]["partial"])
+        self.assertTrue(cdoc["capture"]["export"]["reason"])
+        self.assertTrue(cdoc.get("interrupted"))
+
+        # Mid-pagination non-JSON failure on page 2 (start=500).
+        class _BadPage2Resp:
+            def __init__(self, status, payload=None, bad_json=False):
+                self.status_code = status
+                self._payload = payload
+                self._bad_json = bad_json
+
+            def json(self):
+                if self._bad_json:
+                    raise ValueError("not json")
+                return self._payload
+
+        page1 = stubs.zap_alerts(500)
+
+        def fake_get(path, cfg=None, *, params=None, timeout=10):
+            if path == "/pscan/view/recordsToScan/":
+                return _BadPage2Resp(200, {"recordsToScan": "0"})
+            if path == "/core/view/sites/":
+                return _BadPage2Resp(200, {"sites": ["https://app.example.com"]})
+            if path == "/core/view/alerts/":
+                if (params or {}).get("start") == "0":
+                    return _BadPage2Resp(200, {"alerts": page1})
+                return _BadPage2Resp(200, bad_json=True)
+            return _BadPage2Resp(200, {})
+
+        with mock.patch.object(Z, "_get", side_effect=fake_get):
+            ok, _reason, _sc, _sites, alerts, meta = Z._fetch_passive_session_with_meta(cfg=self.cfg)
+        self.assertTrue(ok)
+        self.assertEqual(len(alerts), 500)
+        self.assertEqual(meta["pages_fetched"], 1)
+        self.assertTrue(meta["alerts_truncated"])
+        self.assertEqual(meta["incomplete_sites"][0]["start"], 500)
+        self.assertEqual(meta["incomplete_sites"][0]["reason"], "alerts response was not JSON")
+
+    def test_export_discloses_max_pages_cap_truncation(self):
+        class _FullPageResp:
+            status_code = 200
+
+            def __init__(self, payload):
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        page_alerts = [{"id": str(i), "alert": "X-Content-Type-Options Header Missing",
+                        "risk": "Low", "url": "http://app.example.com/p"} for i in range(500)]
+
+        def fake_get(path, cfg=None, *, params=None, timeout=10):
+            if path == "/pscan/view/recordsToScan/":
+                return _FullPageResp({"recordsToScan": "0"})
+            if path == "/core/view/sites/":
+                return _FullPageResp({"sites": ["http://app.example.com"]})
+            if path == "/core/view/alerts/":
+                return _FullPageResp({"alerts": page_alerts})
+            return _FullPageResp({})
+
+        with mock.patch.object(Z, "_get", side_effect=fake_get):
+            ok, reason, _sc, _sites, alerts, meta = Z._fetch_passive_session_with_meta(cfg=self.cfg)
+        self.assertTrue(ok)
+        self.assertEqual(reason, "")
+        self.assertEqual(meta["pages_fetched"], 50)
+        self.assertEqual(len(alerts), 25000)
+        self.assertTrue(meta["alerts_truncated"])
+        self.assertEqual(len(meta["incomplete_sites"]), 1)
+        self.assertIn("max_pages=50", meta["incomplete_sites"][0]["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -531,6 +531,159 @@ def config_passive(cfg: C.Config | dict | None = None) -> None:
             C.warn(f"zap config {path}: {type(exc).__name__}: {C.redact(str(exc))}")
 
 
+def _truncation_reason(meta: dict) -> str:
+    """Build a concise redacted summary describing why a ZAP export is incomplete."""
+    incomplete = meta.get("incomplete_sites") or []
+    n_sites = len(incomplete)
+    first = incomplete[0] if incomplete and isinstance(incomplete[0], dict) else {}
+    first_reason = str(first.get("reason") or "pagination aborted")
+    if n_sites <= 1:
+        return C.redact(f"ZAP alerts export incomplete/truncated: {first_reason}")
+    return C.redact(
+        f"ZAP alerts export incomplete/truncated across {n_sites} site(s) (first: {first_reason})"
+    )
+
+
+def _fetch_passive_session_with_meta(
+    cfg: C.Config | dict | None = None,
+) -> tuple[bool, str, dict, list, list, dict]:
+    """Fetch passive scanner state, sites, alerts, and pagination completeness metadata.
+
+    Returns ``(ok, reason, scanners, sites, raw_alerts, meta)`` where ``meta``
+    carries ``alerts_truncated``, ``pages_fetched``, and ``incomplete_sites``.
+    """
+    import requests
+
+    c = C.as_config(cfg)
+    meta: dict = {
+        "alerts_truncated": False,
+        "pages_fetched": 0,
+        "incomplete_sites": [],
+    }
+    try:
+        r = _get("/pscan/view/recordsToScan/", cfg=c, timeout=30)
+        r2 = _get("/core/view/sites/", cfg=c, timeout=30)
+    except (requests.RequestException, OSError) as exc:
+        detail = f"{type(exc).__name__}: {C.redact(str(exc))}"
+        C.warn(f"ZAP export failed (is the daemon running?): {detail}")
+        return False, f"daemon unreachable: {detail}", {}, [], [], meta
+    if r2.status_code != 200:
+        C.warn(f"ZAP sites request failed: HTTP {r2.status_code}")
+        return False, f"sites request failed: HTTP {r2.status_code}", {}, [], [], meta
+    try:
+        sites_doc = r2.json()
+    except ValueError:
+        C.warn("ZAP sites response was not JSON; export aborted")
+        return False, "sites response was not JSON", {}, [], [], meta
+    if not isinstance(sites_doc, dict):
+        C.warn("ZAP sites response was valid JSON but not an object; export aborted")
+        return False, "sites response was not an object", {}, [], [], meta
+    sites = sites_doc.get("sites")
+    if sites is None:
+        sites = []
+    if not isinstance(sites, list):
+        C.warn("ZAP sites response carried a non-list 'sites' field; export aborted")
+        return False, "sites field was not a list", {}, [], [], meta
+    alerts = []
+    page_size = 500
+    max_pages = 50
+    for site in sites:
+        start = 0
+        for page_idx in range(max_pages):
+            try:
+                a = _get(
+                    "/core/view/alerts/",
+                    cfg=c,
+                    params={"baseurl": site, "start": str(start), "count": str(page_size)},
+                    timeout=60,
+                )
+            except (requests.RequestException, OSError) as exc:
+                err_reason = f"{type(exc).__name__}: {C.redact(str(exc))}"
+                C.warn(f"ZAP alerts request failed for {C.redact(str(site))} (start={start}): "
+                       f"{err_reason}")
+                meta["alerts_truncated"] = True
+                meta["incomplete_sites"].append({
+                    "site": C.redact(str(site)),
+                    "start": start,
+                    "reason": err_reason,
+                })
+                break
+            if a.status_code != 200:
+                err_reason = f"HTTP {a.status_code}"
+                C.warn(f"ZAP alerts request returned {err_reason} for {C.redact(str(site))}")
+                meta["alerts_truncated"] = True
+                meta["incomplete_sites"].append({
+                    "site": C.redact(str(site)),
+                    "start": start,
+                    "reason": err_reason,
+                })
+                break
+            try:
+                alerts_doc = a.json()
+            except ValueError:
+                err_reason = "alerts response was not JSON"
+                C.warn(f"ZAP alerts response was not JSON for {C.redact(str(site))} (start={start}); stopping pagination for site")
+                meta["alerts_truncated"] = True
+                meta["incomplete_sites"].append({
+                    "site": C.redact(str(site)),
+                    "start": start,
+                    "reason": err_reason,
+                })
+                break
+            if not isinstance(alerts_doc, dict):
+                err_reason = "alerts response was not an object"
+                C.warn(f"ZAP alerts response was valid JSON but not an object for {C.redact(str(site))}; stopping pagination for site")
+                meta["alerts_truncated"] = True
+                meta["incomplete_sites"].append({
+                    "site": C.redact(str(site)),
+                    "start": start,
+                    "reason": err_reason,
+                })
+                break
+            batch = alerts_doc.get("alerts")
+            if batch is None:
+                batch = []
+            if not isinstance(batch, list):
+                err_reason = "alerts field was not a list"
+                C.warn(f"ZAP alerts response carried a non-list 'alerts' field for {C.redact(str(site))}; stopping pagination for site")
+                meta["alerts_truncated"] = True
+                meta["incomplete_sites"].append({
+                    "site": C.redact(str(site)),
+                    "start": start,
+                    "reason": err_reason,
+                })
+                break
+            meta["pages_fetched"] += 1
+            alerts.extend(batch)
+            if len(batch) < page_size:
+                break
+            if page_idx == max_pages - 1:
+                err_reason = f"reached max_pages={max_pages} cap ({max_pages * page_size} alerts)"
+                C.warn(
+                    f"ZAP alerts pagination for {C.redact(str(site))} {err_reason}; export is truncated"
+                )
+                meta["alerts_truncated"] = True
+                meta["incomplete_sites"].append({
+                    "site": C.redact(str(site)),
+                    "start": start + page_size,
+                    "reason": err_reason,
+                })
+            start += page_size
+    if meta["alerts_truncated"]:
+        C.warn(_truncation_reason(meta))
+    try:
+        scanners = r.json() if r.status_code == 200 else {}
+    except ValueError:
+        C.warn("ZAP pscan recordsToScan response was not JSON; recording an empty scanners block")
+        scanners = {}
+    if scanners is None:
+        scanners = {}
+    if not isinstance(scanners, dict):
+        C.warn("ZAP pscan recordsToScan response was not an object; recording an empty scanners block")
+        scanners = {}
+    return True, "", scanners, sites, alerts, meta
+
+
 def _fetch_passive_session(
     cfg: C.Config | dict | None = None,
 ) -> tuple[bool, str, dict, list, list]:
@@ -543,82 +696,8 @@ def _fetch_passive_session(
     "no traffic".  The raw alert list is unfiltered: segmentation and
     attribution happen in the caller.
     """
-    import requests
-
-    c = C.as_config(cfg)
-    try:
-        r = _get("/pscan/view/recordsToScan/", cfg=c, timeout=30)
-        r2 = _get("/core/view/sites/", cfg=c, timeout=30)
-    except (requests.RequestException, OSError) as exc:
-        detail = f"{type(exc).__name__}: {C.redact(str(exc))}"
-        C.warn(f"ZAP export failed (is the daemon running?): {detail}")
-        return False, f"daemon unreachable: {detail}", {}, [], []
-    if r2.status_code != 200:
-        C.warn(f"ZAP sites request failed: HTTP {r2.status_code}")
-        return False, f"sites request failed: HTTP {r2.status_code}", {}, [], []
-    try:
-        sites_doc = r2.json()
-    except ValueError:
-        C.warn("ZAP sites response was not JSON; export aborted")
-        return False, "sites response was not JSON", {}, [], []
-    if not isinstance(sites_doc, dict):
-        C.warn("ZAP sites response was valid JSON but not an object; export aborted")
-        return False, "sites response was not an object", {}, [], []
-    sites = sites_doc.get("sites")
-    if sites is None:
-        sites = []
-    if not isinstance(sites, list):
-        C.warn("ZAP sites response carried a non-list 'sites' field; export aborted")
-        return False, "sites field was not a list", {}, [], []
-    alerts = []
-    page_size = 500
-    max_pages = 50
-    for site in sites:
-        start = 0
-        for _ in range(max_pages):
-            try:
-                a = _get(
-                    "/core/view/alerts/",
-                    cfg=c,
-                    params={"baseurl": site, "start": str(start), "count": str(page_size)},
-                    timeout=60,
-                )
-            except (requests.RequestException, OSError) as exc:
-                C.warn(f"ZAP alerts request failed for {C.redact(str(site))} (start={start}): "
-                       f"{type(exc).__name__}: {C.redact(str(exc))}")
-                break
-            if a.status_code != 200:
-                C.warn(f"ZAP alerts request returned HTTP {a.status_code} for {site}")
-                break
-            try:
-                alerts_doc = a.json()
-            except ValueError:
-                C.warn(f"ZAP alerts response was not JSON for {site} (start={start}); skipping this page")
-                break
-            if not isinstance(alerts_doc, dict):
-                C.warn(f"ZAP alerts response was valid JSON but not an object for {site}; skipping this page")
-                break
-            batch = alerts_doc.get("alerts")
-            if batch is None:
-                batch = []
-            if not isinstance(batch, list):
-                C.warn(f"ZAP alerts response carried a non-list 'alerts' field for {site}; skipping this page")
-                break
-            alerts.extend(batch)
-            if len(batch) < page_size:
-                break
-            start += page_size
-    try:
-        scanners = r.json() if r.status_code == 200 else {}
-    except ValueError:
-        C.warn("ZAP pscan recordsToScan response was not JSON; recording an empty scanners block")
-        scanners = {}
-    if scanners is None:
-        scanners = {}
-    if not isinstance(scanners, dict):
-        C.warn("ZAP pscan recordsToScan response was not an object; recording an empty scanners block")
-        scanners = {}
-    return True, "", scanners, sites, alerts
+    ok, reason, scanners, sites, alerts, _meta = _fetch_passive_session_with_meta(cfg=cfg)
+    return ok, reason, scanners, sites, alerts
 
 
 def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
@@ -631,7 +710,7 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
     """
     c = C.as_config(cfg)
     outdir.mkdir(parents=True, exist_ok=True)
-    ok, _reason, scanners, sites, alerts = _fetch_passive_session(cfg=c)
+    ok, _reason, scanners, sites, alerts, fetch_meta = _fetch_passive_session_with_meta(cfg=c)
     if not ok:
         return False
     valid_alerts = []
@@ -641,12 +720,20 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
             valid_alerts.append(a)
         except SC.SchemaValidationError as exc:
             C.warn(f"ZAP: skipped invalid alert: {exc}")
-    C.write_json(outdir / "zap_passive.json",
-                 {"schema_version": SC.SCHEMA_VERSION,
-                  "scanners": scanners,
-                  "sites": C.redact_data(sites),
-                  "alerts": C.redact_data(valid_alerts),
-                  "generated_at": C.now_iso()})
+    truncated = bool(fetch_meta.get("alerts_truncated", False))
+    doc: dict = {
+        "schema_version": SC.SCHEMA_VERSION,
+        "scanners": scanners,
+        "sites": C.redact_data(sites),
+        "alerts": C.redact_data(valid_alerts),
+        "alerts_truncated": truncated,
+        "pages_fetched": int(fetch_meta.get("pages_fetched", 0)),
+        "incomplete_sites": C.redact_data(fetch_meta.get("incomplete_sites") or []),
+        "generated_at": C.now_iso(),
+    }
+    if truncated:
+        doc["interrupted"] = _truncation_reason(fetch_meta)
+    C.write_json(outdir / "zap_passive.json", doc)
     C.ok(f"ZAP: {len(valid_alerts)} passive alert(s) exported")
     return True
 
@@ -861,6 +948,9 @@ def begin_capture(
         return capture
     iso["pre_existing_alerts"] = pre
     if pre == 0:
+        # Ensure passive-scanner posture is configured even when this process
+        # did not run start() itself.
+        config_passive(cfg=cfg)
         iso["mode"] = "clean_session"
         return capture
     # Non-zero alerts: another target, an earlier run, or an operator's own
@@ -964,10 +1054,23 @@ def _write_capture_artefact(
     unattributed_hosts: list[str],
     join_sources: list[str],
     evidence_host_count: int,
+    fetch_meta: dict | None = None,
 ) -> None:
     """Write zap_passive.json with the additive capture metadata block."""
+    meta = fetch_meta if isinstance(fetch_meta, dict) else {}
+    truncated = bool(meta.get("alerts_truncated", False))
+    pages_fetched = int(meta.get("pages_fetched", 0))
+    incomplete_sites = list(meta.get("incomplete_sites") or [])
+    trunc_reason = _truncation_reason(meta) if truncated else None
     cap["ended_at"] = C.now_iso()
-    cap["export"] = {"ok": True, "reason": None}
+    cap["export"] = {
+        "ok": not truncated,
+        "partial": truncated,
+        "reason": trunc_reason,
+        "pages_fetched": pages_fetched,
+        "alerts_truncated": truncated,
+        "incomplete_sites": C.redact_data(incomplete_sites),
+    }
     cap["counts"] = {
         "sites": len(sites),
         "raw_alerts": len(attributed) + len(unattributed),
@@ -982,14 +1085,21 @@ def _write_capture_artefact(
     # Additive endpoint view over the attributed alerts; an artefact reader
     # from before this block ignores it like any unknown key.
     endpoints = _endpoint_observations(attributed, cap)
-    C.write_json(outdir / "zap_passive.json",
-                 {"schema_version": SC.SCHEMA_VERSION,
-                  "scanners": scanners,
-                  "sites": C.redact_data(sites),
-                  "alerts": C.redact_data(attributed),
-                  "endpoints": C.redact_data(endpoints),
-                  "generated_at": C.now_iso(),
-                  "capture": C.redact_data(cap)})
+    doc: dict = {
+        "schema_version": SC.SCHEMA_VERSION,
+        "scanners": scanners,
+        "sites": C.redact_data(sites),
+        "alerts": C.redact_data(attributed),
+        "endpoints": C.redact_data(endpoints),
+        "alerts_truncated": truncated,
+        "pages_fetched": pages_fetched,
+        "incomplete_sites": C.redact_data(incomplete_sites),
+        "generated_at": C.now_iso(),
+        "capture": C.redact_data(cap),
+    }
+    if truncated and trunc_reason:
+        doc["interrupted"] = trunc_reason
+    C.write_json(outdir / "zap_passive.json", doc)
     C.ok(
         f"ZAP: {len(attributed)} passive alert(s) attributed to the target "
         f"({cap['counts']['raw_alerts']} raw, {len(unattributed)} unattributed)"
@@ -1037,7 +1147,7 @@ def export_capture(
     if isinstance(cap.get("proxy"), dict) and proxy_applied is not None:
         cap["proxy"]["applied"] = bool(proxy_applied)
 
-    ok, reason, scanners, sites, alerts = _fetch_passive_session(cfg=c)
+    ok, reason, scanners, sites, alerts, fetch_meta = _fetch_passive_session_with_meta(cfg=c)
     if not ok:
         C.warn(f"ZAP capture export failed: {reason}")
         return False
@@ -1092,6 +1202,7 @@ def export_capture(
     _write_capture_artefact(
         outdir, cap, scanners, sites, attributed, unattributed,
         sorted(unattributed_hosts), join_sources, len(evidence_hosts),
+        fetch_meta=fetch_meta,
     )
     return True
 

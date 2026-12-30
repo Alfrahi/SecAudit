@@ -1,6 +1,8 @@
 """Smali fallback rules applied when jadx produces no Java/Kotlin sources."""
 from __future__ import annotations
 
+from typing import Any
+
 from .network import _NET_CLEARTEXT_LOOKAHEAD
 
 # Smali register-list forms: the plain comma list ``{v0, v1}`` and the
@@ -14,7 +16,7 @@ _SMALI_LAST_MEMBER = r'(?:,\s*\1\}|\.\.\s*\1\})'
 # sources.  They deliberately reuse the canonical rule ids so native and
 # smali observations dedupe with the jadx findings in report.py.  Smali
 # namespaces (schemas.android.com, w3.org, ...) are excluded explicitly.
-SMALI_RULES = [
+SMALI_RULES: list[dict[str, Any]] = [
     dict(
         id="NET-CLEARTEXT",
         title="Cleartext HTTP endpoint in code",

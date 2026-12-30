@@ -14,6 +14,7 @@ evidence — and counted, never silently read as a zero-finding engine — while
 """
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -30,9 +31,119 @@ from .report_arbitrate import apply_arbitration, apply_taint_corroboration
 from .report_baseline import apply_baseline
 from .report_common import _canonical_rule_id
 
-_CODE_RULES_BY_ID = {
+_CODE_RULES_BY_ID: dict[str, dict[str, Any]] = {
     r["id"]: r for r in list(RC.NATIVE_RULES) + list(RC.SMALI_RULES) + list(RC.RULES)
 }
+
+
+def _parse_iso_timestamp(value: Any) -> float | None:
+    """Parse an ISO-8601 timestamp string into epoch seconds, or None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    raw = value.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            return None
+        return dt.timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def _first_iso_ts(*values: Any) -> float | None:
+    """Return the first non-None parsed ISO-8601 timestamp (preserving epoch 0.0)."""
+    for value in values:
+        ts = _parse_iso_timestamp(value)
+        if ts is not None:
+            return ts
+    return None
+
+
+def _is_newer_artefact(
+    other_ts: float | None,
+    zap_ts: float | None,
+    other_path: Path,
+    zap_path: Path,
+) -> bool:
+    """True when ``other_path`` is strictly newer than ``zap_path``.
+
+    Uses parsed ISO timestamps when both are present, breaking 1-second
+    ``C.now_iso()`` ties via filesystem mtime.
+    """
+    if other_ts is not None and zap_ts is not None:
+        if other_ts > zap_ts:
+            return True
+        if other_ts < zap_ts:
+            return False
+    try:
+        return other_path.stat().st_mtime > zap_path.stat().st_mtime
+    except OSError:
+        return False
+
+
+def _zap_superseded_reason(
+    base: Path,
+    zapd: dict[str, Any],
+    dyn_findings: dict[str, Any] | None,
+) -> str:
+    """Return a reason if ``zap_passive.json`` predates a newer dynamic/ZAP attempt.
+
+    Standalone ``zap export --apk`` runs (no newer dynamic failure marker or
+    newer different-run ``dynamic/findings.json``) and captures sharing the
+    current dynamic ``run_id`` load normally.  Only a strictly newer failing
+    ``zap.status.json`` / ``dynamic.status.json`` marker or a strictly newer
+    identity-verified ``dynamic/findings.json`` from a different ``run_id``
+    supersedes the earlier capture.
+    """
+    raw_cap = zapd.get("capture")
+    cap: dict[str, Any] = raw_cap if isinstance(raw_cap, dict) else {}
+    raw_cap_run = cap.get("run")
+    cap_run: dict[str, Any] = raw_cap_run if isinstance(raw_cap_run, dict) else {}
+    zap_run_id = str(cap_run.get("run_id") or "").strip()
+    zap_ts = _first_iso_ts(cap.get("ended_at"), zapd.get("generated_at"), cap.get("started_at"))
+    zap_path = base / "dynamic" / "zap" / "zap_passive.json"
+
+    for marker_name in ("zap.status.json", "dynamic.status.json"):
+        marker = base / marker_name
+        if not marker.is_file():
+            continue
+        md = C.read_json(marker)
+        if not isinstance(md, dict):
+            continue
+        m_status = str(md.get("status") or "")
+        if m_status not in ("error", "timeout", "unavailable", "not_run"):
+            continue
+        m_ts = _first_iso_ts(md.get("recorded_at"), md.get("timestamp"), md.get("generated_at"))
+        if _is_newer_artefact(m_ts, zap_ts, marker, zap_path):
+            detail = str(md.get("reason") or m_status).strip()
+            label = marker_name.removesuffix(".status.json")
+            return (
+                f"capture superseded by newer {label} status ({m_status}: {detail})"
+                if detail and detail != m_status
+                else f"capture superseded by newer {label} status ({m_status})"
+            )
+
+    if isinstance(dyn_findings, dict):
+        dyn_path = base / "dynamic" / "findings.json"
+        raw_assess = dyn_findings.get("assessment")
+        assess: dict[str, Any] = raw_assess if isinstance(raw_assess, dict) else {}
+        raw_doc_run = assess.get("run")
+        doc_run: dict[str, Any] = raw_doc_run if isinstance(raw_doc_run, dict) else {}
+        doc_run_id = str(doc_run.get("run_id") or "").strip()
+        if doc_run_id and (not zap_run_id or doc_run_id != zap_run_id):
+            doc_ts = _first_iso_ts(
+                dyn_findings.get("generated_at"),
+                dyn_findings.get("timestamp"),
+                dyn_findings.get("recorded_at"),
+            )
+            if _is_newer_artefact(doc_ts, zap_ts, dyn_path, zap_path):
+                return (
+                    "capture from earlier run is superseded by newer dynamic/findings.json "
+                    f"(run_id {doc_run_id[:16]})"
+                )
+    return ""
 
 
 def _relocate_engine_findings(items: list, base: Path) -> list:
@@ -360,10 +471,12 @@ def load_findings_with_diagnostics(
                         _adapt, engine=src, out=out)
 
     health, dyn = _read("dynamic/findings.json")
+    dyn_valid_for_target = False
     if health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
         dyn_items = dyn.get("findings", []) or []
         if _gate(health, "dynamic/findings.json", AC.doc_target_identity(dyn),
                  n_items=len(dyn_items)):
+            dyn_valid_for_target = True
             _validate_items(
                 health,
                 _relocate_engine_findings(dyn_items, base),
@@ -445,6 +558,24 @@ def load_findings_with_diagnostics(
                     f"zap: {vreason or 'capture target identity could not be verified'}; "
                     "alerts load without target verification"
                 )
+        if zap_loadable:
+            superseded_reason = _zap_superseded_reason(
+                base,
+                zapd if isinstance(zapd, dict) else {},
+                dyn if (dyn_valid_for_target and isinstance(dyn, dict)) else None,
+            )
+            if superseded_reason:
+                C.warn(
+                    f"zap: {superseded_reason}; quarantining {len(zap_items)} alert(s) "
+                    "so a superseded capture is not attributed as current"
+                )
+                health["status"] = AH.STATUS_STALE_TARGET
+                health["reason"] = AH.cap_reason(superseded_reason)
+                health["accepted"] = 0
+                health["rejected"] = 0
+                health["dropped"] = len(zap_items)
+                zap_items = []
+                zap_loadable = False
         if zap_items and zap_loadable:
             _validate_items(
                 health,
