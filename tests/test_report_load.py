@@ -151,5 +151,150 @@ class TestVerificationSidecar(unittest.TestCase):
             self.assertEqual(sidecar_path.read_text(encoding="utf-8"), "{corrupt")
 
 
+class TestZapSupersededCaptureGuard(unittest.TestCase):
+    """Ensure superseded ZAP captures are quarantined while standalone exports load."""
+
+    def _base_workdir(self, root: Path, *, zap_doc: dict, dyn_doc: dict | None = None,
+                      zap_status: dict | None = None, dyn_status: dict | None = None) -> Path:
+        wd = root / "work" / "com.example.demo"
+        (wd / "dynamic" / "zap").mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {
+            "package": "com.example.demo",
+            "sha256": "a" * 64,
+            "assessment": {"target": {"package": "com.example.demo", "sha256": "a" * 64}},
+        })
+        C.write_json(wd / "dynamic" / "zap" / "zap_passive.json", zap_doc)
+        if dyn_doc is not None:
+            C.write_json(wd / "dynamic" / "findings.json", dyn_doc)
+        if zap_status is not None:
+            C.write_json(wd / "zap.status.json", zap_status)
+        if dyn_status is not None:
+            C.write_json(wd / "dynamic.status.json", dyn_status)
+        return wd
+
+    def _zap_doc(self, *, run_id: str, ended_at: str) -> dict:
+        return {
+            "schema_version": "1.0",
+            "scanners": {},
+            "sites": ["http://example.com"],
+            "alerts": [{
+                "id": "1",
+                "alert": "X-Content-Type-Options Header Missing",
+                "risk": "Low",
+                "confidence": "Medium",
+                "url": "http://example.com/",
+            }],
+            "generated_at": ended_at,
+            "capture": {
+                "capture_schema_version": 1,
+                "capture_id": "cap-1",
+                "target": {"package": "com.example.demo", "sha256": "a" * 64},
+                "started_at": ended_at,
+                "ended_at": ended_at,
+                "run": {"run_id": run_id, "started_at": ended_at},
+                "isolation": {"mode": "clean_session"},
+            },
+        }
+
+    def test_zap_superseded_by_newer_run_or_failing_marker_but_standalone_loads(self):
+        import os
+
+        # 1. Standalone export (no dynamic run) loads normally.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(Path(td), zap_doc=self._zap_doc(
+                run_id="run-1", ended_at="2026-01-01T10:00:00+0000",
+            ))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "ok")
+
+        # 2. Newer dynamic/findings.json (no generated_at, mtime newer) with
+        # different run_id supersedes older capture.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                dyn_doc={
+                    "package": "com.example.demo",
+                    "findings": [],
+                    "assessment": {
+                        "target": {"package": "com.example.demo", "sha256": "a" * 64},
+                        "run": {"run_id": "run-2", "started_at": "2026-01-01T11:00:00+0000"},
+                    },
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic" / "findings.json", (2000, 2000))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(findings, [])
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "stale_target")
+
+        # 3. Same run_id loads cleanly even when dynamic/findings.json is newer.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                dyn_doc={
+                    "package": "com.example.demo",
+                    "findings": [],
+                    "assessment": {
+                        "target": {"package": "com.example.demo", "sha256": "a" * 64},
+                        "run": {"run_id": "run-1", "started_at": "2026-01-01T10:00:00+0000"},
+                    },
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic" / "findings.json", (2000, 2000))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "ok")
+
+        # 4. Newer failing zap.status.json or dynamic.status.json marker
+        # supersedes older capture (including same-second tie broken by mtime).
+        for marker_key, marker_name in (("zap_status", "zap.status.json"), ("dyn_status", "dynamic.status.json")):
+            with self.subTest(marker=marker_name), tempfile.TemporaryDirectory() as td:
+                wd = self._base_workdir(
+                    Path(td),
+                    zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                    **{marker_key: {
+                        "status": "error",
+                        "reason": "run aborted",
+                        "recorded_at": "2026-01-01T10:00:00+0000",
+                    }},
+                )
+                os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+                os.utime(wd / marker_name, (1005, 1005))
+                with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                    findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+                self.assertEqual(findings, [])
+                self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "stale_target")
+
+        # 5. Foreign-target dynamic/findings.json must NOT quarantine a valid
+        # current-target zap_passive.json.
+        with tempfile.TemporaryDirectory() as td:
+            wd = self._base_workdir(
+                Path(td),
+                zap_doc=self._zap_doc(run_id="run-1", ended_at="2026-01-01T10:00:00+0000"),
+                dyn_doc={
+                    "package": "com.example.demo",
+                    "findings": [],
+                    "assessment": {
+                        "target": {"package": "com.example.demo", "sha256": "b" * 64},
+                        "run": {"run_id": "run-foreign", "started_at": "2026-01-01T12:00:00+0000"},
+                    },
+                },
+            )
+            os.utime(wd / "dynamic" / "zap" / "zap_passive.json", (1000, 1000))
+            os.utime(wd / "dynamic" / "findings.json", (2000, 2000))
+            with mock.patch.object(C, "work_dir", return_value=Path(td) / "work"):
+                findings, diag = RL.load_findings_with_diagnostics("com.example.demo")
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(diag["artefacts"]["dynamic/zap/zap_passive.json"]["status"], "ok")
+            self.assertEqual(diag["artefacts"]["dynamic/findings.json"]["status"], "stale_target")
+
+
 if __name__ == "__main__":
     unittest.main()
