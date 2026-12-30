@@ -576,15 +576,15 @@ def render_sarif(
         sev = str(f.get("severity", "info")).lower()
         conf = str(f.get("confidence", "potential")).lower()
         is_pos = _is_positive(f)
-        # The refuted-bucket state.  Malformed arbitration shapes degrade to
+        # The arbitration state.  Malformed arbitration shapes degrade to
         # "not refuted" the same way report_score._is_refuted does, so an
-        # operator-supplied snapshot can never crash the render.  Only
-        # refuted_by_observation is surfaced (below and for the result kind):
-        # it is the only arbitration state that moves a finding into its own
-        # population — corroborated/conflicting rows stay primary defects.
+        # operator-supplied snapshot can never crash the render.  Every
+        # non-empty state is surfaced on ``properties.arbitration`` while only
+        # ``refuted_by_observation`` moves ``kind`` to ``review``.
         arb_raw = f.get("arbitration")
         arb_prop = arb_raw if isinstance(arb_raw, dict) else {}
-        arb_state = str(arb_prop.get("state") or "").strip()
+        arb_state_raw = arb_prop.get("state")
+        arb_state = arb_state_raw.strip() if isinstance(arb_state_raw, str) else ""
         is_refuted = arb_state == "refuted_by_observation"
         level = "note" if is_pos else sev_map.get(sev, "note")
 
@@ -804,7 +804,7 @@ def render_sarif(
         # third-party and arbitrated rows exactly like the JSON buckets.
         if str(f.get("origin") or "").strip().lower() == "sdk":
             props["origin"] = "sdk"
-        if is_refuted:
+        if arb_state:
             props["arbitration"] = arb_state
         src_lang = _infer_source_language(locations[0]["physicalLocation"]["artifactLocation"]["uri"]) if locations else ""
         if src_lang:
@@ -857,17 +857,20 @@ def render_sarif(
     stages_raw = cov_data.get("stages")
     stages_map = stages_raw if isinstance(stages_raw, dict) else {}
     # executionSuccessful is the headline completeness flag a CI consumer reads
-    # before the stage_coverage properties block.  It flipped to False only
-    # for error/timeout, so a run whose stages were ``not_run`` or
-    # ``unavailable`` still advertised a complete assessment.  ``partial`` is
-    # a stage that ran and produced usable artefacts, so it stays True.
-    # Unusable stage artefacts (corrupt/truncated/fully-rejected findings
-    # documents) also flip it: a run whose evidence could not be trusted is
-    # not a successful execution, even when every stage state says ran.
+    # before the stage_coverage properties block.  It flips to False for
+    # error/timeout/unavailable/not_run stages, for stale stages (which
+    # --fail-on-coverage treats as incomplete), and for unusable stage
+    # artefacts (corrupt/truncated/fully-rejected findings documents).
+    # ``partial`` is a stage that ran and produced usable artefacts, so it
+    # stays True.
     health_raw = cov_data.get("artefact_health")
     health = health_raw if isinstance(health_raw, dict) else {}
     exec_ok = not any(
-        isinstance(st, dict) and st.get("state") in ("error", "timeout", "unavailable", "not_run")
+        isinstance(st, dict)
+        and (
+            st.get("state") in ("error", "timeout", "unavailable", "not_run")
+            or st.get("stale") is True
+        )
         for st in stages_map.values()
     ) and bool(health.get("integrity_ok", True))
     run_props: dict[str, Any] = {}

@@ -15,6 +15,7 @@ from . import artifact_health as AH
 from . import assessment_context as AC
 from . import common as C
 from . import coverage as COV
+from .report_score import _is_refuted
 from . import deep_native as DN
 from . import masvs_taxonomy as MT
 from . import rules_code as RC
@@ -147,7 +148,7 @@ def _effective_stage_state(
 def _index_findings_by_rule(
     findings: list[dict],
 ) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
-    """Count active defects, positive controls, and suppressed findings per canonical rule ID."""
+    """Count non-suppressed non-positive findings (including refuted), positives, and suppressed per rule ID."""
     defects: dict[str, int] = Counter()
     positives: dict[str, int] = Counter()
     suppressed: dict[str, int] = Counter()
@@ -538,12 +539,14 @@ def evaluate_coverage(
             f for f in first_party
             if not f.get("suppressed")
             and not f.get("positive")
+            and not _is_refuted(f)
             and (include_potential or not _is_potential_lead(f))
         ]
         c_leads = [
             f for f in first_party
             if not f.get("suppressed")
             and not f.get("positive")
+            and not _is_refuted(f)
             and not include_potential
             and _is_potential_lead(f)
         ]
@@ -650,7 +653,16 @@ def evaluate_coverage(
                     wd, resolved_required, stale_after_days=stale_after_days, cfg=cfg,
                 )
             )
-    dyn_cov = COV.dynamic_coverage_details(wd / "dynamic" / "findings.json")
+    dyn_entry = status.get("dynamic")
+    dyn_cov: dict[str, Any] | None
+    if isinstance(dyn_entry, dict):
+        dyn_cov = dyn_entry.get("dynamic_coverage") if dyn_entry.get("ran") else None
+        if dyn_cov is None and dyn_entry.get("ran") and (
+            (dyn_entry.get("health") or {}).get("status") not in AH.UNUSABLE_STATUSES
+        ):
+            dyn_cov = (COV.stage_status(wd, stale_after_days=stale_after_days, cfg=cfg).get("dynamic") or {}).get("dynamic_coverage")
+    else:
+        dyn_cov = (COV.stage_status(wd, stale_after_days=stale_after_days, cfg=cfg).get("dynamic") or {}).get("dynamic_coverage")
     if isinstance(dyn_cov, dict):
         out_doc["dynamic"] = dyn_cov
     # Additive: strict per-artefact health over the core stage results and the

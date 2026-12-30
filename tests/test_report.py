@@ -1166,6 +1166,70 @@ class TestSarifEnrichment(unittest.TestCase):
         }}))
         self.assertFalse(doc_err["runs"][0]["invocations"][0]["executionSuccessful"])
 
+    def test_sarif_execution_successful_is_false_when_stage_is_stale(self):
+        results = [{"rule_id": "NET-CLEARTEXT", "title": "Cleartext", "severity": "high",
+                    "confidence": "confirmed", "location": "runtime", "evidence": "http://a"}]
+        doc_stale = json.loads(R.render_sarif(results, context={"coverage_data": {
+            "stages": {
+                "inventory": {"state": "ok", "ran": True, "stale": False},
+                "static": {"state": "ok", "ran": True, "stale": True},
+            },
+        }}))
+        self.assertFalse(doc_stale["runs"][0]["invocations"][0]["executionSuccessful"])
+
+    def test_sarif_emits_arbitration_for_corroborated_and_refuted(self):
+        findings = [
+            {
+                "rule_id": "NET-CLEARTEXT",
+                "title": "Corroborated",
+                "severity": "high",
+                "confidence": "confirmed",
+                "location": "A.java:1",
+                "evidence": "http://a.test",
+                "arbitration": {"state": "corroborated"},
+            },
+            {
+                "rule_id": "CRYPTO-ECB",
+                "title": "Refuted",
+                "severity": "high",
+                "confidence": "confirmed",
+                "location": "B.java:2",
+                "evidence": "AES/ECB",
+                "arbitration": {"state": "refuted_by_observation"},
+            },
+            {
+                "rule_id": "STORE-EXTERNAL",
+                "title": "Plain",
+                "severity": "medium",
+                "confidence": "likely",
+                "location": "C.java:3",
+                "evidence": "ext",
+            },
+        ]
+        doc = json.loads(R.render_sarif(findings))
+        by_rule = {r["ruleId"]: r for r in doc["runs"][0]["results"]}
+        self.assertEqual(by_rule["NET-CLEARTEXT"]["kind"], "fail")
+        self.assertEqual(by_rule["NET-CLEARTEXT"]["properties"]["arbitration"], "corroborated")
+        self.assertEqual(by_rule["CRYPTO-ECB"]["kind"], "review")
+        self.assertEqual(by_rule["CRYPTO-ECB"]["properties"]["arbitration"], "refuted_by_observation")
+        self.assertNotIn("arbitration", by_rule["STORE-EXTERNAL"]["properties"])
+
+        # Non-string or whitespace-only arbitration.state values must not be
+        # stringified into properties.arbitration.
+        malformed = [
+            {**findings[2], "rule_id": f"MAL-{i}", "arbitration": arb}
+            for i, arb in enumerate((
+                {"state": 123},
+                {"state": True},
+                {"state": ["corroborated"]},
+                {"state": "   "},
+                "corroborated",
+            ))
+        ]
+        m_doc = json.loads(R.render_sarif(malformed))
+        for res in m_doc["runs"][0]["results"]:
+            self.assertNotIn("arbitration", res["properties"])
+
 
 class TestExplicitConfigPropagation(unittest.TestCase):
     """Ensure render_app() and run() forward explicit cfg to every helper."""

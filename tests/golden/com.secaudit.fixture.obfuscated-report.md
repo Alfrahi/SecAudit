@@ -159,7 +159,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | MASVS-STORAGE-1 | 3 | Medium | fail | Data written to world-readable external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
 | MASVS-STORAGE-2 | 3 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key |
 
-_Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
+_Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (rendered as `refuted`, not counted as defects; excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in

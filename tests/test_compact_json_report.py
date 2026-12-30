@@ -194,6 +194,28 @@ class TestCompactJsonReport(unittest.TestCase):
             self.assertIn("sdk_findings", doc)
             self.assertIn("coverage", doc)
 
+    def test_build_json_report_doc_version_matches_badging_in_both_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg, apk = self._seed_app(root)
+            wd = root / "work" / "com.example.compact"
+            C.write_json(wd / "inventory.json", {
+                "package": "com.example.compact",
+                "sha256": "abcd1234" * 8,
+                "badging": {
+                    "lines": {
+                        "package": ["package: name='com.example.compact' versionCode='7' versionName='9.8.7'"],
+                    }
+                },
+            })
+            default_doc = R.build_json_report_doc(apk, cfg=cfg, compact_json=False)
+            compact_doc = R.build_json_report_doc(apk, cfg=cfg, compact_json=True)
+            full_res = R.render_app(apk, cfg=cfg, fmt="json")
+            full_doc = json.loads(full_res.path.read_text(encoding="utf-8"))
+            self.assertEqual(full_doc["metadata"]["version"], "9.8.7")
+            self.assertEqual(default_doc["metadata"]["version"], "9.8.7")
+            self.assertEqual(compact_doc["metadata"]["version"], "9.8.7")
+
 
 if __name__ == "__main__":
     unittest.main()

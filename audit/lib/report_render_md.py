@@ -10,7 +10,6 @@ from . import common as C
 from . import coverage as COV
 from . import remediation_examples as REMEX
 from . import rules_code as RC
-from . import schema as SC
 from .report_common import (
     CONF_RANK,
     _canonical_rule_id,
@@ -38,6 +37,7 @@ from .report_render_common import (
     render_owasp_top10_markdown,
 )
 from .report_score import (
+    _is_refuted,
     CVSS_HEURISTIC_DISCLAIMER,
     SCORE_LEGEND,
     _sdk_findings_cap,
@@ -673,8 +673,9 @@ def _masvs_table(findings: list[dict]) -> str:
         fs = active_by.get(control, [])
         sups = suppressed_by.get(control, [])
         numsup = len(sups)
-        defects = [f for f in fs if not _is_positive(f)]
+        defects = [f for f in fs if not _is_positive(f) and not _is_refuted(f)]
         positives = [f for f in fs if _is_positive(f)]
+        refuted = [f for f in fs if not _is_positive(f) and _is_refuted(f)]
         if defects:
             worst = max(
                 (str(f.get("severity", "info")) for f in defects),
@@ -697,6 +698,8 @@ def _masvs_table(findings: list[dict]) -> str:
             verdict = "positive"
         elif numsup:
             verdict = "accepted risk"
+        elif refuted:
+            verdict = "refuted"
         else:
             verdict = "info"
         examples = "; ".join(sorted({_clean_cell(f.get("title")) for f in defects})[:3]) or "—"
@@ -738,19 +741,27 @@ def _masvs_domain(control: str) -> str:
     return m.group(1) if m else control
 
 
-def _highest_cvss(findings: list[dict]) -> tuple[float, str | None] | None:
-    """The highest resolved CVSS base score in ``findings``, with its vector."""
-    best: tuple[float, str | None] | None = None
+def _highest_cvss(
+    findings: list[dict],
+    *,
+    use_heuristic: bool = False,
+) -> tuple[float, str | None, bool] | None:
+    """The highest resolved CVSS base score in ``findings``, with vector and heuristic flag."""
+    best: tuple[float, str | None, bool] | None = None
     for f in findings:
-        cvss, vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
-        if cvss is not None and (best is None or cvss > best[0]):
-            best = (cvss, vec)
+        cvss, vec, is_h = _resolve_finding_cvss(f, use_heuristic=use_heuristic)
+        if cvss is not None and (
+            best is None
+            or cvss > best[0]
+            or (cvss == best[0] and best[2] and not is_h)
+        ):
+            best = (cvss, vec, is_h)
     return best
 
 
-def _exec_priority_sort_key(f: dict) -> tuple:
+def _exec_priority_sort_key(f: dict, *, use_heuristic_cvss: bool = False) -> tuple:
     """Priority order for remediation items: severity, CVSS, confidence, rule id."""
-    cvss, _vec = SC.resolve_cvss_pair(f.get("cvss"), f.get("cvss_vector"))
+    cvss, _vec, _is_h = _resolve_finding_cvss(f, use_heuristic=use_heuristic_cvss)
     conf = str(f.get("confidence", "potential")).lower()
     return (
         -C.SEV_ORDER.get(str(f.get("severity", "info")), 0),
@@ -919,13 +930,15 @@ def executive_summary(
     primary = [f for f in (primary or []) if isinstance(f, dict)]
     positives = [f for f in (positives or []) if isinstance(f, dict)]
     lines: list[str] = ["## Executive summary", ""]
-    cvss, vec = _highest_cvss(primary) or (None, None)
+    use_h_cvss = cvss_enabled(cfg)
+    cvss, vec, is_h_cvss = _highest_cvss(primary, use_heuristic=use_h_cvss) or (None, None, False)
     posture = (
         f"**Risk posture:** risk score {int(score)}/100 — {_clean_cell(str(rating))}"
         f" (posture grade {posture_grade(str(rating))})"
     )
     if cvss is not None:
-        posture += (f". Highest CVSS base score among the reported findings: {cvss:.1f}"
+        h_label = " heuristic" if is_h_cvss else ""
+        posture += (f". Highest CVSS base score among the reported findings: {cvss:.1f}{h_label}"
                     + (f" (`{_prose_code(vec)}`)" if vec else ""))
     posture += "."
     lines.append(posture)
@@ -942,8 +955,7 @@ def executive_summary(
         f for f in primary
         if C.SEV_ORDER.get(str(f.get("severity", "info")), 0) > C.SEV_ORDER["info"]
     ]
-    ranked = sorted(actionable, key=_exec_priority_sort_key)
-    use_h_cvss = cvss_enabled(cfg)
+    ranked = sorted(actionable, key=lambda f: _exec_priority_sort_key(f, use_heuristic_cvss=use_h_cvss))
     if ranked:
         shown = ranked[:max(1, int(max_priority_items))]
         lines.append("**Priority actions:**")

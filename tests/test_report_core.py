@@ -3349,6 +3349,162 @@ class TestHtmlVisualSummaryAndBadges(unittest.TestCase):
         for cls in ("verif-unverified", "expl-possible", "expl-unknown", "expl-not-applicable", "expl-not_applicable"):
             self.assertIn(f".{cls}", html_out)
 
+    def test_refuted_only_control_renders_zero_defects_and_refuted_verdict(self):
+        refuted_finding = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Refuted cleartext finding",
+            "severity": "high",
+            "confidence": "confirmed",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:10",
+            "evidence": "http://api.backend.test",
+            "arbitration": {"state": "refuted_by_observation"},
+        }
+        table = R._masvs_table([refuted_finding])
+        self.assertIn("| MASVS-NETWORK-1 | 0 | Informational | refuted | — |", table)
+        self.assertNotIn("| fail |", table)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            wd = work / "com.example.refuted"
+            wd.mkdir(parents=True)
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {
+                "package": "com.example.refuted",
+                "sha256": C.sha256_file(apk),
+                "version_name": "1.0.0",
+            })
+            C.write_json(wd / "static.json", {
+                "package": "com.example.refuted",
+                "findings": [refuted_finding],
+            })
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            md = res.path.read_text(encoding="utf-8")
+            self.assertIn("rendered as `refuted`, not counted as defects", md)
+            self.assertIn("| MASVS-NETWORK-1 | 0 | Informational | refuted | — |", md)
+            cov = C.read_json(wd / "coverage.json")
+            ctrl = next(c for c in cov["controls"] if c["id"] == "MASVS-NETWORK-1")
+            self.assertEqual(ctrl["findings"], 0)
+            self.assertEqual(ctrl["leads"], 0)
+
+    def test_exec_summary_heuristic_cvss_headline_and_ranking(self):
+        # NET-CLEARTEXT (7.5) has a higher heuristic CVSS than LOG-SENSITIVE
+        # (6.2); with report.cvss_enabled true, the headline must label the
+        # score heuristic and priority ranking must follow heuristic CVSS.
+        f_low_h = {
+            "rule_id": "LOG-SENSITIVE",
+            "title": "Sensitive log",
+            "severity": "high",
+            "confidence": "confirmed",
+            "masvs": "MASVS-STORAGE-2",
+            "location": "A.java:1",
+            "evidence": "Log.d",
+        }
+        f_high_h = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext HTTP",
+            "severity": "high",
+            "confidence": "confirmed",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "B.java:2",
+            "evidence": "http://api.backend.test",
+        }
+        status = {"inventory": {"ran": True, "status": "ok"}, "static": {"ran": True, "status": "ok"}}
+        es_off = R.executive_summary([f_low_h, f_high_h], 60, "fair", status, cfg={"report": {"cvss_enabled": False}})
+        self.assertNotIn("Highest CVSS base score", es_off)
+        self.assertLess(es_off.index("Sensitive log"), es_off.index("Cleartext HTTP"))
+
+        es_on = R.executive_summary([f_low_h, f_high_h], 60, "fair", status, cfg={"report": {"cvss_enabled": True}})
+        self.assertIn("Highest CVSS base score among the reported findings: 7.5 heuristic", es_on)
+        self.assertLess(es_on.index("Cleartext HTTP"), es_on.index("Sensitive log"))
+
+        # Tie between authoritative and heuristic 7.5 prefers authoritative
+        # regardless of input order (no "heuristic" suffix in the headline).
+        f_auth = {
+            **f_low_h,
+            "cvss": 7.5,
+            "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+        }
+        for pair in ([f_high_h, f_auth], [f_auth, f_high_h]):
+            es_tie = R.executive_summary(pair, 60, "fair", status, cfg={"report": {"cvss_enabled": True}})
+            self.assertIn(
+                "Highest CVSS base score among the reported findings: 7.5 (`CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N`).",
+                es_tie,
+            )
+
+    def test_cross_format_contradiction_canary_stale_and_unhealthy_dynamic(self):
+        import os
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            slug = "com.example.canary"
+            wd = work / slug
+            (wd / "dynamic").mkdir(parents=True)
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK\x03\x04canary")
+            (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {
+                "package": slug,
+                "sha256": C.sha256_file(apk),
+                "version_name": "3.2.1",
+            })
+            static_path = wd / "static.json"
+            C.write_json(static_path, {
+                "package": slug,
+                "findings": [{
+                    "rule_id": "NET-CLEARTEXT",
+                    "title": "Cleartext HTTP",
+                    "severity": "high",
+                    "confidence": "confirmed",
+                    "masvs": "MASVS-NETWORK-1",
+                    "location": "Net.java:10",
+                    "evidence": "http://api.backend.test",
+                }],
+            })
+            # Age static.json beyond the default 30-day staleness window.
+            old_ts = time.time() - (45 * 86400)
+            os.utime(static_path, (old_ts, old_ts))
+            # Parseable but unhealthy dynamic artefact (missing findings list).
+            C.write_json(wd / "dynamic" / "findings.json", {
+                "package": slug,
+                "exercise_coverage": {
+                    "mode": "deep",
+                    "counts": {"activities_exercised": 1},
+                    "targets_discovered": {"activities": 2},
+                },
+            })
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+
+            md = R.render_app(apk, cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+            full_json = json.loads(R.render_app(apk, cfg=cfg, fmt="json").path.read_text(encoding="utf-8"))
+            non_compact = R.build_json_report_doc(apk, cfg=cfg, compact_json=False)
+            compact = R.build_json_report_doc(apk, cfg=cfg, compact_json=True)
+            sarif = json.loads(R.render_app(apk, cfg=cfg, fmt="sarif").path.read_text(encoding="utf-8"))
+            cov = C.read_json(wd / "coverage.json")
+
+            # Stale stage and unhealthy dynamic agree across every format.
+            self.assertTrue(cov["stages"]["static"]["stale"])
+            self.assertFalse(cov["stages"]["dynamic"]["ran"])
+            self.assertNotIn("dynamic", cov)
+            self.assertNotIn("dynamic", compact["coverage"])
+            self.assertNotIn("dynamic_coverage", full_json.get("metadata", {}))
+            self.assertNotIn("dynamic_coverage", non_compact.get("metadata", {}))
+            self.assertIn("| dynamic | error (", md)
+            self.assertNotIn("Dynamic Runtime & Exercise Coverage", md)
+            self.assertFalse(sarif["runs"][0]["invocations"][0]["executionSuccessful"])
+            self.assertTrue(sarif["runs"][0]["properties"]["stage_coverage"]["static"]["stale"])
+            self.assertEqual(full_json["metadata"]["version"], "3.2.1")
+            self.assertEqual(non_compact["metadata"]["version"], "3.2.1")
+            self.assertEqual(compact["metadata"]["version"], "3.2.1")
+
 
 if __name__ == "__main__":
     unittest.main()

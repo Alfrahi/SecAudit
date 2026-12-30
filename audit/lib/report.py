@@ -702,11 +702,13 @@ def render_app(apk: Path, include_potential: bool = False,
     masvs_pop_note = (
         "\n_Population: primary defects (including potential leads via `--include-potential`), "
         "positive controls, and arbitration-downgraded first-party findings "
-        "(excluding third-party SDK findings; suppressed-only controls appear as `accepted risk`)._\n"
+        "(rendered as `refuted`, not counted as defects; excluding third-party SDK findings; "
+        "suppressed-only controls appear as `accepted risk`)._\n"
         if include_potential
         else "\n_Population: primary defects (`confirmed`/`likely`), positive controls, and "
-        "arbitration-downgraded first-party findings (excluding Appendix B potential leads and "
-        "third-party SDK findings; suppressed-only controls appear as `accepted risk`)._\n"
+        "arbitration-downgraded first-party findings (rendered as `refuted`, not counted as "
+        "defects; excluding Appendix B potential leads and third-party SDK findings; "
+        "suppressed-only controls appear as `accepted risk`)._\n"
     )
     context = {
         "pkg": vm.package,
@@ -869,6 +871,7 @@ def build_json_report_doc(
     context: dict[str, Any] = {
         "pkg": vm.package,
         **({"platform": vm.platform} if vm.platform == "ios" else {}),
+        "version": vm.version,
         "apk": vm.apk,
         "sha": vm.sha256,
         "target_identity": vm.target_identity,
@@ -915,16 +918,18 @@ def build_json_report_doc(
     }
     if compact_json:
         context.update({
-            "version": vm.inventory.get("version_name") or vm.inventory.get("version") or "?",
             "framework_info": vm.framework if isinstance(vm.framework, dict) else {},
             "coverage_data": _compact_coverage_payload(
                 vm.cov_doc or {}, plugins_status=vm.plugins_status),
             "reachability_data": _compact_reachability_payload(vm.comp_graph, vm.wv_trust),
         })
     else:
-        dyn_cov = COV.dynamic_coverage_details(
-            C.work_dir(cfg=c) / slug / "dynamic" / "findings.json"
+        dyn_status = COV.stage_status(
+            C.work_dir(cfg=c) / slug,
+            stale_after_days=_stale_after_days(c),
+            cfg=c,
         )
+        dyn_cov = (dyn_status.get("dynamic") or {}).get("dynamic_coverage")
         if isinstance(dyn_cov, dict):
             context["dynamic_coverage_data"] = dyn_cov
         if vm.plugins_status:
