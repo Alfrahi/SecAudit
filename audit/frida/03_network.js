@@ -15,7 +15,7 @@ __register(function () {
         url: __clip(cleanUrl, 240),
         host: host,
         host_class: __hostClass(host),
-        cleartext: /^http:/.test(String(cleanUrl)),
+        cleartext: /^(?:http|ws):/i.test(String(cleanUrl)),
         scheme: __safe(function () { return String(cleanUrl).split(':')[0]; }, '')
       });
       return this.$init(spec);
@@ -35,7 +35,7 @@ __register(function () {
         url: __clip(cleanUrl, 240),
         host: host,
         host_class: __hostClass(host),
-        cleartext: /^http:/.test(cleanUrl)
+        cleartext: /^(?:http|ws):/i.test(cleanUrl)
       });
       return this.connect();
     };
@@ -57,7 +57,7 @@ __register(function () {
         host_class: __hostClass(host),
         // Without this flag even a cleartext OkHttp request was demoted to an
         // informational note, because only the java.net.URL hook set it.
-        cleartext: /^http:/.test(cleanUrl),
+        cleartext: /^(?:http|ws):/i.test(cleanUrl),
         headers: __safe(function () {
           if (!req || !req.headers) return [];
           var names = req.headers().names();
@@ -84,7 +84,7 @@ __register(function () {
         url: __clip(cleanUrl, 240),
         host: host,
         host_class: __hostClass(host),
-        cleartext: /^http:/.test(cleanUrl)
+        cleartext: /^(?:http|ws):/i.test(cleanUrl)
       });
       return this.enqueue(cb);
     };

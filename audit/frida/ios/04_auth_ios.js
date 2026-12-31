@@ -30,7 +30,43 @@ __register(function () {
     return LA_POLICY_NAMES[n] || ('raw:' + policy);
   }
 
-  var _wrappedReplyKeys = {};
+  var _MAX_WRAPPED_REPLIES = 512;
+  var _wrappedReplyMap = {};
+  var _wrappedReplyOrder = [];
+
+  function _blockInvokeSig(blk, fn) {
+    var invSig = __safe(function () {
+      if (!blk || !blk.handle || typeof blk.handle.add !== 'function') return '';
+      var offset = (typeof Process !== 'undefined' && Process.pointerSize === 4) ? 12 : 16;
+      var p = blk.handle.add(offset).readPointer();
+      if (!p || (p.isNull && p.isNull())) return '';
+      if (typeof p.strip === 'function') p = p.strip();
+      return 'inv:' + String(p);
+    }, '') || '';
+    if (invSig) return invSig;
+    var fnSig = __safe(function () { return String(fn); }, '') || '';
+    return fnSig ? ('fn:' + fnSig) : '';
+  }
+
+  function _isReplyAlreadyWrapped(k, blk, origFn) {
+    if (!k || !Object.prototype.hasOwnProperty.call(_wrappedReplyMap, k)) return false;
+    var origSig = _blockInvokeSig(blk, origFn);
+    if (!origSig) return false;
+    return _wrappedReplyMap[k] === origSig;
+  }
+
+  function _recordWrappedReply(k, blk, wrappedFn) {
+    if (!k) return;
+    var sig = _blockInvokeSig(blk, wrappedFn);
+    if (!sig) return;
+    if (!Object.prototype.hasOwnProperty.call(_wrappedReplyMap, k)) {
+      _wrappedReplyOrder.push(k);
+    }
+    _wrappedReplyMap[k] = sig;
+    while (_wrappedReplyOrder.length > _MAX_WRAPPED_REPLIES) {
+      delete _wrappedReplyMap[_wrappedReplyOrder.shift()];
+    }
+  }
 
   function _addrKey(p) {
     if (!p) return '';
@@ -70,16 +106,22 @@ __register(function () {
         if (!replyPtr || (replyPtr.isNull && replyPtr.isNull())) return;
         if (typeof ObjC === 'undefined' || typeof ObjC.Block !== 'function') return;
         __safe(function () {
-          // A reused reply block pointer yields a fresh JS wrapper per call,
-          // so the wrap must be keyed on the pointer itself to stay single.
-          var blkKey = _addrKey(replyPtr);
-          if (blkKey && _wrappedReplyKeys[blkKey]) return;
+          // A reused reply block pointer yields a fresh JS wrapper per call;
+          // record the installed wrapper signature per pointer (bounded FIFO)
+          // so live blocks are not double-wrapped while reallocated pointers
+          // with a new implementation are wrapped again.
           var blk = new ObjC.Block(replyPtr);
+          var blkKey = _addrKey(replyPtr);
+          var preInv = _blockInvokeSig(blk, null);
+          if (preInv.indexOf('inv:') === 0 && blkKey &&
+              Object.prototype.hasOwnProperty.call(_wrappedReplyMap, blkKey) &&
+              _wrappedReplyMap[blkKey] === preInv) {
+            return;
+          }
           var orig = blk.implementation;
           if (!orig || blk.__secAuditWrapped) return;
-          if (blkKey) _wrappedReplyKeys[blkKey] = true;
-          blk.__secAuditWrapped = true;
-          blk.implementation = function (success, error) {
+          if (_isReplyAlreadyWrapped(blkKey, blk, orig)) return;
+          var wrapped = function (success, error) {
             var ok = _replySuccess(success);
             var outcome = ok ? 'success' : 'unknown_error';
             var errCode = null;
@@ -101,6 +143,9 @@ __register(function () {
             });
             return orig(success, error);
           };
+          blk.implementation = wrapped;
+          blk.__secAuditWrapped = true;
+          _recordWrappedReply(blkKey, blk, wrapped);
         });
       }
     });

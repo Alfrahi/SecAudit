@@ -4510,3 +4510,236 @@ class TestIosCustomHooks(unittest.TestCase):
                         self.assertFalse(rt.get("resumed"))
                 finally:
                     gate.set()
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_ios_ssl_boringssl_ambiguity_passive_and_block_reuse(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle_unpin, _ = IOS.load_ios_scripts(opts={"unpin": True}, include_objc_bridge=False)
+        bundle_passive, _ = IOS.load_ios_scripts(opts={"unpin": False}, include_objc_bridge=False)
+
+        runner = r"""
+const vm = require('vm');
+function runCase(bundle, matches) {
+  const emitted = [];
+  const attaches = [];
+  const ctx = {
+    console,
+    setTimeout: () => 0,
+    clearTimeout: () => {},
+    send: (msg) => emitted.push(msg),
+    __opts: () => ({}),
+    ptr: (v) => ({
+      _v: v,
+      isNull: () => v === 0,
+      toInt32: () => Number(v),
+      toString: () => '0x' + Number(v).toString(16),
+    }),
+    Process: {
+      arch: 'arm64',
+      findModuleByName: (name) => (name === 'Flutter' ? { name: 'Flutter', base: { _v: 0x1000 }, size: 4096, enumerateSymbols: () => [] } : null),
+      enumerateModules: () => [],
+    },
+    Module: {
+      findExportByName: () => null,
+      enumerateSymbols: () => [],
+    },
+    Memory: {
+      scanSync: () => matches.map((a) => ({ address: { _v: a, toString: () => '0x' + a.toString(16) } })),
+      writePointer: () => {},
+      writeU32: () => {},
+      readU32: () => 4,
+      readUtf8String: () => '',
+    },
+    Interceptor: { attach: (addr, cb) => attaches.push({ addr, cb }) },
+    ObjC: {
+      available: true,
+      Object: function (p) { return p; },
+      Block: function (b) { return b; },
+      classes: {
+        NSURLCredential: { credentialForTrust_: (t) => ({ credFor: t }) },
+        ConnDelegate: {
+          $ownMethods: ['- connection:willSendRequestForAuthenticationChallenge:'],
+          '- connection:willSendRequestForAuthenticationChallenge:': { implementation: { sym: 'conn.challenge' } },
+        },
+        NSURLSession: {
+          '- dataTaskWithRequest:completionHandler:': { implementation: { sym: 'sess.dataTask' } },
+        },
+        LAContext: {
+          '- evaluatePolicy:localizedReason:reply:': { implementation: { sym: 'la.eval' } },
+        },
+      },
+    },
+  };
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(bundle, ctx);
+  return { emitted, attaches };
+}
+
+// 1. Ambiguous arm64 BoringSSL matches with unpin=true attach 0 hooks.
+const ambig = runCase(process.argv[1], [0x2000, 0x3000]);
+const ambigEv = ambig.emitted.find((e) => e.hook === '_util' && e.data.module === 'Flutter');
+
+// 2. Single arm64 match with unpin=false attaches 0 hooks and never emits native_ssl_hooked.
+const passive = runCase(process.argv[2], [0x2000]);
+const passiveEv = passive.emitted.find((e) => e.hook === '_util' && e.data.module === 'Flutter');
+
+// 2b. Single arm64 match with unpin=true attaches exactly 1 hook and emits native_ssl_hooked.
+const single = runCase(process.argv[1], [0x2000]);
+const singleEv = single.emitted.find((e) => e.hook === '_util' && e.data.module === 'Flutter');
+
+// 3. NSURLConnection.challenge ignores non-ServerTrust auth methods.
+const connAttach = ambig.attaches.find((a) => a.addr && a.addr.sym === 'conn.challenge');
+const senderCalled = [];
+connAttach.cb.onEnter([
+  null, null, null,
+  {
+    protectionSpace: () => ({
+      host: () => 'auth.example',
+      authenticationMethod: () => 'NSURLAuthenticationMethodHTTPBasic',
+      serverTrust: () => ({ st: 1 }),
+    }),
+    sender: () => ({ useCredential_forAuthenticationChallenge_: () => senderCalled.push(1) }),
+  },
+]);
+
+// 4. Reused block pointer with a different origImpl is wrapped again (network + auth).
+const dataAttach = ambig.attaches.find((a) => a.addr && a.addr.sym === 'sess.dataTask');
+const blkNet1 = { isNull: () => false, toString: () => '0xabc', implementation: function firstNet() { return 1; } };
+const blkNet2 = { isNull: () => false, toString: () => '0xabc', implementation: function secondNet() { return 2; } };
+dataAttach.cb.onEnter([null, null, { URL: () => ({ absoluteString: () => 'https://example.com' }) }, blkNet1]);
+dataAttach.cb.onEnter([null, null, { URL: () => ({ absoluteString: () => 'https://example.com' }) }, blkNet2]);
+
+const laAttach = ambig.attaches.find((a) => a.addr && a.addr.sym === 'la.eval');
+const blkLa1 = { isNull: () => false, toString: () => '0xdef', implementation: function firstReply() { return 1; } };
+const blkLa2 = { isNull: () => false, toString: () => '0xdef', implementation: function secondReply() { return 2; } };
+laAttach.cb.onEnter([null, null, { toInt32: () => 1 }, { toString: () => 'reason' }, blkLa1]);
+laAttach.cb.onEnter([null, null, { toInt32: () => 1 }, { toString: () => 'reason' }, blkLa2]);
+
+// 5. Real-Frida ObjC.Block invoke-pointer semantics (getter always returns native stub,
+// handle.add(16).readPointer().strip() exposes the installed invoke address, and repeat
+// live hits skip calling the expensive implementation getter altogether).
+const blockStore = { '0xface': { invoke: '0x1111', wraps: 0, getterCalls: 0, offsets: [] } };
+function makeFridaBlock(p) {
+  const st = blockStore[String(p)];
+  return {
+    handle: {
+      add: (off) => {
+        st.offsets.push(off);
+        return {
+          readPointer: () => ({
+            isNull: () => false,
+            strip: () => ({ toString: () => st.invoke }),
+            toString: () => st.invoke + '_pac',
+          }),
+        };
+      },
+    },
+    get implementation() {
+      st.getterCalls += 1;
+      return function () { return 'native'; };
+    },
+    set implementation(_fn) {
+      st.wraps += 1;
+      st.invoke = '0x999' + st.wraps;
+    },
+  };
+}
+const fridaCtx = {
+  console, setTimeout: () => 0, clearTimeout: () => {},
+  send: () => {}, __opts: () => ({ unpin: false }),
+  ptr: (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v), toString: () => '0x' + Number(v).toString(16) }),
+  Process: { arch: 'arm64', pointerSize: 8, findModuleByName: () => null, enumerateModules: () => [] },
+  Module: { findExportByName: () => null, enumerateSymbols: () => [] },
+  Interceptor: { attach: (addr, cb) => fridaAttaches.push({ addr, cb }) },
+  ObjC: {
+    available: true,
+    Object: function (p) { return p; },
+    Block: makeFridaBlock,
+    classes: {
+      NSURLSession: { '- dataTaskWithRequest:completionHandler:': { implementation: { sym: 'f.dataTask' } } },
+      LAContext: { '- evaluatePolicy:localizedReason:reply:': { implementation: { sym: 'f.la' } } },
+    },
+  },
+};
+const fridaAttaches = [];
+fridaCtx.globalThis = fridaCtx;
+vm.createContext(fridaCtx);
+vm.runInContext(process.argv[2], fridaCtx);
+const fData = fridaAttaches.find((a) => a.addr && a.addr.sym === 'f.dataTask');
+const facePtr = { isNull: () => false, toString: () => '0xface' };
+fData.cb.onEnter([null, null, { URL: () => ({ absoluteString: () => 'https://example.com' }) }, facePtr]);
+// Same live block: invoke pointer matches installed wrapper -> must NOT double-wrap.
+fData.cb.onEnter([null, null, { URL: () => ({ absoluteString: () => 'https://example.com' }) }, facePtr]);
+const wrapsWhileLive = blockStore['0xface'].wraps;
+const getterCallsWhileLive = blockStore['0xface'].getterCalls;
+// Reallocated block at same pointer with a new invoke pointer -> MUST wrap again.
+blockStore['0xface'].invoke = '0x2222';
+fData.cb.onEnter([null, null, { URL: () => ({ absoluteString: () => 'https://example.com' }) }, facePtr]);
+const wrapsAfterReuse = blockStore['0xface'].wraps;
+
+// 6. Memory.scanSync throwing yields pattern_scan_error without misleading match_count.
+const scanErrEmitted = [];
+const scanErrCtx = {
+  console, setTimeout: () => 0, clearTimeout: () => {},
+  send: (msg) => scanErrEmitted.push(msg),
+  __opts: () => ({}),
+  ptr: (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v), toString: () => '0x' + Number(v).toString(16) }),
+  Process: {
+    arch: 'arm64',
+    findModuleByName: (name) => (name === 'Flutter' ? { name: 'Flutter', base: { _v: 0x1000 }, size: 4096, enumerateSymbols: () => [] } : null),
+    enumerateModules: () => [],
+  },
+  Module: { findExportByName: () => null, enumerateSymbols: () => [] },
+  Memory: { scanSync: () => { throw new Error('guard page'); } },
+  Interceptor: { attach: () => {} },
+  ObjC: { available: true, Object: function (p) { return p; }, Block: function (b) { return b; }, classes: {} },
+};
+scanErrCtx.globalThis = scanErrCtx;
+vm.createContext(scanErrCtx);
+vm.runInContext(process.argv[1], scanErrCtx);
+const scanErrEv = scanErrEmitted.find((e) => e.hook === '_util' && e.data.module === 'Flutter');
+
+console.log(JSON.stringify({
+  ambigEv: ambigEv && ambigEv.data,
+  ambigPatternAttaches: ambig.attaches.filter((a) => a.addr && (a.addr._v === 0x2000 || a.addr._v === 0x3000)).length,
+  passiveEv: passiveEv && passiveEv.data,
+  passivePatternAttaches: passive.attaches.filter((a) => a.addr && a.addr._v === 0x2000).length,
+  singleEv: singleEv && singleEv.data,
+  singlePatternAttaches: single.attaches.filter((a) => a.addr && a.addr._v === 0x2000).length,
+  connBypassed: senderCalled.length,
+  connEvents: ambig.emitted.filter((e) => e.data && String(e.data.event || '').indexOf('NSURLConnection.challenge') === 0).length,
+  netWrappedBoth: !!(blkNet1.__secAuditWrapped && blkNet2.__secAuditWrapped),
+  laWrappedBoth: !!(blkLa1.__secAuditWrapped && blkLa2.__secAuditWrapped),
+  wrapsWhileLive,
+  getterCallsWhileLive,
+  wrapsAfterReuse,
+  scanOffsets: blockStore['0xface'].offsets,
+  scanErrEv: scanErrEv && scanErrEv.data,
+}));
+"""
+        res = subprocess.run([node, "-e", runner, bundle_unpin, bundle_passive], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"node failed:\n{res.stdout}\n{res.stderr}")
+        out = json.loads(res.stdout)
+        self.assertEqual(out["ambigEv"]["event"], "native_ssl_hook_unavailable")
+        self.assertEqual(out["ambigEv"]["reason"], "ambiguous_pattern_match")
+        self.assertEqual(out["ambigEv"]["match_count"], 2)
+        self.assertEqual(out["ambigPatternAttaches"], 0)
+        self.assertEqual(out["passiveEv"]["event"], "native_ssl_hook_unavailable")
+        self.assertEqual(out["passiveEv"]["reason"], "stripped_symbols_unpin_disabled")
+        self.assertNotIn("match_count", out["passiveEv"])
+        self.assertEqual(out["passivePatternAttaches"], 0)
+        self.assertEqual(out["singleEv"]["event"], "native_ssl_hooked")
+        self.assertEqual(out["singlePatternAttaches"], 1)
+        self.assertEqual(out["connBypassed"], 0)
+        self.assertEqual(out["connEvents"], 0)
+        self.assertTrue(out["netWrappedBoth"])
+        self.assertTrue(out["laWrappedBoth"])
+        self.assertEqual(out["wrapsWhileLive"], 1)
+        self.assertEqual(out["getterCallsWhileLive"], 1)
+        self.assertEqual(out["wrapsAfterReuse"], 2)
+        self.assertTrue(all(o == 16 for o in out["scanOffsets"]))
+        self.assertEqual(out["scanErrEv"]["event"], "native_ssl_hook_unavailable")
+        self.assertEqual(out["scanErrEv"]["reason"], "pattern_scan_error")
+        self.assertNotIn("match_count", out["scanErrEv"])
