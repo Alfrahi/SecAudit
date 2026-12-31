@@ -320,14 +320,13 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
     it does not gate confidence preservation or corroborated/refuted arbitration,
     which are governed by ``report.dynamic_arbitration``.
     """
-    cfg_report = C.as_config(cfg).get("report") or {}
-    if not cfg_report.get("dynamic_arbitration", True):
+    if not C.config_bool(cfg, "report.dynamic_arbitration", True):
         return findings
 
     if observations is None:
         return findings
 
-    corr_enabled = bool(cfg_report.get("correlation", True))
+    corr_enabled = C.config_bool(cfg, "report.correlation", True)
     obs_by_rule: dict[str, list[dict]] = {}
     for obs in observations:
         if not isinstance(obs, dict):

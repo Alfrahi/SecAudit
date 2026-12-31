@@ -679,7 +679,7 @@ def trust_legacy_artefacts(cfg: C.Config | dict | None = None) -> bool:
     """Operator opt-in to load legacy (identity-less) artefacts on a
     identity-aware work directory.  Default off: without a recorded identity
     the loader cannot prove evidence belongs to this target."""
-    return bool(C.as_config(cfg).get("report.trust_legacy_artefacts", False))
+    return C.config_bool(cfg, "report.trust_legacy_artefacts", False)
 
 
 def quarantine_verdict(

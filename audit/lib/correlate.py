@@ -1171,7 +1171,7 @@ def correlate_findings(
     - Ambiguous joins (multiple candidates without disambiguator) and incompatible
       control claims are preserved unmerged and flagged ``needs_review``.
     """
-    corr_enabled = bool(C.as_config(cfg).get("report.correlation", True))
+    corr_enabled = C.config_bool(cfg, "report.correlation", True)
     merged: list[dict] = []
     exact: dict[tuple, dict] = {}
     by_rule: dict[str, list[dict]] = {}

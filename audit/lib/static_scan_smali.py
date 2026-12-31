@@ -244,7 +244,7 @@ def scan_smali(root: Path, app_package: str = "",
         return []
     c = C.as_config(cfg)
     if include_sdk_sources is None:
-        include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
+        include_sdk_sources = C.config_bool(c, "scan.include_sdk_scan", False)
     skip = c.get("scan.skip_thirdparty_paths", [])
     C.log(f"scanning {len(target_files)} smali files with {len(RC.SMALI_COMPILED)} rules")
     hits: dict[tuple[str, str, str, str], list[dict]] = {}

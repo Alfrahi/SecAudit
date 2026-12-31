@@ -483,7 +483,7 @@ def parse_semgrep_output(
         raise ValueError("Semgrep JSON 'results' must be a list")
 
     c = C.as_config(cfg)
-    include_sdk = bool(c.get("scan.include_sdk_scan", False))
+    include_sdk = C.config_bool(c, "scan.include_sdk_scan", False)
     skip_pkgs = _skip_packages(c)
 
     resolved_pkg = str(app_package or "").strip()

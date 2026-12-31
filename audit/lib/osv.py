@@ -1444,16 +1444,59 @@ def query_offline_db(
     return parse_osv_results({"results": results}, query_deps)
 
 
+_FLAT_OSV_KEYS = (
+    "offline_db_path",
+    "offline_db_dir",
+    "max_offline_db_bytes",
+    "url",
+    "timeout_sec",
+    "max_response_bytes",
+    "max_details",
+)
+
+
+def resolve_osv_cfg(
+    cfg: dict | C.Config | None = None,
+) -> tuple[dict, dict | C.Config, str]:
+    """Normalize an OSV sub-dict or full config into ``(osv_cfg, orig_cfg, enabled_key)``.
+
+    Supports nested ``sca.osv.*`` dicts, flat dotted ``sca.osv.*`` overrides
+    (non-``None`` flat keys win over nested values; flat ``None`` values for
+    ``_FLAT_OSV_KEYS`` do not clear nested settings such as ``offline_db_path``
+    or custom ``url``), and already-unwrapped ``osv`` sub-dicts. Non-dict
+    ``sca`` / ``sca.osv`` sections degrade to empty dicts rather than raising
+    ``AttributeError``.
+    """
+    full_keys = ("enabled", *_FLAT_OSV_KEYS)
+    if cfg is None:
+        orig_cfg: dict | C.Config = C.CONFIG
+        is_full = True
+    elif isinstance(cfg, (dict, C.Config)):
+        orig_cfg = cfg
+        is_full = "sca" in cfg or any(f"sca.osv.{k}" in cfg for k in full_keys)
+    else:
+        return {}, {}, "enabled"
+
+    if not is_full:
+        return dict(orig_cfg), orig_cfg, "enabled"
+
+    sca_raw = orig_cfg.get("sca")
+    osv_raw = sca_raw.get("osv") if isinstance(sca_raw, dict) else None
+    resolved = dict(osv_raw) if isinstance(osv_raw, dict) else {}
+    for k in _FLAT_OSV_KEYS:
+        fk = f"sca.osv.{k}"
+        if fk in orig_cfg and orig_cfg[fk] is not None:
+            resolved[k] = orig_cfg[fk]
+    return resolved, orig_cfg, "sca.osv.enabled"
+
+
 def query_batch(
     dependencies: list[dict],
     cfg: dict | None = None,
     stats: dict | None = None,
 ) -> list[dict]:
     """Execute OSV vulnerability lookup (offline DB if configured, else HTTPS querybatch)."""
-    if cfg is None:
-        cfg = (C.CONFIG.get("sca") or {}).get("osv") or {}
-    elif isinstance(cfg, (dict, C.Config)) and "sca" in cfg:
-        cfg = (cfg.get("sca") or {}).get("osv") or {}
+    cfg, orig_cfg, enabled_key = resolve_osv_cfg(cfg)
 
     if stats is not None:
         stats.clear()
@@ -1476,7 +1519,7 @@ def query_batch(
                 max_db_bytes = MAX_OFFLINE_DB_BYTES
         return query_offline_db(dependencies, offline_db, max_db_bytes=max_db_bytes, stats=stats)
 
-    if not cfg.get("enabled", False):
+    if not C.config_bool(orig_cfg, enabled_key, False):
         return []
 
     queries, query_deps = build_queries(dependencies)

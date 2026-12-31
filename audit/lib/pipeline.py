@@ -570,7 +570,7 @@ def sca_partial_reason(path: Path) -> str | None:
 
 
 def _mobsf_disabled(cfg: C.Config) -> bool:
-    return not bool((C.as_config(cfg).get("mobsf") or {}).get("enabled", False))
+    return not C.config_bool(cfg, "mobsf.enabled", False)
 
 
 # Per-stage rules: the reason strings and the artefact a success writes are the

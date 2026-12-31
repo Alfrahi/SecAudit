@@ -1355,7 +1355,7 @@ def _run_mobsf_stage(
     strict: bool,
     lock: threading.Lock | None = None,
 ) -> tuple[int, int | None]:
-    enabled = bool((cfg.get("mobsf") or {}).get("enabled", False))
+    enabled = C.config_bool(cfg, "mobsf.enabled", False)
     # Engine provenance for the run manifest (resolved image reference,
     # container image ID, MobSF version): collected once for the batch,
     # recorded on ok markers only, and never allowed to fail the scan.

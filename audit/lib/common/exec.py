@@ -93,7 +93,7 @@ def child_env(cfg: Config | dict | None = None) -> dict[str, str]:
     never hands an API key or cloud credential to a child.
     """
     from .. import common as C
-    if bool(C.as_config(cfg).get("plugins", {}).get("inherit_env", False)):
+    if C.config_bool(cfg, "plugins.inherit_env", False):
         return dict(os.environ)
     env = {k: os.environ[k] for k in _TOOL_ENV_ALLOWLIST if k in os.environ}
     env["SECAUDIT_PLUGIN_ISOLATED"] = "1"

@@ -316,8 +316,7 @@ def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, s
     ``SECAUDIT_PLUGIN_ISOLATED=1`` so the child never reloads ``.env``. Only an
     explicit ``plugins.inherit_env: true`` opt-in forwards ``os.environ``.
     """
-    c = C.as_config(cfg) if cfg is not None else {}
-    if _as_bool(c.get("plugins.inherit_env"), default=False):
+    if cfg is not None and C.config_bool(cfg, "plugins.inherit_env", False):
         return dict(os.environ)
     env = {k: os.environ[k] for k in _SAFE_SUBPROCESS_ENV_KEYS if k in os.environ}
     env["SECAUDIT_PLUGIN_ISOLATED"] = "1"

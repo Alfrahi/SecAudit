@@ -596,14 +596,19 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
             if fp_cov.get("truncated"):
                 C.warn(f"DEX fingerprinting incomplete: {C.redact(str(fp_cov.get('reason') or ''))}")
 
-        osv_cfg = (c.get("sca") or {}).get("osv") or {}
-        osv_enabled = bool(osv_cfg.get("enabled", False))
+        osv_cfg, osv_orig_cfg, osv_enabled_key = osv.resolve_osv_cfg(c)
+        osv_enabled = C.config_bool(osv_orig_cfg, osv_enabled_key, False)
         osv_offline_db = str(osv_cfg.get("offline_db_path") or osv_cfg.get("offline_db_dir") or "").strip()
         osv_db_health: dict | None = None
         if osv_enabled or osv_offline_db:
             try:
                 osv_stats: dict = {}
-                osv_findings = osv.query_batch(dependencies, cfg=osv_cfg, stats=osv_stats)
+                osv_call_cfg = {
+                    k: v for k, v in osv_cfg.items()
+                    if k != "sca" and not k.startswith("sca.osv.")
+                }
+                osv_call_cfg["enabled"] = osv_enabled
+                osv_findings = osv.query_batch(dependencies, cfg=osv_call_cfg, stats=osv_stats)
                 findings.extend(osv_findings)
                 failed_details = osv_stats.get("details_failed", 0)
                 mode_prefix = "offline db; " if osv_stats.get("mode") == "offline_db" else ""

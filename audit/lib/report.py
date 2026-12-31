@@ -480,7 +480,7 @@ def render_app(apk: Path, include_potential: bool = False,
 
     sup_block = "\n".join(_format_sup_line(f) for f in suppressed)
     pkg_name = str(inv.get("package") or "")
-    v2_enabled = bool(c.get("report.baseline_v2", True))
+    v2_enabled = C.config_bool(c, "report.baseline_v2", True)
     expired_entries = _expired_baseline_entries(package=pkg_name or None) if v2_enabled else []
     expired_block = ""
     if expired_entries:

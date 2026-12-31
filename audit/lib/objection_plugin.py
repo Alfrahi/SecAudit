@@ -332,9 +332,8 @@ def _subprocess_env(
 ) -> dict[str, str]:
     """Build an isolated child environment with host secrets and proxy overrides removed."""
     c = C.as_config(cfg)
-    plugins_cfg = c.get("plugins", {})
-    inherit = bool(plugins_cfg.get("inherit_env", False)) if isinstance(plugins_cfg, dict) else False
-    allow_net = bool(plugins_cfg.get("allow_network", False)) if isinstance(plugins_cfg, dict) else False
+    inherit = C.config_bool(c, "plugins.inherit_env", False)
+    allow_net = C.config_bool(c, "plugins.allow_network", False)
     if inherit:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive_env_key(k)}
     else:
@@ -992,8 +991,7 @@ def _prepare_live_target(
     """Verify (and optionally bootstrap) frida-server, APK install, and running process."""
     c = C.as_config(cfg)
     prepare_target = _prepare_target_enabled(c)
-    plugins_cfg = c.get("plugins", {})
-    allow_net = bool(plugins_cfg.get("allow_network", False)) if isinstance(plugins_cfg, dict) else False
+    allow_net = C.config_bool(c, "plugins.allow_network", False)
 
     rem_fs = _remaining_budget(deadline, "frida-server check")
     if prepare_target:

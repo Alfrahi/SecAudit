@@ -200,8 +200,7 @@ def syft_bin(
 
 def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, str]:
     """Build minimal offline child env unless ``plugins.inherit_env`` is explicitly True."""
-    c = C.as_config(cfg) if cfg is not None else {}
-    if _as_bool(c.get("plugins.inherit_env"), default=False):
+    if cfg is not None and C.config_bool(cfg, "plugins.inherit_env", False):
         env = dict(os.environ)
     else:
         env = {k: os.environ[k] for k in _SAFE_SUBPROCESS_ENV_KEYS if k in os.environ}

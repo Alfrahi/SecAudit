@@ -289,8 +289,7 @@ def _subprocess_env(
 ) -> dict[str, str]:
     """Build an isolated child environment with host credentials removed."""
     c = C.as_config(cfg)
-    plugins_cfg = c.get("plugins", {})
-    inherit = bool(plugins_cfg.get("inherit_env", False)) if isinstance(plugins_cfg, dict) else False
+    inherit = C.config_bool(c, "plugins.inherit_env", False)
     if inherit:
         env = {k: v for k, v in os.environ.items() if not _is_sensitive_env_key(k)}
     else:
