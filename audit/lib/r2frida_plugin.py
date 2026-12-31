@@ -42,24 +42,6 @@ PLUGIN_LICENSE_NOTE = (
     "subprocess on an authorized emulator/device; never bundled or imported."
 )
 
-_SAFE_SUBPROCESS_ENV_KEYS = (
-    "PATH",
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "PYTHONNOUSERSITE",
-    "SystemRoot",
-    "SystemDrive",
-    "windir",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-)
-
 _PACKAGE_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+$")
 _SERIAL_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,128}$")
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
@@ -375,12 +357,14 @@ def _engine_version(binary: str, cfg: C.Config | dict[str, Any] | None = None) -
 
 
 def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, str]:
-    """Build minimal offline child env unless ``plugins.inherit_env`` is explicitly True."""
-    if cfg is not None and C.config_bool(cfg, "plugins.inherit_env", False):
-        return dict(os.environ)
-    env = {k: os.environ[k] for k in _SAFE_SUBPROCESS_ENV_KEYS if k in os.environ}
-    env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
-    return env
+    """Build the child environment through the shared ``child_env`` posture.
+
+    A missing ``cfg`` stays on the isolated posture rather than falling
+    back to the process-global config: no explicit inherit opt-in was
+    supplied by the caller.  Credential-shaped variables are stripped by
+    ``child_env`` on every path.
+    """
+    return C.child_env(cfg if cfg is not None else {})
 
 
 def _run_r2frida(

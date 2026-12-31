@@ -408,14 +408,64 @@ class TestCommon(unittest.TestCase):
                      "X_API_KEY", "MYAPP_SECRET", "SVC_PASSWD",
                      "SERVICE_APIKEY", "DOCKER_PASS", "PGPASS",
                      "REGISTRY_PASS", "MYAPP_SECRETS", "DEPLOY_PASSWORDS",
-                     "SERVICE_KEYS"):
+                     "SERVICE_KEYS", "DATABASE_URL", "REDIS_URL",
+                     "AWS_SECRET_KEY_PROD", "MY_API_KEY_V2",
+                     "OPENAI_KEY_BACKUP", "DB_CONN_STR",
+                     "MY_DATABASE_URL_PROD", "PRIVATE_KEY_PEM",
+                     "MY_APP_TOKEN_V2"):
             self.assertTrue(is_credential_env_key(name), name)
         for name in ("PATH", "HOME", "LANG", "TMPDIR", "JAVA_HOME",
                      "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_SERIAL",
                      "DISPLAY", "DOCKER_HOST", "DOCKER_CONFIG",
                      "DOCKER_TLS_VERIFY", "SECAUDIT_LOG_TS",
-                     "SECAUDIT_FRIDA_SHA256"):
+                     "SECAUDIT_FRIDA_SHA256", "TERM", "XDG_RUNTIME_DIR",
+                     "LC_ALL", "PYTHONPATH", "TEMP", "TMP",
+                     "PYTHONNOUSERSITE", "SECAUDIT_PLUGIN_ISOLATED"):
             self.assertFalse(is_credential_env_key(name), name)
+
+    def test_child_env_and_prepare_env_strip_credentials_when_isolated_and_inherited(self):
+        """Credential-shaped names are stripped by ``child_env`` on the
+        inherit path and by ``_prepare_env`` on the isolated path alike;
+        benign inherited variables and the isolation marker survive."""
+        from lib.common.exec import _prepare_env
+
+        credential_names = ("MOBSF_API_KEY", "DATABASE_URL",
+                            "AWS_SECRET_KEY_PROD", "MY_API_KEY_V2",
+                            "OPENAI_KEY_BACKUP")
+        ambient = {name: "synthetic-value" for name in credential_names}
+        ambient.update({"HOST_ONLY": "1", "JAVA_HOME": "/tmp/java",
+                        "PATH": "/usr/bin:/bin"})
+        with mock.patch.dict(os.environ, ambient):
+            inherited = C.child_env({"plugins": {"inherit_env": True}})
+            for name in credential_names:
+                self.assertNotIn(name, inherited)
+            self.assertEqual(inherited.get("HOST_ONLY"), "1")
+            self.assertEqual(inherited.get("JAVA_HOME"), "/tmp/java")
+            self.assertEqual(inherited.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+
+            isolated = C.child_env({"plugins": {"inherit_env": False}})
+            for name in credential_names:
+                self.assertNotIn(name, isolated)
+            self.assertNotIn("HOST_ONLY", isolated)
+            self.assertEqual(isolated.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+
+            isolated_env = {"SECAUDIT_PLUGIN_ISOLATED": "1", "KEEP_ME": "1"}
+            isolated_env.update(
+                {name: "synthetic-value" for name in credential_names}
+            )
+            with mock.patch.object(C, "warn") as mwarn:
+                prepared = _prepare_env(isolated_env)
+            for name in credential_names:
+                self.assertNotIn(name, prepared)
+            self.assertEqual(prepared.get("KEEP_ME"), "1")
+            self.assertEqual(prepared.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+            # The isolated environment is complete: host variables are not
+            # merged back in, they are only absent.
+            self.assertNotIn("HOST_ONLY", prepared)
+            mwarn.assert_called_once()
+            warning = mwarn.call_args.args[0]
+            self.assertIn("DATABASE_URL", warning)
+            self.assertNotIn("synthetic-value", warning)
 
     def test_redact_leaves_non_secret_json_alone(self):
         """Over-redaction is a real cost: ordinary keys keep their values."""

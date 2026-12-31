@@ -29,7 +29,8 @@ ZAP daemon or Android emulator) under the same argv-list, credential-free
 environment, session/process-group isolation, and explicit stdio contract.
 
 The environment contract: a :func:`child_env` environment (carrying the
-``SECAUDIT_PLUGIN_ISOLATED`` marker) is passed to the child verbatim; any
+``SECAUDIT_PLUGIN_ISOLATED`` marker) is passed to the child as the complete
+environment, with credential-shaped variables still stripped from it; any
 other ``env=`` overlay is merged over the process environment with
 credential-shaped variables stripped from both sides (``is_credential_env_key``),
 so non-plugin children — the JVM analyzers, adb, docker — never inherit host
@@ -60,6 +61,7 @@ from .config import Config
 # .env secrets, ...).  Opt back in to the full environment via config.
 _TOOL_ENV_ALLOWLIST = (
     "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+    "TEMP", "TMP", "PYTHONNOUSERSITE",
     "SystemRoot", "SystemDrive", "windir",
     "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
     "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
@@ -87,21 +89,23 @@ def child_env(cfg: Config | dict | None = None) -> dict[str, str]:
     Plugins and analyzer lib modules use this so every out-of-process tool
     inherits the same posture: only the allowlisted variables plus a marker
     isolating the child from ``.env`` reloading, unless
-    ``plugins.inherit_env`` explicitly opts into the (credential-stripped)
-    process environment — ``run()`` applies the same
-    ``is_credential_env_key`` filter to that merge path, so even the opt-in
-    never hands an API key or cloud credential to a child.
+    ``plugins.inherit_env`` explicitly opts into the process environment.
+    Credential-shaped variables are stripped on both paths, and the
+    isolation marker is always set, so the opt-in never hands an API key
+    or cloud credential to a child and never re-enables ``.env`` reloading
+    in it.
     """
     from .. import common as C
     if C.config_bool(cfg, "plugins.inherit_env", False):
-        return dict(os.environ)
-    env = {k: os.environ[k] for k in _TOOL_ENV_ALLOWLIST if k in os.environ}
+        env = _credential_free_env(dict(os.environ))
+    else:
+        env = {k: os.environ[k] for k in _TOOL_ENV_ALLOWLIST if k in os.environ}
     env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
     return env
 
 
-# Credential-shaped variable names that must never reach a child through the
-# default (non-isolated) environment path.  The suffix rule mirrors the
+# Credential-shaped variable names that must never reach a child, on any
+# environment path.  The suffix rule mirrors the
 # emulator boot-environment stripping in ``lib/device.py``; the exact names
 # and the prefix family catch the well-known CI/cloud credential variables
 # whose names carry no credential suffix.  This is a *best-effort* denylist:
@@ -115,27 +119,57 @@ _CREDENTIAL_ENV_EXACT = frozenset({
     "SECAUDIT_TOOLCHAIN_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN",
     "GOOGLE_APPLICATION_CREDENTIALS", "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+    "DATABASE_URL", "REDIS_URL", "CONN_STR", "CONNECTION_STRING",
 })
 _CREDENTIAL_ENV_SUFFIX_RE = re.compile(
     r"(?:API_KEY|APIKEY|TOKENS?|SECRETS?|PASSWORDS?|PASS(?:WD)?|_KEYS?|CREDENTIALS?)$",
     re.IGNORECASE,
 )
 _CREDENTIAL_ENV_PREFIXES = ("AZURE_",)
+# Credential words anywhere in the name (not only as a suffix) and credential
+# word tokens delimited by underscores, so names such as
+# ``AWS_SECRET_KEY_PROD``, ``MY_API_KEY_V2`` and ``OPENAI_KEY_BACKUP`` are
+# caught.  Benign tool variables carry none of these shapes: ``PATH``,
+# ``JAVA_HOME``, ``HOME``, ``TMPDIR``, ``TERM``, ``LANG`` and ``XDG_*`` names
+# stay untouched.
+_CREDENTIAL_ENV_SUBSTRINGS = (
+    "API_KEY", "APIKEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD",
+    "PRIVATE_KEY", "CREDENTIAL", "CONN_STR", "CONNECTION_STRING",
+)
+_CREDENTIAL_ENV_TOKENS = frozenset({
+    "SECRET", "SECRETS", "TOKEN", "TOKENS", "PASSWORD", "PASSWORDS",
+    "PASSWD", "KEY", "KEYS", "APIKEY", "CREDENTIAL", "CREDENTIALS",
+})
+_CREDENTIAL_ENV_TOKEN_PAIRS = frozenset({
+    ("API", "KEY"), ("PRIVATE", "KEY"), ("DATABASE", "URL"),
+    ("REDIS", "URL"), ("CONN", "STR"), ("CONNECTION", "STRING"),
+})
 
 
 def is_credential_env_key(key: str) -> bool:
     """True when a variable name marks a credential rather than tool config.
 
     Best-effort by name shape (see the denylist comment above): singular and
-    plural credential suffixes, the explicit CI/cloud names, and the AZURE_
-    prefix family.
+    plural credential suffixes, the explicit CI/cloud names, the AZURE_
+    prefix family, credential words anywhere in the name, and credential
+    token pairs such as ``DATABASE_URL``.
     """
     up = key.strip().upper()
     if up in _CREDENTIAL_ENV_EXACT:
         return True
     if up.startswith(_CREDENTIAL_ENV_PREFIXES):
         return True
-    return bool(_CREDENTIAL_ENV_SUFFIX_RE.search(up))
+    if _CREDENTIAL_ENV_SUFFIX_RE.search(up):
+        return True
+    if any(sub in up for sub in _CREDENTIAL_ENV_SUBSTRINGS):
+        return True
+    parts = [part for part in up.split("_") if part]
+    if any(part in _CREDENTIAL_ENV_TOKENS for part in parts):
+        return True
+    return any(
+        pair in _CREDENTIAL_ENV_TOKEN_PAIRS
+        for pair in zip(parts, parts[1:], strict=False)
+    )
 
 
 def _credential_free_env(env: dict[str, str]) -> dict[str, str]:
@@ -150,16 +184,23 @@ def _prepare_env(
 ) -> dict[str, str]:
     """Build a credential-free child environment for subprocess execution.
 
-    An environment produced by :func:`child_env` under the isolated posture
-    (carrying ``SECAUDIT_PLUGIN_ISOLATED=1``) is returned verbatim.  When
-    ``inherit_env`` is False, only ``env`` is used (never ``os.environ``),
-    still stripped of credential-shaped keys.  Otherwise, ``env`` is merged
-    over the process environment after credential-shaped keys are stripped
-    from both sides.
+    An environment carrying ``SECAUDIT_PLUGIN_ISOLATED=1`` is used as the
+    complete environment (never merged over the process environment), but
+    the marker only suppresses ``.env`` reloading: credential-shaped keys
+    are still stripped from it.  When ``inherit_env`` is False, only
+    ``env`` is used (never ``os.environ``), still stripped of
+    credential-shaped keys.  Otherwise, ``env`` is merged over the process
+    environment after credential-shaped keys are stripped from both sides.
     """
     from .. import common as C
     if env and env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
-        return dict(env)
+        dropped = sorted(k for k in env if is_credential_env_key(k))
+        if dropped:
+            C.warn(f"credential-shaped environment variable(s) "
+                   f"{', '.join(dropped)} stripped from the child "
+                   f"environment; pass secrets via an argv-free 0600 "
+                   f"file channel (see lib/sca.py / lib/mobsf.py)")
+        return _credential_free_env(env)
     if not inherit_env:
         base = dict(env or {})
         dropped = sorted(k for k in base if is_credential_env_key(k))
@@ -580,7 +621,8 @@ def run(
     progress heartbeats while waiting.
 
     If ``env`` is a complete minimal child environment produced by
-    :func:`child_env` under the isolated posture, it is used verbatim; a partial
+    :func:`child_env` under the isolated posture, it is used as the complete
+    environment after credential-shaped variables are stripped from it; a partial
     ``env`` overlay is merged over the process environment after credential-
     shaped variables are stripped from both sides (``is_credential_env_key``),
     so the backward-compatible merge that only needs to add ``JAVA_HOME``
@@ -626,8 +668,8 @@ def run(
     shown_log = C.redact(shown)
     # Default path: the child inherits the process environment minus
     # credential-shaped variables, and the caller's overlay is filtered by the
-    # same rule before merging.  The isolated path (child_env()) is used
-    # verbatim — its allowlist already excludes host credentials.
+    # same rule before merging.  The isolated path (child_env()) is used as
+    # the complete environment, still stripped of credential-shaped keys.
     e = _prepare_env(env)
 
     if progress_interval is None:
@@ -832,7 +874,7 @@ def run_bounded(
     The one-shot profile behind the plugin host, the AI local provider, and
     the direct analyzer launchers: argv lists only (a string is refused, as
     in :func:`run`), the child in its own session/process group, a
-    credential-safe environment (same verbatim-vs-merge contract as
+    credential-safe environment (same complete-environment-vs-merge contract as
     :func:`run`), stdout retained as a head cap and stderr as a tail cap —
     each with a truncation flag — an optional stdin payload written from a
     worker thread (so a child that never reads it cannot deadlock the pipe),

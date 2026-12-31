@@ -198,6 +198,37 @@ class TestSemgrepPlugin(unittest.TestCase):
         self.assertIn("timeout after 5s", res.stderr)
         self.assertIn("worker stderr", res.stderr)
 
+    def test_run_semgrep_passes_credential_stripped_child_env(self):
+        res_in = C.BoundedResult(
+            returncode=0, stdout="", stderr="", timed_out=False,
+            duration_sec=1.0,
+        )
+        seen: dict = {}
+
+        def _spy(cmd, **kwargs):
+            seen.update(kwargs)
+            return res_in
+
+        with mock.patch.dict(
+            os.environ,
+            {
+                "MOBSF_API_KEY": "synthetic-mobsf",
+                "DATABASE_URL": "synthetic-database-url",
+                "AWS_SECRET_KEY_PROD": "synthetic-aws-secret",
+                "HOST_ONLY": "1",
+            },
+        ), mock.patch.object(C, "run_bounded", side_effect=_spy):
+            res = SG._run_semgrep(
+                ["semgrep", "scan"], timeout=5,
+                cfg={"plugins": {"inherit_env": True}},
+            )
+        self.assertEqual(res.returncode, 0)
+        env = seen.get("env") or {}
+        self.assertEqual(env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+        self.assertEqual(env.get("HOST_ONLY"), "1")
+        for name in ("MOBSF_API_KEY", "DATABASE_URL", "AWS_SECRET_KEY_PROD"):
+            self.assertNotIn(name, env)
+
     def test_run_semgrep_does_not_misreport_stdout_overflow_as_timeout(self):
         # A truncated stdout must NOT be reported as a timeout: a chatty
         # engine writing progress to stdout while a valid --output file is
@@ -249,7 +280,7 @@ class TestSemgrepPlugin(unittest.TestCase):
             "results": [{"check_id": "X", "path": "a.java", "extra": {"message": "A" * 2048}}],
         })
 
-        def _write_oversize_output(cmd, *, timeout, max_output_bytes=None):
+        def _write_oversize_output(cmd, *, timeout, max_output_bytes=None, cfg=None):
             out_idx = cmd.index("--output") + 1
             Path(cmd[out_idx]).write_text(oversize_payload, encoding="utf-8")
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
@@ -455,7 +486,7 @@ class TestSemgrepPlugin(unittest.TestCase):
             "errors": [],
         }
 
-        def _write_output(cmd, *, timeout, max_output_bytes=None):
+        def _write_output(cmd, *, timeout, max_output_bytes=None, cfg=None):
             out_idx = cmd.index("--output") + 1
             Path(cmd[out_idx]).write_text(json.dumps(payload), encoding="utf-8")
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
@@ -919,7 +950,7 @@ class TestSemgrepEngineErrorsAndSdkGate(unittest.TestCase):
         self.td.cleanup()
 
     def _run_scan(self, payload, *, cfg=None, workdir=None):
-        def _write_output(cmd, *, timeout, max_output_bytes=None):
+        def _write_output(cmd, *, timeout, max_output_bytes=None, cfg=None):
             out_idx = cmd.index("--output") + 1
             Path(cmd[out_idx]).write_text(json.dumps(payload), encoding="utf-8")
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")

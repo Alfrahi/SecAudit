@@ -167,7 +167,8 @@ class TestSyftPlugin(unittest.TestCase):
             self.assertEqual(min_env["DO_NOT_TRACK"], "1")
 
             full_env = SY._subprocess_env({"plugins": {"inherit_env": True}})
-            self.assertEqual(full_env["MOBSF_API_KEY"], "secret-val")
+            self.assertNotIn("MOBSF_API_KEY", full_env)
+            self.assertEqual(full_env["SECAUDIT_PLUGIN_ISOLATED"], "1")
             self.assertEqual(full_env["SYFT_CHECK_FOR_APP_UPDATE"], "false")
 
     def test_subprocess_timeout_streaming_cap_and_apk_guards(self):
