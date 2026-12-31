@@ -180,21 +180,27 @@ __register(function () {
     hookHostnameVerifier(HV);
   }, true);
 
-  var lastSslAction = 'unknown';
+  var _sslActionStackByTid = {};
 
   // The only reliable signal that a WebView accepted an invalid certificate
   // is an explicit call to SslErrorHandler.proceed().
   __install('android.webkit.SslErrorHandler', 240, function (SEH) {
     SEH.proceed.implementation = function () {
-      lastSslAction = 'proceed';
       var tid = _sslTid();
+      var stack = _sslActionStackByTid[tid];
+      if (stack && stack.length > 0) {
+        stack[stack.length - 1] = 'proceed';
+      }
       if (!(_unpinProceedDepth[tid] > 0)) {
         __send('ssl', { event: 'SslErrorHandler.proceed', action: 'proceed' });
       }
       return this.proceed();
     };
     SEH.cancel.implementation = function () {
-      lastSslAction = 'cancel';
+      var stack = _sslActionStackByTid[_sslTid()];
+      if (stack && stack.length > 0) {
+        stack[stack.length - 1] = 'cancel';
+      }
       __send('ssl', { event: 'SslErrorHandler.cancel', action: 'cancel' });
       return this.cancel();
     };
@@ -229,9 +235,20 @@ __register(function () {
           }
         }
       }
-      lastSslAction = 'unknown';
-      var ret = this.onReceivedSslError(view, handler, error);
-      var actionTaken = lastSslAction;
+      var sslTid = _sslTid();
+      if (!_sslActionStackByTid[sslTid]) _sslActionStackByTid[sslTid] = [];
+      _sslActionStackByTid[sslTid].push('unknown');
+      var ret;
+      var actionTaken = 'unknown';
+      try {
+        ret = this.onReceivedSslError(view, handler, error);
+      } finally {
+        var sslStack = _sslActionStackByTid[sslTid];
+        if (sslStack && sslStack.length > 0) {
+          actionTaken = sslStack.pop() || 'unknown';
+          if (sslStack.length === 0) delete _sslActionStackByTid[sslTid];
+        }
+      }
       __send('ssl', {
         event: 'WebViewClient.onReceivedSslError',
         action: actionTaken,
@@ -246,7 +263,8 @@ __register(function () {
 
   __install('javax.net.ssl.HttpsURLConnection', 240, function (SH) {
     SH.setDefaultSSLSocketFactory.implementation = function (f) {
-      __send('ssl', { event: 'setDefaultSSLSocketFactory', factory: f ? f.getClass().getName() : '' });
+      var facName = f ? (__safe(function () { return String(f.getClass().getName()); }, '') || '') : '';
+      __send('ssl', { event: 'setDefaultSSLSocketFactory', factory: facName });
       return this.setDefaultSSLSocketFactory(f);
     };
   });

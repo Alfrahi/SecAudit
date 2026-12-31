@@ -300,7 +300,10 @@ class TestHookSurfaceCoverage(unittest.TestCase):
         self.assertNotIn("'WRAP:' + m", flat)
         # the ciphertext itself is never reported: lengths only, and the
         # broken constructor expression that used to pretend otherwise is gone
-        self.assertIn("in: 'len ' + input.length,", flat)
+        self.assertIn(
+            "in: 'len ' + (input && input.length !== undefined ? input.length : -1),",
+            flat,
+        )
         self.assertNotIn("$new(", flat)
         self.assertNotIn(".valueOf ? '' : ''", flat)
 
@@ -885,6 +888,268 @@ class TestHookInstallContract(unittest.TestCase):
         for tbl in ("room_master_table", "sqlite_master", "workspec"):
             self.assertIn(tbl, src)
         self.assertIn("isDdlOrMeta", src)
+
+
+class TestFridaHookHardening(unittest.TestCase):
+    """Node-harness regression tests for URL safety, __safe fallback, and Android hooks."""
+
+    def _run_node(self, script: str, *args: str) -> dict:
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node runtime required for Frida JS harness")
+        res = subprocess.run([node, "-e", script, *args], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, f"node failed:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}")
+        return json.loads(res.stdout)
+
+    def test_util_url_safety_and_safe_fallback_parity(self):
+        android_util = (ROOT / "audit" / "frida" / "_util.js").read_text(encoding="utf-8")
+        ios_util = (ROOT / "audit" / "frida" / "ios" / "_util_ios.js").read_text(encoding="utf-8")
+        runner = r"""
+const vm = require('vm');
+function loadUtil(src) {
+  const ctx = {
+    console, setTimeout, clearTimeout, send: () => {},
+    Java: undefined, ObjC: undefined, Process: undefined,
+    Interceptor: undefined, Module: undefined, Memory: undefined,
+  };
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  return {
+    strip: (u) => ctx.__stripQuery(u),
+    host: (u) => ctx.__extractHost(u),
+    cls: (h) => ctx.__hostClass(h),
+    safeNoFb: () => ctx.__safe(() => { throw new Error('boom'); }),
+    safeStrFb: () => ctx.__safe(() => { throw new Error('boom'); }, 'fallback'),
+    safeZeroFb: () => ctx.__safe(() => { throw new Error('boom'); }, 0),
+    safeFalseFb: () => ctx.__safe(() => { throw new Error('boom'); }, false),
+    safeUndefFb: () => ctx.__safe(() => { throw new Error('boom'); }, undefined),
+  };
+}
+const results = { android: {}, ios: {} };
+for (const [k, src] of [['android', process.argv[1]], ['ios', process.argv[2]]]) {
+  const u = loadUtil(src);
+  results[k] = {
+    stripped: u.strip('https://localhost:secretpw@evil.com/path?a=1#tok=2'),
+    strippedMultiAt: u.strip('https://user@pass@evil.com:8443/p#frag'),
+    strippedPathAt: u.strip('https://evil.com/user@path?k=v#h'),
+    strippedIpv6: u.strip('https://user:pw@[::1]:8443/path?x=1#f'),
+    hostSpoof: u.host('https://localhost:secretpw@evil.com/path?a=1#tok=2'),
+    hostIpv6: u.host('https://user:pw@[::1]:8443/path'),
+    hostBs: u.host('https://user@evil.com\\@localhost/path'),
+    hostEmbedded: u.host('/api/redirect/https://evil.com'),
+    stripEmbedded: u.strip('/path/foo://user:pw@evil.com'),
+    stripLeadingWs: u.strip(' https://user:pw@evil.com/path?a=1#b'),
+    hostLeadingWs: u.host(' https://user:pw@evil.com/path'),
+    clsEvil127: u.cls('evil.127.0.0.1'),
+    clsEvil10: u.cls('evil.10.0.2.2'),
+    clsEvilSchemas: u.cls('evil.schemas.android.com'),
+    clsSubLocal: u.cls('sub.localhost'),
+    clsLocal: u.cls('localhost'),
+    clsEvilCom: u.cls('evil.com'),
+    clsIpv6: u.cls('[::1]'),
+    safeNoFb: u.safeNoFb(),
+    safeStrFb: u.safeStrFb(),
+    safeZeroFb: u.safeZeroFb(),
+    safeFalseFb: u.safeFalseFb(),
+    safeUndefFb: u.safeUndefFb() === undefined ? '__UNDEF__' : 'NOT_UNDEF',
+  };
+}
+console.log(JSON.stringify(results));
+"""
+        out = self._run_node(runner, android_util, ios_util)
+        for plat in ("android", "ios"):
+            r = out[plat]
+            self.assertEqual(r["stripped"], "https://evil.com/path", plat)
+            self.assertEqual(r["strippedMultiAt"], "https://evil.com:8443/p", plat)
+            self.assertEqual(r["strippedPathAt"], "https://evil.com/user@path", plat)
+            self.assertEqual(r["strippedIpv6"], "https://[::1]:8443/path", plat)
+            self.assertEqual(r["hostSpoof"], "evil.com", plat)
+            self.assertEqual(r["hostIpv6"], "[::1]", plat)
+            self.assertEqual(r["hostBs"], "evil.com", plat)
+            self.assertEqual(r["hostEmbedded"], "", plat)
+            self.assertEqual(r["stripEmbedded"], "/path/foo://user:pw@evil.com", plat)
+            self.assertEqual(r["stripLeadingWs"], "https://evil.com/path", plat)
+            self.assertEqual(r["hostLeadingWs"], "evil.com", plat)
+            self.assertEqual(r["clsEvil127"], "standard", plat)
+            self.assertEqual(r["clsEvil10"], "standard", plat)
+            self.assertEqual(r["clsEvilSchemas"], "standard", plat)
+            self.assertEqual(r["clsSubLocal"], "allowlisted", plat)
+            self.assertEqual(r["clsLocal"], "allowlisted", plat)
+            self.assertEqual(r["clsEvilCom"], "standard", plat)
+            self.assertEqual(r["clsIpv6"], "allowlisted", plat)
+            self.assertIsNone(r["safeNoFb"], plat)
+            self.assertEqual(r["safeStrFb"], "fallback", plat)
+            self.assertEqual(r["safeZeroFb"], 0, plat)
+            self.assertIs(r["safeFalseFb"], False, plat)
+            self.assertEqual(r["safeUndefFb"], "__UNDEF__", plat)
+
+    def test_android_ssl_crypto_network_hardening(self):
+        bundle = "\n".join(
+            (ROOT / "audit" / "frida" / name).read_text(encoding="utf-8")
+            for name in ("_util.js", "01_crypto.js", "03_network.js", "04_ssl.js")
+        )
+        runner = r"""
+const vm = require('vm');
+const emitted = [];
+let currentTid = 100;
+const classes = {};
+function makeOv() {
+  const fn = function () { return fn._orig ? fn._orig.apply(this, arguments) : undefined; };
+  fn.overload = function () { return fn; };
+  fn.overloads = [fn];
+  fn.implementation = null;
+  fn._orig = null;
+  return fn;
+}
+function getClass(name) {
+  if (!classes[name]) classes[name] = { $className: name };
+  return classes[name];
+}
+const SEH = getClass('android.webkit.SslErrorHandler');
+SEH.proceed = makeOv();
+SEH.cancel = makeOv();
+const WVC = getClass('android.webkit.WebViewClient');
+WVC.onReceivedSslError = makeOv();
+const HUC_SSL = getClass('javax.net.ssl.HttpsURLConnection');
+HUC_SSL.setDefaultSSLSocketFactory = makeOv();
+const Cipher = getClass('javax.crypto.Cipher');
+Cipher.getInstance = makeOv();
+Cipher.init = makeOv();
+Cipher.doFinal = makeOv();
+const SKKS = getClass('javax.crypto.spec.SecretKeySpec');
+SKKS.$init = makeOv();
+const URL = getClass('java.net.URL');
+URL.$init = makeOv();
+const HUC = getClass('com.android.okhttp.internal.huc.HttpURLConnectionImpl');
+HUC.connect = makeOv();
+const RC = getClass('okhttp3.internal.connection.RealCall');
+RC.execute = makeOv();
+RC.enqueue = makeOv();
+const SSLCF = getClass('javax.net.ssl.SSLSocketFactory');
+SSLCF.createSocket = makeOv();
+const MD = getClass('java.security.MessageDigest');
+MD.getInstance = makeOv();
+const KGPB = getClass('android.security.keystore.KeyGenParameterSpec$Builder');
+const SKF = getClass('javax.crypto.SecretKeyFactory');
+const Mac = getClass('javax.crypto.Mac');
+const Sig = getClass('java.security.Signature');
+const SR = getClass('java.security.SecureRandom');
+
+const ctx = {
+  console,
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  send: (msg) => emitted.push(msg),
+  __opts: () => ({ unpin: false }),
+  Process: { getCurrentThreadId: () => currentTid, arch: 'arm64' },
+  Java: {
+    available: true,
+    perform: (fn) => fn(),
+    use: (name) => getClass(name),
+    cast: (o) => o,
+  },
+};
+ctx.globalThis = ctx;
+vm.createContext(ctx);
+vm.runInContext(process.argv[1], ctx);
+for (const fn of ctx.__INSTALLERS) fn();
+
+// 1. Interleaved WebView SSL actions across two threads keep per-thread attribution.
+const savedWvc = WVC.onReceivedSslError.implementation;
+const wvcCalls = [];
+WVC.onReceivedSslError.implementation = function (view, handler, error) {
+  return savedWvc.call(this, view, handler, error);
+};
+// Trigger thread 100 calling proceed() FIRST, then thread 200 calling cancel()
+// AFTER while thread 100's onReceivedSslError is still on the stack.
+// A single global lastSslAction would be overwritten to 'cancel'.
+WVC.onReceivedSslError._orig = function (view, handler, error) {
+  if (view === 't1') {
+    currentTid = 100;
+    SEH.proceed.implementation.call({ proceed: () => {} });
+    currentTid = 200;
+    SEH.cancel.implementation.call({ cancel: () => {} });
+    currentTid = 100;
+  }
+};
+currentTid = 100;
+savedWvc.call({ onReceivedSslError: WVC.onReceivedSslError._orig }, 't1', { getClass: () => ({ getName: () => 'H' }) }, { toString: () => 'err' });
+const wvcEv = emitted.find((e) => e.hook === 'ssl' && e.data.event === 'WebViewClient.onReceivedSslError');
+
+// Same-thread re-entrant onReceivedSslError must preserve the outer frame's action.
+const reentEventsBefore = emitted.length;
+const savedOrig = WVC.onReceivedSslError._orig;
+WVC.onReceivedSslError._orig = function (view) {
+  if (view === 'outer') {
+    SEH.proceed.implementation.call({ proceed: () => {} });
+    savedWvc.call({ onReceivedSslError: WVC.onReceivedSslError._orig }, 'inner', { getClass: () => ({ getName: () => 'H' }) }, { toString: () => 'err' });
+  } else if (view === 'inner') {
+    SEH.cancel.implementation.call({ cancel: () => {} });
+  }
+};
+currentTid = 300;
+savedWvc.call({ onReceivedSslError: WVC.onReceivedSslError._orig }, 'outer', { getClass: () => ({ getName: () => 'H' }) }, { toString: () => 'err' });
+const reentEvs = emitted.slice(reentEventsBefore).filter((e) => e.hook === 'ssl' && e.data.event === 'WebViewClient.onReceivedSslError');
+WVC.onReceivedSslError._orig = savedOrig;
+
+// 2. Throwing f.getClass() in setDefaultSSLSocketFactory does not escape.
+let threw = false;
+try {
+  HUC_SSL.setDefaultSSLSocketFactory.implementation.call(
+    { setDefaultSSLSocketFactory: () => {} },
+    { getClass: () => { throw new Error('broken getClass'); } }
+  );
+} catch (e) {
+  threw = true;
+}
+const sfEv = emitted.find((e) => e.hook === 'ssl' && e.data.event === 'setDefaultSSLSocketFactory');
+
+// 3. Cipher.doFinal(null), SecretKeySpec(null), and Cipher.init+params null fromKeystore.
+Cipher.doFinal.implementation.call({ doFinal: () => ({ length: 16 }) }, null);
+SKKS.$init.implementation.call({ $init: () => {} }, null, 'AES');
+const badKey = { getAlgorithm: () => 'AES', getClass: () => { throw new Error('no class'); } };
+Cipher.init.implementation.call({ init: () => {} }, 1, badKey, { toString: () => 'params' });
+const initParamsEv = emitted.find((e) => e.hook === 'crypto' && e.data.event === 'Cipher.init+params');
+const doFinalEv = emitted.find((e) => e.hook === 'crypto' && e.data.event === 'Cipher.doFinal');
+const skksEv = emitted.find((e) => e.hook === 'crypto' && e.data.event === 'SecretKeySpec');
+
+// 4. Case-insensitive http:/ws: cleartext detection.
+for (const u of ['HTTP://example.com/a', 'ws://example.com/s', 'WS://example.com/s', 'wss://example.com/s']) {
+  URL.$init.implementation.call({ $init: () => {} }, u);
+}
+const netEvs = emitted.filter((e) => e.hook === 'network' && e.data.event === 'URL');
+
+console.log(JSON.stringify({
+  wvcAction: wvcEv && wvcEv.data.action,
+  reentActions: reentEvs.map((e) => e.data.action),
+  sfThrew: threw,
+  sfFactory: sfEv && sfEv.data.factory,
+  fromKeystore: initParamsEv ? initParamsEv.data.fromKeystore : 'MISSING',
+  doFinalIn: doFinalEv && doFinalEv.data.in,
+  skksLen: skksEv && skksEv.data.keybytes_len,
+  cleartextMap: Object.fromEntries(netEvs.map((e) => [e.data.url, e.data.cleartext])),
+}));
+"""
+        out = self._run_node(runner, bundle)
+        self.assertEqual(out["wvcAction"], "proceed")
+        self.assertEqual(out["reentActions"], ["cancel", "proceed"])
+        self.assertFalse(out["sfThrew"])
+        self.assertEqual(out["sfFactory"], "")
+        self.assertIsNone(out["fromKeystore"])
+        self.assertEqual(out["doFinalIn"], "len -1")
+        self.assertEqual(out["skksLen"], 0)
+        self.assertEqual(
+            out["cleartextMap"],
+            {
+                "HTTP://example.com/a": True,
+                "ws://example.com/s": True,
+                "WS://example.com/s": True,
+                "wss://example.com/s": False,
+            },
+        )
 
 
 if __name__ == "__main__":

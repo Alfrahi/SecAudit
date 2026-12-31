@@ -2,8 +2,44 @@
 __register(function () {
   var _hookedKeys = {};
   var _hookedClasses = {};
-  var _wrappedBlockKeys = {};
+  var _MAX_WRAPPED_BLOCKS = 512;
+  var _wrappedBlockMap = {};
+  var _wrappedBlockOrder = [];
   var _customVerifyBypassCb = null;
+
+  function _blockInvokeSig(blk, fn) {
+    var invSig = __safe(function () {
+      if (!blk || !blk.handle || typeof blk.handle.add !== 'function') return '';
+      var offset = (typeof Process !== 'undefined' && Process.pointerSize === 4) ? 12 : 16;
+      var p = blk.handle.add(offset).readPointer();
+      if (!p || (p.isNull && p.isNull())) return '';
+      if (typeof p.strip === 'function') p = p.strip();
+      return 'inv:' + String(p);
+    }, '') || '';
+    if (invSig) return invSig;
+    var fnSig = __safe(function () { return String(fn); }, '') || '';
+    return fnSig ? ('fn:' + fnSig) : '';
+  }
+
+  function _isBlockAlreadyWrapped(k, blk, origFn) {
+    if (!k || !Object.prototype.hasOwnProperty.call(_wrappedBlockMap, k)) return false;
+    var origSig = _blockInvokeSig(blk, origFn);
+    if (!origSig) return false;
+    return _wrappedBlockMap[k] === origSig;
+  }
+
+  function _recordWrappedBlock(k, blk, wrappedFn) {
+    if (!k) return;
+    var sig = _blockInvokeSig(blk, wrappedFn);
+    if (!sig) return;
+    if (!Object.prototype.hasOwnProperty.call(_wrappedBlockMap, k)) {
+      _wrappedBlockOrder.push(k);
+    }
+    _wrappedBlockMap[k] = sig;
+    while (_wrappedBlockOrder.length > _MAX_WRAPPED_BLOCKS) {
+      delete _wrappedBlockMap[_wrappedBlockOrder.shift()];
+    }
+  }
 
   var _DISP_NAMES = {
     0: 'useCredential',
@@ -122,14 +158,18 @@ __register(function () {
 
     if (!_isNullPtr(handlerPtr) && typeof ObjC !== 'undefined' && typeof ObjC.Block === 'function') {
       __safe(function () {
-        var blkKey = _addrKey(handlerPtr);
-        if (blkKey && _wrappedBlockKeys[blkKey]) return;
         var blk = new ObjC.Block(handlerPtr);
+        var blkKey = _addrKey(handlerPtr);
+        var preInv = _blockInvokeSig(blk, null);
+        if (preInv.indexOf('inv:') === 0 && blkKey &&
+            Object.prototype.hasOwnProperty.call(_wrappedBlockMap, blkKey) &&
+            _wrappedBlockMap[blkKey] === preInv) {
+          return;
+        }
         var origImpl = blk.implementation;
         if (!origImpl || blk.__secAuditWrapped) return;
-        if (blkKey) _wrappedBlockKeys[blkKey] = true;
-        blk.__secAuditWrapped = true;
-        blk.implementation = function (disposition, cred) {
+        if (_isBlockAlreadyWrapped(blkKey, blk, origImpl)) return;
+        var wrapped = function (disposition, cred) {
           var opts = __opts() || {};
           var dispNum = (typeof disposition === 'number')
             ? disposition
@@ -168,6 +208,9 @@ __register(function () {
           });
           return origImpl(disposition, cred);
         };
+        blk.implementation = wrapped;
+        blk.__secAuditWrapped = true;
+        _recordWrappedBlock(blkKey, blk, wrapped);
       });
       return;
     }
@@ -204,6 +247,9 @@ __register(function () {
               var ch = __safe(function () { return new ObjC.Object(args[sp.challengeIdx]); });
               var ps = __safe(function () { return ch && ch.protectionSpace ? ch.protectionSpace() : null; });
               var host = __safe(function () { return ps && ps.host ? String(ps.host()) : ''; }) || '';
+              var authMethod = __safe(function () { return ps && ps.authenticationMethod ? String(ps.authenticationMethod()) : ''; }) || '';
+              var isServerTrust = !authMethod || authMethod.indexOf('ServerTrust') !== -1;
+              if (!isServerTrust) return;
               var opts = __opts() || {};
               var sender = __safe(function () { return ch && ch.sender ? ch.sender() : null; });
               if (opts.unpin && sender && sender.useCredential_forAuthenticationChallenge_ && ps && ps.serverTrust && ObjC.classes && ObjC.classes.NSURLCredential) {
@@ -217,6 +263,7 @@ __register(function () {
                   cls: clsName,
                   host: __clip(host, 120),
                   host_class: __hostClass(host),
+                  auth_method: authMethod,
                   trusted: true,
                   outcome: 'bypassed'
                 });
@@ -226,6 +273,7 @@ __register(function () {
                   cls: clsName,
                   host: __clip(host, 120),
                   host_class: __hostClass(host),
+                  auth_method: authMethod,
                   outcome: 'observed'
                 });
               }
@@ -372,14 +420,18 @@ __register(function () {
         var blkPtr = args[1];
         if (!_isNullPtr(blkPtr) && typeof ObjC !== 'undefined' && typeof ObjC.Block === 'function') {
           __safe(function () {
-            var blkKey = _addrKey(blkPtr);
-            if (blkKey && _wrappedBlockKeys[blkKey]) return;
             var vBlk = new ObjC.Block(blkPtr);
+            var blkKey = _addrKey(blkPtr);
+            var preInv = _blockInvokeSig(vBlk, null);
+            if (preInv.indexOf('inv:') === 0 && blkKey &&
+                Object.prototype.hasOwnProperty.call(_wrappedBlockMap, blkKey) &&
+                _wrappedBlockMap[blkKey] === preInv) {
+              return;
+            }
             var origVerify = vBlk.implementation;
             if (!origVerify || vBlk.__secAuditWrapped) return;
-            if (blkKey) _wrappedBlockKeys[blkKey] = true;
-            vBlk.__secAuditWrapped = true;
-            vBlk.implementation = function (meta, trust, completePtr) {
+            if (_isBlockAlreadyWrapped(blkKey, vBlk, origVerify)) return;
+            var wrapped = function (meta, trust, completePtr) {
               var curOpts = __opts() || {};
               if (curOpts.unpin && !_isNullPtr(completePtr)) {
                 var cBlk = new ObjC.Block(completePtr);
@@ -394,6 +446,9 @@ __register(function () {
               }
               return origVerify(meta, trust, completePtr);
             };
+            vBlk.implementation = wrapped;
+            vBlk.__secAuditWrapped = true;
+            _recordWrappedBlock(blkKey, vBlk, wrapped);
           });
         } else {
           __send('ios_ssl', {
@@ -622,35 +677,59 @@ __register(function () {
       });
     }
 
+    var boringUnavailReason = '';
+    var boringMatchCount = 0;
     if (!hookedBoring && typeof Memory !== 'undefined' && Memory.scanSync &&
         typeof Process !== 'undefined' && Process.arch === 'arm64' && boringMod.base && boringMod.size) {
-      __safe(function () {
-        // ssl_crypto_x509_session_verify_cert_chain arm64 prologue (FF 83 01 D1 / F6 57 BD A9)
-        var pattern = 'FF 83 01 D1 F6 57 BD A9 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 94';
-        var matches = Memory.scanSync(boringMod.base, boringMod.size, pattern) || [];
-        for (var mIdx = 0; mIdx < Math.min(matches.length, 4); mIdx++) {
-          _attachOnce(matches[mIdx].address, {
-            onLeave: function (retval) {
-              var opts = __opts() || {};
-              if (opts.unpin && typeof ptr === 'function') {
-                retval.replace(ptr(1));
-                __send('ios_ssl', {
-                  event: 'BoringSSL.pattern_verify.unpin',
-                  module: modName,
-                  trusted: true,
-                  outcome: 'bypassed'
-                });
+      var bOpts = __opts() || {};
+      if (bOpts.unpin) {
+        try {
+          // ssl_crypto_x509_session_verify_cert_chain arm64 prologue (FF 83 01 D1 / F6 57 BD A9)
+          var pattern = 'FF 83 01 D1 F6 57 BD A9 ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? ?? 94';
+          var matches = Memory.scanSync(boringMod.base, boringMod.size, pattern) || [];
+          boringMatchCount = matches.length;
+          if (matches.length === 1 && matches[0] && matches[0].address) {
+            if (_attachOnce(matches[0].address, {
+              onLeave: function (retval) {
+                var opts = __opts() || {};
+                if (opts.unpin && typeof ptr === 'function') {
+                  retval.replace(ptr(1));
+                  __send('ios_ssl', {
+                    event: 'BoringSSL.pattern_verify.unpin',
+                    module: modName,
+                    trusted: true,
+                    outcome: 'bypassed'
+                  });
+                }
               }
+            })) {
+              hookedBoring = true;
+            } else {
+              boringUnavailReason = 'attach_failed';
             }
-          });
-          hookedBoring = true;
+          } else if (matches.length > 1) {
+            boringUnavailReason = 'ambiguous_pattern_match';
+          } else {
+            boringUnavailReason = 'no_exports_or_pattern_match';
+          }
+        } catch (scanErr) {
+          boringUnavailReason = 'pattern_scan_error';
         }
-      });
+      } else {
+        boringUnavailReason = 'stripped_symbols_unpin_disabled';
+      }
     }
 
-    __send('_util', {
+    var utilEvent = {
       event: hookedBoring ? 'native_ssl_hooked' : 'native_ssl_hook_unavailable',
       module: modName
-    });
+    };
+    if (!hookedBoring && boringUnavailReason) {
+      utilEvent.reason = boringUnavailReason;
+      if (boringUnavailReason !== 'stripped_symbols_unpin_disabled' && boringUnavailReason !== 'pattern_scan_error') {
+        utilEvent.match_count = boringMatchCount;
+      }
+    }
+    __send('_util', utilEvent);
   }
 });

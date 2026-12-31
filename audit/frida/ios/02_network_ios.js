@@ -8,7 +8,43 @@
  */
 __register(function () {
   var _hookedAddrs = {};
-  var _wrappedBlocks = {};
+  var _MAX_WRAPPED_BLOCKS = 512;
+  var _wrappedBlockMap = {};
+  var _wrappedBlockOrder = [];
+
+  function _blockInvokeSig(blk, fn) {
+    var invSig = __safe(function () {
+      if (!blk || !blk.handle || typeof blk.handle.add !== 'function') return '';
+      var offset = (typeof Process !== 'undefined' && Process.pointerSize === 4) ? 12 : 16;
+      var p = blk.handle.add(offset).readPointer();
+      if (!p || (p.isNull && p.isNull())) return '';
+      if (typeof p.strip === 'function') p = p.strip();
+      return 'inv:' + String(p);
+    }, '') || '';
+    if (invSig) return invSig;
+    var fnSig = __safe(function () { return String(fn); }, '') || '';
+    return fnSig ? ('fn:' + fnSig) : '';
+  }
+
+  function _isBlockAlreadyWrapped(k, blk, origFn) {
+    if (!k || !Object.prototype.hasOwnProperty.call(_wrappedBlockMap, k)) return false;
+    var origSig = _blockInvokeSig(blk, origFn);
+    if (!origSig) return false;
+    return _wrappedBlockMap[k] === origSig;
+  }
+
+  function _recordWrappedBlock(k, blk, wrappedFn) {
+    if (!k) return;
+    var sig = _blockInvokeSig(blk, wrappedFn);
+    if (!sig) return;
+    if (!Object.prototype.hasOwnProperty.call(_wrappedBlockMap, k)) {
+      _wrappedBlockOrder.push(k);
+    }
+    _wrappedBlockMap[k] = sig;
+    while (_wrappedBlockOrder.length > _MAX_WRAPPED_BLOCKS) {
+      delete _wrappedBlockMap[_wrappedBlockOrder.shift()];
+    }
+  }
 
   function _addrKey(p) {
     if (!p) return '';
@@ -110,19 +146,28 @@ __register(function () {
   function _wrapCompletion(handlerPtr, evName, reqUrl) {
     if (_isNullPtr(handlerPtr) || typeof ObjC === 'undefined' || typeof ObjC.Block !== 'function') return;
     __safe(function () {
-      var blkKey = _addrKey(handlerPtr);
-      if (blkKey && _wrappedBlocks[blkKey]) return;
       var blk = new ObjC.Block(handlerPtr);
+      var blkKey = _addrKey(handlerPtr);
+      // Fast-path check on the native invoke pointer before invoking Frida's
+      // implementation getter (which allocates a NativeFunction + eval closure).
+      var preInv = _blockInvokeSig(blk, null);
+      if (preInv.indexOf('inv:') === 0 && blkKey &&
+          Object.prototype.hasOwnProperty.call(_wrappedBlockMap, blkKey) &&
+          _wrappedBlockMap[blkKey] === preInv) {
+        return;
+      }
       var orig = blk.implementation;
       if (!orig || blk.__secAuditWrapped) return;
-      if (blkKey) _wrappedBlocks[blkKey] = true;
-      blk.__secAuditWrapped = true;
-      blk.implementation = function (data, response, error) {
+      if (_isBlockAlreadyWrapped(blkKey, blk, orig)) return;
+      var wrapped = function (data, response, error) {
         __safe(function () {
           _emitOutcome(evName + '.complete', reqUrl, _isNullPtr(response) ? null : new ObjC.Object(response), error);
         });
         return orig(data, response, error);
       };
+      blk.implementation = wrapped;
+      blk.__secAuditWrapped = true;
+      _recordWrappedBlock(blkKey, blk, wrapped);
     });
   }
 

@@ -18,10 +18,9 @@ __register(function () {
   }
 
   // One payload for every Cipher.init overload that takes a Key, so a
-  // SecureRandom in the signature does not lose the observation.  __safe()
-  // ignores a default argument and yields null on failure, which is the
-  // wanted outcome here: a null fromKeystore never asserts a non-Keystore
-  // key, so an instrumentation failure cannot manufacture a finding.
+  // SecureRandom in the signature does not lose the observation.  When no
+  // fallback is passed, __safe() yields null on failure, so a null
+  // fromKeystore never asserts a non-Keystore key or manufactures a finding.
   function _keyInitPayload(m, k) {
     return {
       event: 'Cipher.init',
@@ -72,7 +71,7 @@ __register(function () {
           event: 'Cipher.init+params',
           mode: _modeName(m),
           key: __safe(function () { return k.getAlgorithm(); }, 'n/a'),
-          fromKeystore: ksFlag === true,
+          fromKeystore: ksFlag,
           params: __clip(__safe(function () { return p ? p.toString() : ''; }, ''), 120),
           has_params: true,
           param_class: paramClass
@@ -121,7 +120,7 @@ __register(function () {
         event: 'Cipher.doFinal',
         // the ciphertext is never reported; its length is enough to
         // correlate this call with the init it belongs to
-        in: 'len ' + input.length,
+        in: 'len ' + (input && input.length !== undefined ? input.length : -1),
         out_len: __safe(function () { return out.length; }, -1)
       });
       return out;
@@ -133,7 +132,7 @@ __register(function () {
       __send('crypto', {
         event: 'SecretKeySpec',
         algorithm: a,
-        keybytes_len: b.length,
+        keybytes_len: (b && b.length !== undefined ? b.length : 0),
         // Never log the raw bytes; report length + entropy hint only.
         looks_ascii: !!(b && b.length > 0 && b[0] >= 32 && b[0] < 127)
       });
