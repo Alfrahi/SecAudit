@@ -42,24 +42,6 @@ PLUGIN_LICENSE_NOTE = (
 _PLUGINS_DIR = Path(__file__).resolve().parent.parent / "plugins" / "androguard"
 _INSPECT_SCRIPT = _PLUGINS_DIR / "_inspect.py"
 
-_SAFE_SUBPROCESS_ENV_KEYS = (
-    "PATH",
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "PYTHONNOUSERSITE",
-    "SystemRoot",
-    "SystemDrive",
-    "windir",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-)
-
 _SEV_ORDER = {
     "critical": 0,
     "high": 1,
@@ -309,18 +291,16 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
 
 
 def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, str]:
-    """Build child environment strictly honoring ``plugins.inherit_env``.
+    """Build the child environment through the shared ``child_env`` posture.
 
-    By default, strips all environment variables outside the safe allowlist
-    (never forwarding host credentials or arbitrary ``PYTHONPATH``) and marks
-    ``SECAUDIT_PLUGIN_ISOLATED=1`` so the child never reloads ``.env``. Only an
-    explicit ``plugins.inherit_env: true`` opt-in forwards ``os.environ``.
+    By default, only the shared allowlist is forwarded (never host
+    credentials or arbitrary ``PYTHONPATH``). Only an explicit
+    ``plugins.inherit_env: true`` opt-in forwards the process environment,
+    and ``child_env`` still strips credential-shaped variables from it.
+    A missing ``cfg`` stays on the isolated posture rather than falling
+    back to the process-global config.
     """
-    if cfg is not None and C.config_bool(cfg, "plugins.inherit_env", False):
-        return dict(os.environ)
-    env = {k: os.environ[k] for k in _SAFE_SUBPROCESS_ENV_KEYS if k in os.environ}
-    env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
-    return env
+    return C.child_env(cfg if cfg is not None else {})
 
 
 def _run_inspector(

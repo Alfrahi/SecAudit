@@ -277,6 +277,35 @@ class TestR2FridaPlugin(unittest.TestCase):
             )
             self.assertEqual(seen_uris[-1], "frida://spawn/usb/ZX1G22/com.example.nodev")
 
+    def test_subprocess_env_delegates_to_child_env_and_strips_credentials(self):
+        with mock.patch.dict(
+            os.environ,
+            {
+                "MOBSF_API_KEY": "synthetic-mobsf",
+                "DATABASE_URL": "synthetic-database-url",
+                "AWS_SECRET_KEY_PROD": "synthetic-aws-secret",
+                "MY_API_KEY_V2": "synthetic-api-key",
+                "OPENAI_KEY_BACKUP": "synthetic-openai-key",
+                "HOST_ONLY": "1",
+                "PATH": "/usr/bin:/bin",
+            },
+        ):
+            isolated = R2F._subprocess_env(self._cfg({"plugins": {"inherit_env": False}}))
+            self.assertEqual(isolated.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+            self.assertNotIn("HOST_ONLY", isolated)
+
+            inherited = R2F._subprocess_env(self._cfg({"plugins": {"inherit_env": True}}))
+            self.assertEqual(inherited.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+            self.assertEqual(inherited.get("HOST_ONLY"), "1")
+            for name in ("MOBSF_API_KEY", "DATABASE_URL",
+                         "AWS_SECRET_KEY_PROD", "MY_API_KEY_V2",
+                         "OPENAI_KEY_BACKUP"):
+                self.assertNotIn(name, inherited)
+
+            without_cfg = R2F._subprocess_env(None)
+            self.assertEqual(without_cfg.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+            self.assertNotIn("HOST_ONLY", without_cfg)
+
     def test_runtime_stream_parsing_self_filtering_redaction_and_truncation(self):
         wd = self.work / "com.example.app"
         wd.mkdir()

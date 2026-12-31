@@ -311,7 +311,7 @@ class TestSemgrepCrashIsNotSilentSuccess(unittest.TestCase):
     def test_exit1_with_a_results_payload_still_succeeds(self):
         # Positive control: semgrep exits 1 when it *found* matches, so exit 1
         # with a written output payload must remain a successful scan.
-        def _write(cmd, *, timeout, max_output_bytes=None):
+        def _write(cmd, *, timeout, max_output_bytes=None, cfg=None):
             Path(cmd[cmd.index("--output") + 1]).write_text(
                 json.dumps({"version": "1.0", "results": [], "errors": []}))
             return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="", stderr="")

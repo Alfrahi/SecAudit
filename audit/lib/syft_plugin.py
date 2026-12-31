@@ -43,30 +43,6 @@ PLUGIN_LICENSE_NOTE = (
     "never bundled or imported into SecAudit."
 )
 
-_SAFE_SUBPROCESS_ENV_KEYS = (
-    "PATH",
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "TMPDIR",
-    "TEMP",
-    "TMP",
-    "PYTHONNOUSERSITE",
-    "SystemRoot",
-    "SystemDrive",
-    "windir",
-    "XDG_CONFIG_HOME",
-    "XDG_DATA_HOME",
-    "XDG_CACHE_HOME",
-    "XDG_RUNTIME_DIR",
-    "DOCKER_HOST",
-    "DOCKER_CONTEXT",
-    "DOCKER_CONFIG",
-    "DOCKER_TLS_VERIFY",
-    "DOCKER_CERT_PATH",
-)
-
 _COPYLEFT_RE = re.compile(r"\b[AL]?GPL(?:-[0-9.]+)?(?:-only|-or-later)?\b", re.IGNORECASE)
 _HOST_ABS_PATH_RE = re.compile(
     r"^(?:[A-Za-z]:/|/(?:tmp|var|home|Users|private|mnt|media|opt|root|srv|Volumes|etc|usr|in)(?:/|$))"
@@ -199,12 +175,14 @@ def syft_bin(
 
 
 def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, str]:
-    """Build minimal offline child env unless ``plugins.inherit_env`` is explicitly True."""
-    if cfg is not None and C.config_bool(cfg, "plugins.inherit_env", False):
-        env = dict(os.environ)
-    else:
-        env = {k: os.environ[k] for k in _SAFE_SUBPROCESS_ENV_KEYS if k in os.environ}
-        env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
+    """Build the Syft child environment through the shared ``child_env`` posture.
+
+    A missing ``cfg`` stays on the isolated posture rather than falling
+    back to the process-global config: no explicit inherit opt-in was
+    supplied by the caller.  Credential-shaped variables are stripped by
+    ``child_env`` on every path.
+    """
+    env = C.child_env(cfg if cfg is not None else {})
     env["SYFT_CHECK_FOR_APP_UPDATE"] = "false"
     env["DO_NOT_TRACK"] = "1"
     return env

@@ -224,7 +224,8 @@ class TestRizinPlugin(unittest.TestCase):
             self.assertNotIn("MOBSF_API_KEY", iso)
             self.assertNotIn("PYTHONPATH", iso)
             inh = RZ._subprocess_env(self._cfg({"plugins": {"inherit_env": True}}))
-            self.assertEqual(inh["MOBSF_API_KEY"], "secret-mobsf")
+            self.assertNotIn("MOBSF_API_KEY", inh)
+            self.assertEqual(inh["SECAUDIT_PLUGIN_ISOLATED"], "1")
 
         fake_proc = mock.MagicMock()
         fake_proc.pid = 77777

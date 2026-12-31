@@ -202,7 +202,8 @@ def _max_output_bytes(cfg: C.Config | dict | None = None) -> int:
 
 
 def _run_semgrep(cmd: list[str], *, timeout: int,
-                 max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES) -> subprocess.CompletedProcess[str]:
+                 max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES,
+                 cfg: C.Config | dict | None = None) -> subprocess.CompletedProcess[str]:
     """Execute Semgrep with bounded capture so timeouts reap worker processes.
 
     Runs through the shared bounded executor: the child is in its own process
@@ -219,7 +220,7 @@ def _run_semgrep(cmd: list[str], *, timeout: int,
     # capture must stay byte-exact (masking opt-out; parsed findings are
     # redacted through the canonical schema at load/render).
     res = C.run_bounded(cmd, timeout=timeout, max_output_bytes=max_output_bytes,
-                        redact_output=False)
+                        env=C.child_env(cfg), redact_output=False)
     if res.timed_out:
         msg = f"timeout after {timeout}s"
         err_tail = (res.stderr or "").strip()
@@ -762,7 +763,7 @@ def scan_apk(
             *[str(t) for t in targets],
         ]
         try:
-            proc = _run_semgrep(cmd, timeout=timeout, max_output_bytes=max_bytes)
+            proc = _run_semgrep(cmd, timeout=timeout, max_output_bytes=max_bytes, cfg=c)
         except FileNotFoundError as exc:
             raise SemgrepStageError(
                 f"semgrep binary not found: {C.redact(str(exc))}",

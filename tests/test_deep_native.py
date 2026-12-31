@@ -621,10 +621,11 @@ class TestGhidraEndToEnd(unittest.TestCase):
                 DN.scan_ghidra(self.apk, cfg=cfg, workdir=self.work)
             except C.StageUnavailable:
                 pass
-        # inherit_env=true in the caller's cfg means the child inherits the full
-        # environment (no isolation marker) - proving the cfg reached the child.
+        # inherit_env=true in the caller's cfg means the child inherits the
+        # process environment (still credential-stripped, still carrying the
+        # isolation marker) - proving the cfg reached the child.
         self.assertIn("env", seen)
-        self.assertIsNone(seen.get("inherit"))
+        self.assertEqual(seen.get("inherit"), "1")
 
     def test_run_plugin_end_to_end(self):
         manifests = PR.discover()

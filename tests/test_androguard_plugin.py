@@ -156,7 +156,9 @@ class TestAndroguardPlugin(unittest.TestCase):
             self.assertNotIn("PYTHONPATH", isolated)
 
             inherited = AG._subprocess_env(self._cfg({"plugins": {"inherit_env": True}}))
-            self.assertEqual(inherited["MOBSF_API_KEY"], "super-secret-mobsf-key")
+            self.assertNotIn("MOBSF_API_KEY", inherited)
+            self.assertNotIn("AWS_SECRET_ACCESS_KEY", inherited)
+            self.assertEqual(inherited["SECAUDIT_PLUGIN_ISOLATED"], "1")
             self.assertEqual(inherited["PYTHONPATH"], "/tmp/host-python-path")
 
     def test_run_inspector_maps_timeout_to_structured_outcome(self):
