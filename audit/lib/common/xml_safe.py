@@ -1,9 +1,13 @@
 """Bounded, DTD/entity-safe XML parsing helpers using the Python stdlib."""
 from __future__ import annotations
 
+import codecs
+import os
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from xml.parsers import expat
+
+from .paths import open_nofollow_regular
 
 # 10 MiB ceiling accommodates Android manifests, resource XML, FlowDroid output,
 # and UI hierarchy dumps without allowing unbounded memory growth.
@@ -53,7 +57,22 @@ def safe_xml_fromstring(
             raise ValueError(
                 f"XML payload exceeds maximum allowed size ({max_bytes} bytes)"
             )
-        raw = data.encode("utf-8")
+        encoder = codecs.getincrementalencoder("utf-8")()
+        parts: list[bytes] = []
+        total = 0
+        chunk_chars = 65536
+        for idx in range(0, len(data), chunk_chars):
+            chunk = encoder.encode(
+                data[idx:idx + chunk_chars],
+                final=(idx + chunk_chars >= len(data)),
+            )
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError(
+                    f"XML payload exceeds maximum allowed size ({max_bytes} bytes)"
+                )
+            parts.append(chunk)
+        raw = b"".join(parts)
         encoding: str | None = "utf-8"
     else:
         if isinstance(data, (bytes, bytearray)) and len(data) > max_bytes:
@@ -108,13 +127,28 @@ def safe_xml_parse(
     *,
     max_bytes: int = DEFAULT_MAX_XML_BYTES,
 ) -> ET.ElementTree[ET.Element]:
-    """Read and parse an XML file with bounded size and DTD/entity rejection.
+    """Read and parse an XML file with bounded size, symlink/FIFO refusal, and DTD/entity rejection.
 
-    Reads at most ``max_bytes + 1`` bytes directly from the open descriptor so
-    large files and special files cannot exhaust memory before the size check.
+    Opens the file with ``O_NOFOLLOW`` + ``O_NONBLOCK`` (verifying ``S_ISREG``)
+    and reads at most ``max_bytes + 1`` bytes directly from the open descriptor
+    so symlinks, FIFOs, and oversized files cannot bypass checks or block.
     """
     p = Path(path)
-    with p.open("rb") as fh:
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = open_nofollow_regular(p, flags)
+    try:
+        fh = os.fdopen(fd, "rb")
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    with fh:
         raw = fh.read(max_bytes + 1)
     if len(raw) > max_bytes:
         raise ValueError(

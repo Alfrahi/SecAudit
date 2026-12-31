@@ -1317,13 +1317,67 @@ def _live_capture_guard(workdir: Path, wait_budget: float):
     lock_fd: int | None = None
     try:
         if fcntl is not None:
-            lock_dir = workdir.parent if workdir.parent.is_dir() else Path(tempfile.gettempdir())
+            import errno as _errno
+
+            lock_dir: Path | None = workdir.parent if workdir.parent.is_dir() else C.configure_tmp_dir()
+            if lock_dir is None:
+                raise MitmproxyStageError(
+                    "no private temporary directory available for mitmproxy live capture lock",
+                    outcome="error",
+                )
             lock_path = lock_dir / ".mitmproxy-live.lock"
             try:
-                lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
-            except OSError:
-                lock_path = Path(tempfile.gettempdir()) / ".mitmproxy-live.lock"
-                lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+                lock_fd = C.open_nofollow_regular(
+                    lock_path,
+                    os.O_CREAT | os.O_RDWR,
+                    0o600,
+                    verify_owner=True,
+                )
+            except OSError as exc:
+                unsafe_errnos = (
+                    _errno.ELOOP,
+                    _errno.EINVAL,
+                    _errno.EPERM,
+                    _errno.EISDIR,
+                    _errno.ENXIO,
+                )
+                is_unsafe = exc.errno in unsafe_errnos
+                if not is_unsafe and exc.errno == _errno.EACCES:
+                    import stat as _stat
+                    try:
+                        lst = lock_path.lstat()
+                        uid = os.getuid() if hasattr(os, "getuid") else -1
+                        if not _stat.S_ISREG(lst.st_mode) or (uid != -1 and lst.st_uid != uid):
+                            is_unsafe = True
+                    except OSError:
+                        pass
+                if is_unsafe:
+                    raise MitmproxyStageError(
+                        f"unsafe mitmproxy live capture lockfile {C.redact(str(lock_path))}: "
+                        f"{C.redact(str(exc))}",
+                        outcome="error",
+                    ) from exc
+                fallback_dir = C.configure_tmp_dir()
+                if fallback_dir is None or fallback_dir == lock_dir:
+                    raise MitmproxyStageError(
+                        f"could not open mitmproxy live capture lockfile {C.redact(str(lock_path))}: "
+                        f"{C.redact(str(exc))}",
+                        outcome="error",
+                    ) from exc
+                lock_path = fallback_dir / ".mitmproxy-live.lock"
+                try:
+                    lock_fd = C.open_nofollow_regular(
+                        lock_path,
+                        os.O_CREAT | os.O_RDWR,
+                        0o600,
+                        verify_owner=True,
+                    )
+                except OSError as exc2:
+                    raise MitmproxyStageError(
+                        f"unsafe mitmproxy live capture lockfile {C.redact(str(lock_path))}: "
+                        f"{C.redact(str(exc2))}",
+                        outcome="error",
+                    ) from exc2
             while True:
                 try:
                     fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

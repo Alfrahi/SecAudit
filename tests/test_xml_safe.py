@@ -124,6 +124,30 @@ class TestSafeXmlParsing(unittest.TestCase):
             self.assertEqual(G._resolve_entry_class(m), ("", ""))
             self.assertFalse(G._patch_manifest_for_gadget(m))
 
+    def test_safe_xml_parse_refuses_symlink_fifo_and_bounds_multibyte_str(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            target = root / "real.xml"
+            target.write_text("<root/>", encoding="utf-8")
+            link = root / "link.xml"
+            link.symlink_to(target)
+            with self.assertRaises(OSError):
+                C.safe_xml_parse(link)
+
+            if hasattr(os, "mkfifo"):
+                fifo = root / "pipe.xml"
+                os.mkfifo(fifo)
+                with self.assertRaises(OSError):
+                    C.safe_xml_parse(fifo)
+
+        # 4-byte UTF-8 characters pass len(str) <= max_bytes yet exceed UTF-8 byte cap.
+        emoji_xml = "<r>" + ("\U0001f600" * 30) + "</r>"
+        self.assertLess(len(emoji_xml), 64)
+        with self.assertRaises(ValueError):
+            C.safe_xml_fromstring(emoji_xml, max_bytes=64)
+
 
 if __name__ == "__main__":
     unittest.main()

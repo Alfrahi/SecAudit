@@ -1,6 +1,7 @@
 """Cross-process/thread locks and the content-addressed artefact cache."""
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -15,6 +16,7 @@ from types import ModuleType
 
 from .config import Config
 from .misc import read_json
+from .paths import open_nofollow_regular
 
 fcntl: ModuleType | None
 try:
@@ -36,7 +38,10 @@ def _locked_op(lock_path: Path | None, thread_lock: threading.RLock):
         if lock_path is None or fcntl is None:
             yield
             return
-        resolved = str(Path(lock_path).resolve())
+        lp = Path(lock_path)
+        if lp.is_symlink():
+            raise OSError(errno.ELOOP, f"refusing symlinked lockfile: {lp}")
+        resolved = str(lp.resolve())
         held = getattr(_HELD_FILE_LOCKS, "paths", None)
         if held is None:
             held = set()
@@ -45,7 +50,16 @@ def _locked_op(lock_path: Path | None, thread_lock: threading.RLock):
             yield
             return
         lock_path.parent.mkdir(parents=True, exist_ok=True)
-        with open(lock_path, "a+", encoding="utf-8") as fh:
+        lock_fd = open_nofollow_regular(lock_path, os.O_CREAT | os.O_RDWR, 0o600, verify_owner=True)
+        try:
+            fh = os.fdopen(lock_fd, "a+", encoding="utf-8")
+        except BaseException:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+            raise
+        with fh:
             fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
             held.add(resolved)
             try:
@@ -207,10 +221,12 @@ def touch_cache_entry(entry_dir: Path) -> None:
     """Update LRU last-accessed metadata on an existing cache entry."""
     from .. import common as C
     entry = Path(entry_dir)
-    if not entry.is_dir():
+    if entry.is_symlink() or not entry.is_dir():
         return
     meta_path = entry / "meta.json"
     with C.cache_lock(entry.parent):
+        if entry.is_symlink() or not entry.is_dir():
+            return
         meta = C.read_json(meta_path)
         now_ns = C._next_lru_ns(entry.parent)
         if isinstance(meta, dict):
@@ -218,7 +234,10 @@ def touch_cache_entry(entry_dir: Path) -> None:
             meta["last_accessed_ns"] = now_ns
             C._atomic_write_json(meta_path, meta)
         try:
-            os.utime(entry, None)
+            if os.utime in os.supports_follow_symlinks:
+                os.utime(entry, None, follow_symlinks=False)
+            elif not entry.is_symlink():
+                os.utime(entry, None)
         except OSError:
             pass
 
@@ -230,7 +249,7 @@ def _next_lru_ns(cache_root: Path) -> int:
     max_seen = 0
     if cache_root.is_dir():
         for d in cache_root.iterdir():
-            if not d.is_dir() or d.name.startswith("."):
+            if d.is_symlink() or not d.is_dir() or d.name.startswith("."):
                 continue
             meta = C.read_json(d / "meta.json")
             if isinstance(meta, dict) and isinstance(meta.get("last_accessed_ns"), int):
@@ -251,7 +270,7 @@ def _evict_cache_lru_unlocked(
     keep_keys = set(preserve or ())
     records: list[tuple[int, str, int, Path]] = []
     for d in sorted(root.iterdir()):
-        if not d.is_dir() or d.name.startswith("."):
+        if d.is_symlink() or not d.is_dir() or d.name.startswith("."):
             continue
         meta = read_json(d / "meta.json")
         if isinstance(meta, dict) and isinstance(meta.get("last_accessed_ns"), int):
@@ -277,12 +296,15 @@ def _evict_cache_lru_unlocked(
             break
         if name in keep_keys:
             continue
+        if path.is_symlink():
+            continue
         trash = root / f".tmp_evict_{name}_{os.getpid()}_{threading.get_ident()}"
         try:
             os.replace(str(path), str(trash))
             shutil.rmtree(trash, ignore_errors=True)
         except OSError:
-            shutil.rmtree(path, ignore_errors=True)
+            if not path.is_symlink():
+                shutil.rmtree(path, ignore_errors=True)
         evicted.append(name)
         total_count -= 1
         total_bytes = max(0, total_bytes - sz)
@@ -329,7 +351,7 @@ def clear_cache(
         if not targets:
             return 0
         for d in sorted(root.iterdir()):
-            if not d.is_dir() or d.name.startswith("."):
+            if d.is_symlink() or not d.is_dir() or d.name.startswith("."):
                 continue
             meta = C.read_json(d / "meta.json")
             entry_sha = str((meta or {}).get("apk_sha256") or "").strip().lower()

@@ -7,6 +7,7 @@ never triggers activeScan, spider, fuzzer or break on any third-party host.
 from __future__ import annotations
 
 import copy
+import ipaddress
 import os
 import re
 import secrets
@@ -100,12 +101,39 @@ def _zap_cfg(cfg: C.Config | dict | None = None) -> dict:
     return z if isinstance(z, dict) else {}
 
 
+def _validate_loopback_host(raw: object) -> str:
+    """Validate that ``zap.host`` is a loopback address free of control chars or whitespace."""
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid zap.host type: {type(raw).__name__}; expected loopback host string")
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw):
+        raise ValueError("invalid zap.host: control characters and whitespace are forbidden")
+    host = raw
+    if host.startswith("[") and host.endswith("]"):
+        inner = host[1:-1]
+        if ":" not in inner:
+            raise ValueError(f"invalid zap.host: bracketed host must be an IPv6 literal (got {raw!r})")
+        host = inner
+    if not host:
+        raise ValueError("invalid zap.host: empty host")
+    if "%" in host:
+        raise ValueError(f"invalid zap.host: IPv6 scope identifiers are forbidden (got {host!r})")
+    if host.lower() == "localhost":
+        return host
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError as exc:
+        raise ValueError(f"invalid zap.host: must be loopback-only (got {host!r})") from exc
+    if getattr(addr, "scope_id", None) or not addr.is_loopback:
+        raise ValueError(f"invalid zap.host: must be loopback-only (got {host!r})")
+    return addr.compressed
+
+
 def zap_host(cfg: C.Config | dict | None = None) -> str:
-    """Configured loopback/bind host for the ZAP daemon (unbracketed)."""
-    raw = str(_zap_cfg(cfg).get("host") or DEFAULT_HOST).strip()
-    if raw.startswith("[") and raw.endswith("]"):
-        raw = raw[1:-1].strip()
-    return raw or DEFAULT_HOST
+    """Configured loopback host for the ZAP daemon (unbracketed, validated)."""
+    raw = _zap_cfg(cfg).get("host")
+    if raw is None or raw == "":
+        return DEFAULT_HOST
+    return _validate_loopback_host(raw)
 
 
 def _parse_port(val: object, default: int, *, label: str) -> int:
@@ -330,10 +358,15 @@ def _write_key(key: str) -> None:
     kf = key_file()
     try:
         kf.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = C.open_nofollow_regular(
+            kf,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+            verify_owner=True,
+        )
         try:
             f = os.fdopen(fd, "w", encoding="utf-8")
-        except OSError:
+        except BaseException:
             try:
                 os.close(fd)
             except OSError:
@@ -453,10 +486,15 @@ def start(cfg: C.Config | dict | None = None) -> int:
     cfg_props = "\n".join(cfg_lines) + "\n"
     try:
         cfg_file.parent.mkdir(parents=True, exist_ok=True)
-        fd = os.open(cfg_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = C.open_nofollow_regular(
+            cfg_file,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+            verify_owner=True,
+        )
         try:
             f = os.fdopen(fd, "w", encoding="utf-8")
-        except OSError:
+        except BaseException:
             try:
                 os.close(fd)
             except OSError:
@@ -1312,7 +1350,6 @@ def clear_proxy_on_device(serial: str) -> bool:
 
 def check_reachability(cfg: C.Config | dict | None = None) -> dict:
     """Check ZAP API reachability, proxy listener TCP state, and API key presence."""
-    host = zap_host(cfg=cfg)
     a_port = api_port(cfg=cfg)
     p_port = proxy_port(cfg=cfg)
     zcfg = C.as_config(cfg).get("zap", {})
@@ -1323,6 +1360,22 @@ def check_reachability(cfg: C.Config | dict | None = None) -> dict:
         key_file_exists = kf.is_file() and bool(kf.read_text(encoding="utf-8", errors="ignore").strip())
     except OSError:
         key_file_exists = False
+    try:
+        host = zap_host(cfg=cfg)
+    except ValueError as exc:
+        return {
+            "host": "<invalid>",
+            "api_port": a_port,
+            "proxy_port": p_port,
+            "api_reachable": False,
+            "api_version": "",
+            "api_error": C.redact(str(exc)),
+            "proxy_reachable": False,
+            "api_key_env": key_env,
+            "env_key_set": env_key_set,
+            "key_file": str(kf),
+            "key_file_exists": key_file_exists,
+        }
     api_reachable = False
     api_error = ""
     version = ""

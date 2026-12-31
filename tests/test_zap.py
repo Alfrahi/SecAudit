@@ -1846,6 +1846,63 @@ class TestZapStubServerIntegration(unittest.TestCase):
         self.assertEqual(len(meta["incomplete_sites"]), 1)
         self.assertIn("max_pages=50", meta["incomplete_sites"][0]["reason"])
 
+    def test_zap_host_and_key_config_writes_reject_injection_and_symlinks(self):
+        for bad_host in (
+            "127.0.0.1\napi.disablekey=true",
+            "127.0.0.1\r\napi.disablekey=true",
+            "127.0.0.1 foo",
+            " 127.0.0.1",
+            "0.0.0.0",
+            "::",
+            "::1%foo\\",
+            r"::1%\u000aapi.disablekey=true",
+            "[127.0.0.1]",
+            "[localhost]",
+            "10.0.2.2",
+            "evil.example",
+            True,
+        ):
+            with self.subTest(bad_host=bad_host):
+                with self.assertRaises(ValueError):
+                    Z.zap_host({"zap": {"host": bad_host}})
+                with self.assertRaises(ValueError):
+                    Z.start(cfg={"zap": {"host": bad_host}})
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside = root / "outside-secret"
+            outside.write_text("preserve\n", encoding="utf-8")
+            kf = root / ".zap" / "api-key"
+            kf.parent.mkdir()
+            kf.symlink_to(outside)
+            with mock.patch.object(Z, "key_file", return_value=kf):
+                Z._write_key("deadbeef" * 4)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "preserve\n")
+
+            cfg_file = root / ".zap" / "zap.properties"
+            cfg_file.symlink_to(outside)
+            fake_zap = root / "zap.sh"
+            fake_zap.write_text("#!/bin/sh\n", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"ZAP_API_KEY": "valid_key_1234"}, clear=False), \
+                 mock.patch.object(Z, "config_file", return_value=cfg_file), \
+                 mock.patch.object(Z, "_get", side_effect=OSError("not running")), \
+                 mock.patch.object(C, "tool", return_value=str(fake_zap)):
+                self.assertEqual(
+                    Z.start(cfg={"zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8090}}),
+                    1,
+                )
+            self.assertEqual(outside.read_text(encoding="utf-8"), "preserve\n")
+            reach = Z.check_reachability(cfg={"zap": {"host": "192.168.1.50"}})
+            self.assertFalse(reach["api_reachable"])
+            self.assertFalse(reach["proxy_reachable"])
+            self.assertEqual(reach["host"], "<invalid>")
+            self.assertIn("loopback", reach["api_error"])
+            reach_inj = Z.check_reachability(cfg={"zap": {"host": "127.0.0.1\r\n[PASS] injected\x1b[31m"}})
+            self.assertEqual(reach_inj["host"], "<invalid>")
+            self.assertNotIn("\n", reach_inj["api_error"])
+            self.assertNotIn("\r", reach_inj["api_error"])
+            self.assertNotIn("\x1b", reach_inj["api_error"])
+
 
 if __name__ == "__main__":
     unittest.main()
