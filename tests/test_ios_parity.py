@@ -10,6 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -21,6 +22,7 @@ sys.path.insert(0, str(ROOT / "audit"))
 from lib import common as C  # noqa: E402
 from lib import dynamic as D  # noqa: E402
 from lib import ios as IOS  # noqa: E402
+from lib.plist_safe import safe_plist_loads  # noqa: E402
 from lib import report as R  # noqa: E402
 from lib import schema as SC  # noqa: E402
 
@@ -39,6 +41,85 @@ def _nlist64_records(entries: list[tuple[str, int]]) -> tuple[bytes, bytes]:
         strtab.extend(name.encode("ascii") + b"\x00")
         recs.extend(struct.pack("<IBBHQ", strx, n_type, 1, 0, 0))
     return bytes(recs), bytes(strtab)
+
+
+def _bplist(objects: list[bytes], top: int) -> bytes:
+    """Assemble a minimal ``bplist00`` from pre-encoded object bodies.
+
+    One-byte object references and the smallest offset width that fits
+    the table are used, which is enough for the small hand-crafted
+    graphs in the plist-bound tests (cyclic / shared / deep shapes that
+    ``plistlib.dumps`` cannot emit from ordinary Python values).
+    """
+    offsets: list[int] = []
+    pos = 8
+    for body in objects:
+        offsets.append(pos)
+        pos += len(body)
+    offset_size = 1
+    while offset_size < 8 and any(off >= 256 ** offset_size for off in offsets):
+        offset_size += 1
+    ref_size = 1 if len(objects) <= 255 else 2
+    offset_table = b"".join(off.to_bytes(offset_size, "big") for off in offsets)
+    trailer = (
+        b"\x00" * 6
+        + bytes([offset_size, ref_size])
+        + struct.pack(">QQQ", len(objects), top, pos)
+    )
+    return b"bplist00" + b"".join(objects) + offset_table + trailer
+
+
+def _cyclic_bplist() -> bytes:
+    """A one-object binary plist whose only array contains itself."""
+    return _bplist([b"\xa1\x00"], 0)
+
+
+def _dag_bplist(levels: int) -> bytes:
+    """Binary plist shared-DAG: each level references the previous twice."""
+    objects = [b"\x51x"]
+    for idx in range(1, levels + 1):
+        objects.append(b"\xa2" + bytes([idx - 1, idx - 1]))
+    return _bplist(objects, len(objects) - 1)
+
+
+def _uleb128(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _build_export_trie(specs: list[tuple[bytes, list[tuple[bytes, int]]]]) -> bytes:
+    """Assemble a dyld export trie from ``(terminal_payload, children)`` specs.
+
+    ``children`` holds ``(edge_label, target_spec_index)`` pairs; offsets
+    are resolved to a fixpoint because ULEB128 widths depend on them.
+    """
+    offsets = [0] * len(specs)
+    blobs: list[bytes] = []
+    for _ in range(12):
+        blobs = []
+        for payload, children in specs:
+            blob = _uleb128(len(payload)) + payload
+            if children:
+                blob += bytes([len(children)])
+                for edge, target in children:
+                    blob += edge + b"\x00" + _uleb128(offsets[target])
+            blobs.append(blob)
+        new_offsets: list[int] = []
+        pos = 0
+        for blob in blobs:
+            new_offsets.append(pos)
+            pos += len(blob)
+        if new_offsets == offsets:
+            break
+        offsets = new_offsets
+    return b"".join(blobs)
 
 
 def _build_macho64(
@@ -436,6 +517,125 @@ class TestIosStaticAndMacho(unittest.TestCase):
                 rc_none = IOS.run_ios_dynamic([], pkg="com.example.nonepkg", duration=None, cfg=cfg)
             self.assertEqual(rc_none, 0)
             mock_sleep.assert_called_once_with(60)
+
+
+class TestSafePlistAndExportTrieBounds(unittest.TestCase):
+    """Untrusted binary plists and export tries stay bounded when decoded."""
+
+    def test_safe_plist_loads_rejects_cyclic_bplist(self) -> None:
+        from lib.ios import ipa as IPA
+        from lib.ios import macho as MACHO
+
+        blob = _cyclic_bplist()
+        started = time.perf_counter()
+        with self.assertRaises(ValueError):
+            safe_plist_loads(blob)
+        self.assertLess(time.perf_counter() - started, 0.1)
+        # Callers degrade to their documented empty result, not a traceback.
+        self.assertEqual(IPA._safe_decode_plist(blob), {})
+        ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(blob)) + blob
+        cs = (
+            struct.pack(">III", 0xFADE0CC0, 20 + len(ent_blob), 1)
+            + struct.pack(">II", 5, 20)
+            + ent_blob
+        )
+        self.assertEqual(MACHO._parse_entitlements_codesig(cs, 0, len(cs)), {})
+
+    def test_safe_plist_loads_rejects_exponential_dag_bplist(self) -> None:
+        blob = _dag_bplist(25)
+        self.assertLess(len(blob), 1024)
+        started = time.perf_counter()
+        with self.assertRaises(ValueError):
+            safe_plist_loads(blob)
+        self.assertLess(time.perf_counter() - started, 0.1)
+
+    def test_safe_plist_loads_accepts_legitimate_and_shared_plists(self) -> None:
+        from lib.ios import ipa as IPA
+
+        valid = {
+            "CFBundleIdentifier": "com.example.ok",
+            "Nested": {"List": [1, 2, {"deep": "x"}], "Flag": True, "Data": b"\x01\x02"},
+        }
+        for fmt in (plistlib.FMT_BINARY, plistlib.FMT_XML):
+            self.assertEqual(safe_plist_loads(plistlib.dumps(valid, fmt=fmt)), valid)
+        # A shared subtree under the node budget is sharing, not a cycle.
+        shared = ["v"]
+        shared_blob = plistlib.dumps([shared, shared], fmt=plistlib.FMT_BINARY)
+        self.assertEqual(safe_plist_loads(shared_blob), [["v"], ["v"]])
+        deep: object = "x"
+        for _ in range(20):
+            deep = [deep]
+        deep_blob = plistlib.dumps(deep, fmt=plistlib.FMT_BINARY)
+        self.assertIsInstance(safe_plist_loads(deep_blob), list)
+        valid_blob = plistlib.dumps(valid, fmt=plistlib.FMT_BINARY)
+        with self.assertRaises(ValueError):
+            safe_plist_loads(valid_blob, max_nodes=3)
+        with self.assertRaises(ValueError):
+            safe_plist_loads(valid_blob, max_depth=2)
+        with self.assertRaises(ValueError):
+            safe_plist_loads(valid_blob, max_nodes=0)
+        with self.assertRaises(ValueError):
+            safe_plist_loads(b"not a plist")
+        prov = b"prefix" + plistlib.dumps(
+            {"Entitlements": {"a": True}}, fmt=plistlib.FMT_XML) + b"suffix"
+        self.assertEqual(IPA._extract_mobileprovision_plist(prov), {"Entitlements": {"a": True}})
+        inner = "x"
+        for _ in range(40):
+            inner = f"<array>{inner}</array>"
+        deep_prov = (
+            b"prefix<plist version=\"1.0\">"
+            + inner.encode()
+            + b"</plist>suffix"
+        )
+        self.assertEqual(IPA._extract_mobileprovision_plist(deep_prov), {})
+
+    def test_dyld_export_trie_shared_dag_prefix_amplification_bounded(self) -> None:
+        legit = _build_export_trie([
+            (b"", [(b"a", 1), (b"b", 2)]),
+            (b"\x01\x00", []),
+            (b"", [(b"c", 3)]),
+            (b"\x01\x00", []),
+        ])
+        self.assertEqual(IOS.macho._parse_dyld_export_trie(legit), {"a", "bc"})
+
+        specs: list[tuple[bytes, list[tuple[bytes, int]]]] = []
+        root_children = [
+            ((bytes([97 + i]) if i < 26 else bytes([97 + i % 26, 48 + i // 26])), 1)
+            for i in range(200)
+        ]
+        specs.append((b"", root_children))
+        for idx in range(1, 21):
+            target = 21 if idx == 20 else idx + 1
+            specs.append((b"", [(bytes([96 + idx]) * 256, target)]))
+        specs.append((b"\x01\x00", []))
+        dag_trie = _build_export_trie(specs)
+        self.assertLess(len(dag_trie), 8192)
+        started = time.perf_counter()
+        exports = IOS.macho._parse_dyld_export_trie(dag_trie)
+        self.assertLess(time.perf_counter() - started, 0.2)
+        self.assertLess(len(exports), 200)
+        self.assertLessEqual(
+            sum(len(name) for name in exports), IOS.macho._MAX_EXPORT_BYTES)
+
+    def test_dyld_export_trie_empty_edge_branching_stays_bounded(self) -> None:
+        # Every edge label is empty, so prefixes never grow and the byte
+        # budget alone would never stop the walk; the ancestor-chain
+        # step budget must bound it instead (path child first, so the
+        # traversal descends before visiting the shared-leaf siblings).
+        specs: list[tuple[bytes, list[tuple[bytes, int]]]] = []
+        leaf = 256
+        for level in range(256):
+            children: list[tuple[bytes, int]] = []
+            if level + 1 < 256:
+                children.append((b"", level + 1))
+            children.extend([(b"", leaf)] * 254)
+            specs.append((b"", children))
+        specs.append((b"\x01\x00", []))
+        trie = _build_export_trie(specs)
+        started = time.perf_counter()
+        exports = IOS.macho._parse_dyld_export_trie(trie)
+        self.assertLess(time.perf_counter() - started, 0.5)
+        self.assertEqual(exports, set())
 
 
 class TestIosFridaHooks(unittest.TestCase):

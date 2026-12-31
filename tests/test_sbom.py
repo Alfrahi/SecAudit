@@ -1918,6 +1918,34 @@ class TestPackageResolvedIdentity(unittest.TestCase):
             self.assertIn("WidgetExt", names)
             self.assertIn("WatchFw", names)
 
+    def test_expansion_dag_framework_plist_is_skipped_not_expanded(self):
+        import plistlib
+
+        shared: object = ["v"]
+        for _ in range(18):
+            shared = [shared, shared]
+        dag_plist = plistlib.dumps(
+            {"CFBundleIdentifier": "com.example.Bad", "Payload": shared},
+            fmt=plistlib.FMT_BINARY,
+        )
+        self.assertLess(len(dag_plist), 4096)
+        with tempfile.TemporaryDirectory() as td:
+            ipa = Path(td) / "Dag.ipa"
+            _write_minimal_ipa(ipa, {
+                "Frameworks/Good.framework/Info.plist": (
+                    b"<plist><dict>"
+                    b"<key>CFBundleIdentifier</key><string>com.example.Good</string>"
+                    b"<key>CFBundleName</key><string>Good</string>"
+                    b"</dict></plist>"
+                ),
+                "Frameworks/Bad.framework/Info.plist": dag_plist,
+            })
+            started = time.perf_counter()
+            deps, cov = SB.fingerprint_ipa(ipa)
+            self.assertLess(time.perf_counter() - started, 0.5)
+            self.assertEqual([d["artifact"] for d in deps], ["Good"])
+            self.assertFalse(cov["truncated"])
+
 
 class TestStemWithoutVersion(unittest.TestCase):
     """CVE token stem version stripping stays linear on long stems."""

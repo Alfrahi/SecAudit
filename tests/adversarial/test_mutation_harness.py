@@ -556,6 +556,38 @@ class TestRecordedParserContract(unittest.TestCase):
                 IPA.inspect_ipa(p)
             self.assertIn("not a readable property list", str(ctx.exception))
 
+    def test_ipa_cyclic_info_plist_raises_valueerror(self):
+        """A self-referential binary plist manifest is malformed input.
+
+        The object table holds one array that references itself, so the
+        decoded graph is cyclic; inspection must refuse it with the
+        documented ValueError instead of expanding it downstream.
+        """
+        import io
+        import zipfile
+
+        cyclic = bytes.fromhex(
+            "62706c6973743030"  # bplist00
+            "a100"              # object 0: array referencing object 0
+            "08"                # offset table: object 0 at byte 8
+            "000000000000"      # trailer: unused
+            "01"                # trailer: offset-int size
+            "01"                # trailer: object-ref size
+            "0000000000000001"  # trailer: object count
+            "0000000000000000"  # trailer: top object
+            "000000000000000a"  # trailer: offset-table start
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("Payload/App.app/Info.plist", cyclic)
+            zf.writestr("Payload/App.app/App", seeds._minimal_macho64())
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "m.ipa"
+            p.write_bytes(buf.getvalue())
+            with self.assertRaises(ValueError) as ctx:
+                IPA.inspect_ipa(p)
+            self.assertIn("not a readable property list", str(ctx.exception))
+
     def test_ipa_non_dict_info_plist_raises_valueerror(self):
         """A plist whose root is an array (valid plist, wrong shape) is
         rejected with the inspection failure contract, not a KeyError."""
