@@ -322,7 +322,12 @@ def patch_apk_with_gadget_info(
             # "end of file reached" and the gadget APK is never signed.
             pw_bytes = (secrets.token_urlsafe(24) + "\n").encode("ascii")
             for p_file in (pw_file, key_pw_file):
-                fd_pw = os.open(p_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                fd_pw = C.open_nofollow_regular(
+                    p_file,
+                    os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                    0o600,
+                    verify_owner=True,
+                )
                 try:
                     os.write(fd_pw, pw_bytes)
                 finally:

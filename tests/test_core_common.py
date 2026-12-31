@@ -2218,7 +2218,7 @@ class TestConfigObject(unittest.TestCase):
         custom_cfg = C.Config({
             "device": {"install_flags": "-g -r -d"},
             "frida": {"checksums": {"custom-asset.xz": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},
-            "zap": {"mode": "protect", "port": 9999, "host": "192.168.1.100", "api_key_env": "CUSTOM_ZAP_KEY_ENV"},
+            "zap": {"mode": "protect", "port": 9999, "host": "127.0.0.2", "api_key_env": "CUSTOM_ZAP_KEY_ENV"},
             "sca": {"osv": {"enabled": False}},
         })
 
@@ -2233,7 +2233,7 @@ class TestConfigObject(unittest.TestCase):
 
         # zap url and mode
         self.assertEqual(Z._configured_mode(cfg=custom_cfg), "protect")
-        self.assertEqual(Z._url("/version", cfg=custom_cfg), "http://192.168.1.100:9999/JSON/version")
+        self.assertEqual(Z._url("/version", cfg=custom_cfg), "http://127.0.0.2:9999/JSON/version")
 
         # osv query batch accepts custom config
         self.assertEqual(osv.query_batch([], cfg=custom_cfg), [])
@@ -3439,6 +3439,91 @@ class TestConfigBool(unittest.TestCase):
                 self.assertEqual(env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
                 self.assertNotIn("HOST_ONLY", env)
                 self.assertNotIn("MOBSF_API_KEY", env)
+
+    def test_open_nofollow_regular_and_fallback_symlink_safety(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside = root / "outside.txt"
+            outside.write_text("original", encoding="utf-8")
+            link = root / "link.txt"
+            link.symlink_to(outside)
+            with self.assertRaises(OSError):
+                C.open_nofollow_regular(link, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            self.assertEqual(outside.read_text(encoding="utf-8"), "original")
+
+            if hasattr(os, "mkfifo"):
+                fifo = root / "fifo"
+                os.mkfifo(fifo)
+                with self.assertRaises(OSError):
+                    C.open_nofollow_regular(fifo, os.O_RDONLY | os.O_NONBLOCK)
+                # O_WRONLY without O_NONBLOCK must fail fast (ENXIO/EINVAL) instead of blocking.
+                with self.assertRaises(OSError):
+                    C.open_nofollow_regular(fifo, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+
+            # _check_dir_ownership must also reject a user-owned symlink targeting a foreign-owned dir.
+            if hasattr(os, "getuid") and os.getuid() != 0:
+                real_dir = root / "real_dir"
+                real_dir.mkdir()
+                dir_link = root / "dir_link"
+                dir_link.symlink_to(real_dir)
+                orig_stat = Path.stat
+
+                def _fake_stat(self_p, *args, **kwargs):
+                    res = orig_stat(self_p, *args, **kwargs)
+                    if self_p == dir_link and kwargs.get("follow_symlinks", True):
+                        return os.stat_result((
+                            res.st_mode, res.st_ino, res.st_dev, res.st_nlink,
+                            res.st_uid + 1, res.st_gid, res.st_size,
+                            res.st_atime, res.st_mtime, res.st_ctime,
+                        ))
+                    return res
+
+                with mock.patch.object(Path, "stat", _fake_stat), \
+                     mock.patch.object(C, "die", side_effect=SystemExit(1)) as mdie:
+                    with self.assertRaises(SystemExit):
+                        C._check_dir_ownership(dir_link)
+                mdie.assert_called_once()
+                self.assertIn("symlink pointing to foreign-owned directory", mdie.call_args.args[0])
+
+            reg = root / "secret.txt"
+            fd = C.open_nofollow_regular(reg, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600, verify_owner=True)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("ok")
+            self.assertEqual(reg.stat().st_mode & 0o777, 0o600)
+
+            # Foreign owner check rejects without truncating when O_TRUNC is passed.
+            if hasattr(os, "getuid"):
+                with mock.patch.object(os, "getuid", return_value=reg.stat().st_uid + 1):
+                    with self.assertRaises(PermissionError):
+                        C.open_nofollow_regular(
+                            reg,
+                            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+                            0o600,
+                            verify_owner=True,
+                        )
+                self.assertEqual(reg.read_text(encoding="utf-8"), "ok")
+
+            # _resolve_fallback_dir skips symlinked top-level entries and keeps nested symlinks un-dereferenced.
+            orig_dir = root / "orig"
+            orig_dir.mkdir()
+            (orig_dir / "file.txt").write_text("data", encoding="utf-8")
+            (orig_dir / "top_link").symlink_to(outside)
+            sub = orig_dir / "sub"
+            sub.mkdir()
+            (sub / "nested_link").symlink_to(outside)
+            tmp_parent = root / "tmp_parent"
+            tmp_parent.mkdir(mode=0o700)
+            with mock.patch.dict(C._FALLBACK_DIRS, {}, clear=True), \
+                 mock.patch.object(C, "configure_tmp_dir", return_value=tmp_parent):
+                fb = C._resolve_fallback_dir("test_fb", orig_dir)
+                try:
+                    self.assertTrue((fb / "file.txt").is_file())
+                    self.assertFalse((fb / "top_link").exists())
+                    self.assertFalse((fb / "top_link").is_symlink())
+                    self.assertTrue((fb / "sub" / "nested_link").is_symlink())
+                finally:
+                    import shutil
+                    shutil.rmtree(fb, ignore_errors=True)
 
 
 if __name__ == "__main__":

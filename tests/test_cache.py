@@ -139,6 +139,50 @@ class TestIncrementalCacheHelpers(unittest.TestCase):
                     self.assertEqual(SA._rules_digest(), base_digest)
                     self.assertEqual(SA.static_analyzer_version(), base_ver)
 
+    def test_cache_lock_refuses_symlink_and_eviction_skips_symlinks(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cache_root = root / ".cache"
+            cache_root.mkdir()
+            outside = root / "outside-lock"
+            outside.write_text("keep\n", encoding="utf-8")
+            lock_file = root / ".cache.lock"
+            lock_file.symlink_to(outside)
+            with self.assertRaises(OSError):
+                with C.cache_lock(cache_root):
+                    pass
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep\n")
+
+            # Nested re-entry via a symlink pointing at an already-held lockfile must still fail.
+            real_cache_a = root / "a" / ".cache"
+            real_cache_a.mkdir(parents=True)
+            cache_b = root / "b" / ".cache"
+            cache_b.mkdir(parents=True)
+            (root / "b" / ".cache.lock").symlink_to(root / "a" / ".cache.lock")
+            with C.cache_lock(real_cache_a):
+                with self.assertRaises(OSError):
+                    with C.cache_lock(cache_b):
+                        pass
+
+            outside_dir = root / "outside-entry"
+            outside_dir.mkdir()
+            (outside_dir / "meta.json").write_text('{"last_accessed_ns": 9999999999999999999}\n', encoding="utf-8")
+            link_entry = cache_root / "symlink_entry"
+            link_entry.symlink_to(outside_dir)
+            real_entry = cache_root / "real_entry"
+            real_entry.mkdir()
+            (real_entry / "meta.json").write_text('{"last_accessed_ns": 1, "size_bytes": 10}\n', encoding="utf-8")
+
+            # _next_lru_ns must ignore the symlinked entry's huge timestamp.
+            self.assertLess(C._next_lru_ns(cache_root), 9999999999999999999)
+            evicted = C._evict_cache_lru_unlocked(cache_root, max_entries=0, max_bytes=0)
+            self.assertEqual(evicted, ["real_entry"])
+            self.assertTrue(link_entry.is_symlink())
+            self.assertTrue((outside_dir / "meta.json").is_file())
+            self.assertEqual(list(cache_root.glob(".tmp_evict_*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

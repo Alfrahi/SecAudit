@@ -1196,6 +1196,47 @@ class TestMitmproxyPlatformGate(unittest.TestCase):
             MP._restore_device_http_proxy("emulator-5554", "")
         clear_mock.assert_called_once_with("emulator-5554")
 
+    def test_live_capture_guard_refuses_symlink_and_uses_configure_tmp_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wd = root / "work" / "app"
+            wd.mkdir(parents=True)
+            outside = root / "outside-lock"
+            outside.write_text("keep\n", encoding="utf-8")
+            lock_path = wd.parent / ".mitmproxy-live.lock"
+            lock_path.symlink_to(outside)
+            with self.assertRaises(MP.MitmproxyStageError):
+                with MP._live_capture_guard(wd, wait_budget=0.2):
+                    pass
+            self.assertEqual(outside.read_text(encoding="utf-8"), "keep\n")
+
+            # Directory or FIFO at lock_path must also fail closed without falling back.
+            lock_path.unlink()
+            lock_path.mkdir()
+            with mock.patch.object(C, "configure_tmp_dir") as m_cfg:
+                with self.assertRaises(MP.MitmproxyStageError):
+                    with MP._live_capture_guard(wd, wait_budget=0.2):
+                        pass
+            m_cfg.assert_not_called()
+            lock_path.rmdir()
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(lock_path)
+                with mock.patch.object(C, "configure_tmp_dir") as m_cfg:
+                    with self.assertRaises(MP.MitmproxyStageError):
+                        with MP._live_capture_guard(wd, wait_budget=0.2):
+                            pass
+                m_cfg.assert_not_called()
+                lock_path.unlink()
+
+            # Missing workdir.parent falls back to C.configure_tmp_dir(), never bare /tmp.
+            missing_wd = root / "nonexistent" / "app"
+            safe_tmp = root / "safe_tmp"
+            safe_tmp.mkdir(mode=0o700)
+            with mock.patch.object(C, "configure_tmp_dir", return_value=safe_tmp) as m_cfg:
+                with MP._live_capture_guard(missing_wd, wait_budget=0.2):
+                    self.assertTrue((safe_tmp / ".mitmproxy-live.lock").is_file())
+            m_cfg.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

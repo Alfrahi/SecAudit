@@ -112,10 +112,15 @@ def _write_key(key: str) -> bool:
         C.warn(f"could not check git-ignore status for mobsf data_dir "
                f"({C.redact(str(kf.parent))}): {type(exc).__name__}: {C.redact(str(exc))}")
     try:
-        fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        fd = C.open_nofollow_regular(
+            kf,
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            0o600,
+            verify_owner=True,
+        )
         try:
             f = os.fdopen(fd, "w", encoding="utf-8")
-        except OSError:
+        except BaseException:
             try:
                 os.close(fd)
             except OSError:

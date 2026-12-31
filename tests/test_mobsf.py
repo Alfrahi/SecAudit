@@ -1270,3 +1270,16 @@ class TestMobsfStubServerIntegration(unittest.TestCase):
         url, headers = M._api()
         self.assertFalse(M._scan("a" * 32, url, headers))
         self.assertTrue(any("MobSF scan failed: 500" in w for w in warns), warns)
+
+    def test_write_key_refuses_symlink_target(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            outside = root / "outside-target"
+            outside.write_text("do-not-overwrite\n", encoding="utf-8")
+            key_path = root / ".mobsf" / "api-key"
+            key_path.parent.mkdir()
+            key_path.symlink_to(outside)
+            with mock.patch.object(M, "key_file", return_value=key_path), \
+                 mock.patch.object(C, "ROOT", root):
+                self.assertFalse(M._write_key("new-key"))
+            self.assertEqual(outside.read_text(encoding="utf-8"), "do-not-overwrite\n")

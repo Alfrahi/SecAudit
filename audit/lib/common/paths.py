@@ -315,6 +315,59 @@ def cleanup_temp_dirs(include_empty_fallbacks: bool = True) -> int:
 atexit.register(cleanup_temp_dirs)
 
 
+def open_nofollow_regular(
+    path: Path | str,
+    flags: int,
+    mode: int = 0o600,
+    *,
+    verify_owner: bool = False,
+) -> int:
+    """Open a regular file without following symlinks and optionally verify ownership.
+
+    Preserves portability on platforms without ``os.O_NOFOLLOW`` by checking
+    ``stat.S_ISREG(os.fstat(fd).st_mode)`` on the opened descriptor. When
+    ``os.O_TRUNC`` is requested, truncation is deferred until after the
+    regular-file and ownership checks succeed so foreign or special files are
+    never truncated before being rejected. When opening for write on POSIX,
+    ``os.fchmod(fd, mode)`` enforces the requested permission bits.
+    """
+    defer_trunc = bool(flags & getattr(os, "O_TRUNC", 0))
+    nonblock_flag = getattr(os, "O_NONBLOCK", 0)
+    caller_nonblock = bool(flags & nonblock_flag)
+    open_flags = (flags & ~getattr(os, "O_TRUNC", 0)) | getattr(os, "O_NOFOLLOW", 0) | nonblock_flag
+    fd = os.open(str(path), open_flags, mode)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(errno.EINVAL, f"refusing non-regular file: {path}")
+        if verify_owner and hasattr(os, "getuid"):
+            uid = os.getuid()
+            if st.st_uid != uid:
+                raise PermissionError(
+                    errno.EPERM,
+                    f"refusing foreign-owned file: {path} (owned by UID {st.st_uid}, current UID {uid})",
+                )
+        if nonblock_flag and not caller_nonblock:
+            try:
+                import fcntl as _fcntl
+                cur_fl = _fcntl.fcntl(fd, _fcntl.F_GETFL)
+                if cur_fl & nonblock_flag:
+                    _fcntl.fcntl(fd, _fcntl.F_SETFL, cur_fl & ~nonblock_flag)
+            except (ImportError, OSError):
+                pass
+        if (flags & (os.O_WRONLY | os.O_RDWR)) != 0 and hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+        if defer_trunc:
+            os.ftruncate(fd, 0)
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return fd
+
+
 def _check_dir_ownership(path: Path) -> None:
     from .. import common as C
     if not hasattr(os, "getuid"):
@@ -323,10 +376,15 @@ def _check_dir_ownership(path: Path) -> None:
     if uid == 0:
         return
     try:
-        stat_info = path.stat()
+        stat_info = path.lstat()
         if stat_info.st_uid != uid:
             C.die(f"refusing to use foreign-owned directory: {path} "
                   f"(owned by UID {stat_info.st_uid}, current UID {uid})")
+        if stat.S_ISLNK(stat_info.st_mode):
+            target_info = path.stat()
+            if target_info.st_uid != uid:
+                C.die(f"refusing to use symlink pointing to foreign-owned directory: {path} "
+                      f"(owned by UID {target_info.st_uid}, current UID {uid})")
     except FileNotFoundError:
         pass
     except OSError as exc:
@@ -348,13 +406,15 @@ def _resolve_fallback_dir(kind: str, original: Path) -> Path:
         pass
     C.warn(f"unwritable {kind} directory '{original}', falling back to '{fallback}' (mode 0700)")
 
-    if original.exists() and not (fallback / ".seeded").exists():
+    if original.exists() and not original.is_symlink() and not (fallback / ".seeded").exists():
         try:
             for item in original.iterdir():
+                if item.is_symlink():
+                    continue
                 dest = fallback / item.name
                 if not dest.exists():
                     if item.is_dir():
-                        shutil.copytree(str(item), str(dest))
+                        shutil.copytree(str(item), str(dest), symlinks=True)
                     else:
                         shutil.copy2(str(item), str(dest))
             (fallback / ".seeded").touch()
