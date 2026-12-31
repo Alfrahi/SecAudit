@@ -44,7 +44,8 @@ import tempfile
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "audit" / "toolchain.json"
@@ -110,7 +111,6 @@ def _sha256(path: Path) -> str:
 
 def _url_host(url: str) -> str:
     """The ``host[:port]`` of a URL, never carrying any userinfo credentials."""
-    from urllib.parse import urlsplit
     host_port = (urlsplit(url).netloc or "").rpartition("@")[2]
     return host_port or "(unknown host)"
 
@@ -147,7 +147,6 @@ def _redact_url_userinfo(url: str) -> str:
     host[:port] part is reused verbatim from the raw netloc (last ``@``
     separates userinfo) so IPv6 brackets and ports survive untouched.
     """
-    from urllib.parse import urlsplit, urlunsplit
     parts = urlsplit(url)
     if "@" not in (parts.netloc or ""):
         return url
@@ -156,11 +155,105 @@ def _redact_url_userinfo(url: str) -> str:
                        parts.path, parts.query, parts.fragment))
 
 
+def _raw_port_text(netloc: str) -> str | None:
+    """The port text of an authority, or None when no port is written.
+
+    Userinfo is dropped at the last ``@``; a bracketed IPv6 literal keeps
+    its brackets so only a ``:port`` after the closing bracket counts.
+    """
+    host_port = netloc.rpartition("@")[2]
+    if host_port.startswith("["):
+        closing = host_port.find("]")
+        remainder = host_port[closing + 1:] if closing != -1 else ""
+        return remainder[1:] if remainder.startswith(":") else None
+    return host_port.rpartition(":")[2] if ":" in host_port else None
+
+
+def _validate_https_url(url: str, *, allow_relative: bool = False):
+    """Shape-check a URL and require the HTTPS scheme with a valid port.
+
+    Refusals name only the offending scheme or port, never the URL itself,
+    so a caller echoing the message cannot leak userinfo credentials.
+    ``allow_relative`` permits a scheme-less redirect target (resolved
+    against the request URL by the caller, then re-validated strictly).
+    """
+    if not isinstance(url, str) or not url:
+        raise ValueError("refusing empty or non-string download URL")
+    if url != url.strip() or "\\" in url or any(
+            ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError("refusing malformed download URL")
+    try:
+        parsed = urlsplit(url)
+        # Accessing .port/.hostname raises ValueError for non-numeric or
+        # out-of-range ports and bad brackets on current interpreters, but
+        # the explicit range check below does not rely on exactly where a
+        # given version draws that line.
+        port = parsed.port
+        hostname = parsed.hostname
+    except ValueError:
+        raise ValueError("refusing download URL with an invalid port") from None
+    raw_port = _raw_port_text(parsed.netloc or "")
+    if raw_port:
+        if not (raw_port.isascii() and raw_port.isdigit()):
+            raise ValueError("refusing download URL with an invalid port")
+        if not 1 <= int(raw_port) <= 65535:
+            raise ValueError(f"refusing invalid download port: {raw_port}")
+    elif port is not None and not 1 <= port <= 65535:
+        raise ValueError(f"refusing invalid download port: {port}")
+    if parsed.scheme:
+        if parsed.scheme.lower() != "https" or not hostname:
+            raise ValueError(f"refusing non-HTTPS URL: {parsed.scheme.lower()}")
+    elif not allow_relative:
+        raise ValueError("refusing non-HTTPS download: <none>")
+    return parsed
+
+
+def _origin(parsed) -> tuple[str, str, int]:
+    """The (scheme, host, port) origin triple, with the HTTPS default port."""
+    port = 443 if parsed.port is None else parsed.port
+    return (parsed.scheme.lower(), (parsed.hostname or "").lower(), port)
+
+
+def _strip_auth_headers(req: Request) -> None:
+    """Remove credential headers case-insensitively from every header dict.
+
+    ``Request`` capitalizes header names (``Proxy-Authorization`` becomes
+    ``Proxy-authorization``), so an exact-case ``remove_header`` would miss
+    entries; both the sent headers and the unredirected headers are swept.
+    """
+    sensitive = {"authorization", "proxy-authorization"}
+    for mapping in (req.headers, req.unredirected_hdrs):
+        for key in list(mapping):
+            if key.lower() in sensitive:
+                del mapping[key]
+
+
+class _HttpsOnlyRedirectHandler(HTTPRedirectHandler):
+    """Refuse non-HTTPS redirects and strip credentials across origins."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_https_url(newurl, allow_relative=True)
+        target = urljoin(req.full_url, newurl)
+        parsed_target = _validate_https_url(target)
+        redirected = super().redirect_request(req, fp, code, msg, headers, target)
+        if redirected is None:
+            return None
+        parsed_orig = _validate_https_url(req.full_url)
+        if _origin(parsed_orig) != _origin(parsed_target):
+            _strip_auth_headers(redirected)
+        return redirected
+
+
+def _open_download(req: Request, timeout: float):
+    """Open a download request through the HTTPS-only redirect opener."""
+    return build_opener(_HttpsOnlyRedirectHandler()).open(req, timeout=timeout)
+
+
 def _download(url: str, dest: Path, timeout: float = DEFAULT_TIMEOUT_SEC,
               max_bytes: int = DEFAULT_MAX_DOWNLOAD_BYTES) -> None:
     """Download the archive over HTTPS (token-authenticated when configured).
 
-    ``timeout`` is the per-socket-operation budget urlopen enforces on every
+    ``timeout`` is the per-socket-operation budget the opener enforces on every
     blocking connect or read call: a mirror that stalls for longer than that
     aborts the transfer instead of hanging the bootstrap.  It is not a total
     transfer budget - ``max_bytes`` is the hard ceiling on total bytes that
@@ -170,6 +263,12 @@ def _download(url: str, dest: Path, timeout: float = DEFAULT_TIMEOUT_SEC,
     """
     if not url.startswith("https://"):
         sys.exit(f"error: refusing non-HTTPS toolchain URL: {_redact_url_userinfo(url)}")
+    try:
+        _validate_https_url(url)
+    except ValueError as exc:
+        sys.exit(
+            f"error: refusing malformed HTTPS toolchain URL: {_safe_exc_text(exc)} "
+            f"({_redact_url_userinfo(url)})")
     headers = {"User-Agent": "secaudit-fetch-tools/1.0", "Accept": "application/octet-stream"}
     token = os.environ.get("SECAUDIT_TOOLCHAIN_TOKEN")
     if token:
@@ -182,7 +281,7 @@ def _download(url: str, dest: Path, timeout: float = DEFAULT_TIMEOUT_SEC,
     print(f"downloading {_redact_url_userinfo(url)}")
     completed = False
     try:
-        with urlopen(Request(url, headers=headers), timeout=timeout) as resp:
+        with _open_download(Request(url, headers=headers), timeout=timeout) as resp:
             try:
                 out = dest.open("wb")
             except OSError as exc:
@@ -246,6 +345,11 @@ def _download(url: str, dest: Path, timeout: float = DEFAULT_TIMEOUT_SEC,
         sys.exit(
             f"error: download from {host} failed: {_safe_exc_text(exc)} "
             f"({_redact_url_userinfo(url)})")
+    except ValueError as exc:
+        # The redirect handler refused a malformed or non-HTTPS target.
+        sys.exit(
+            f"error: download from {host} failed: {_safe_exc_text(exc)} "
+            f"({_redact_url_userinfo(url)})")
     finally:
         if not completed:
             try:
@@ -258,29 +362,50 @@ def _download(url: str, dest: Path, timeout: float = DEFAULT_TIMEOUT_SEC,
 
 def _extract(archive: Path, dest: Path) -> Path:
     """Extract the archive (members rooted at tools/) and restore exec bits."""
-    with tarfile.open(archive, "r:gz") as tf:
-        members = tf.getmembers()
-        for member in members:
-            name = Path(member.name)
-            if name.is_absolute() or ".." in name.parts:
-                sys.exit(f"error: refusing unsafe archive member: {member.name}")
-            if member.issym() or member.islnk():
-                sys.exit(f"error: refusing link archive member: {member.name}")
-            if member.name.rstrip("/") != "tools" and not member.name.startswith("tools/"):
-                sys.exit(f"error: unexpected archive member outside tools/: {member.name}")
-        try:
-            # "tar" filter keeps the stored modes (our archive carries the exec
-            # bits) while still blocking traversal; pre-3.11.4 interpreters fall
-            # back to plain extraction, safe because every member was checked
-            # above and the archive digest was already verified.
-            tf.extractall(dest, filter="tar")
-        except TypeError:
-            tf.extractall(dest)
+    try:
+        with tarfile.open(archive, "r:gz") as tf:
+            members = tf.getmembers()
+            for member in members:
+                name = Path(member.name)
+                if name.is_absolute() or ".." in name.parts:
+                    sys.exit(f"error: refusing unsafe archive member: {member.name}")
+                if member.issym() or member.islnk():
+                    sys.exit(f"error: refusing link archive member: {member.name}")
+                if not (member.isfile() or member.isdir()):
+                    # Device nodes, FIFOs, and any other non-regular entry are
+                    # refused on every interpreter, including ones whose
+                    # extraction filter would otherwise let them through.
+                    sys.exit(f"error: refusing non-regular archive member: {member.name}")
+                if member.name.rstrip("/") != "tools" and not member.name.startswith("tools/"):
+                    sys.exit(f"error: unexpected archive member outside tools/: {member.name}")
+            try:
+                # The "data" filter refuses special files and strips setuid
+                # bits while keeping owner-exec bits; pre-3.11.4
+                # interpreters fall back to plain extraction, safe because
+                # every member was checked above and the archive digest was
+                # already verified.
+                tf.extractall(dest, filter="data")
+            except TypeError:
+                tf.extractall(dest)
+    except (tarfile.TarError, EOFError) as exc:
+        sys.exit(
+            f"error: refusing to extract archive: {_safe_exc_text(exc)}")
     tools = dest / "tools"
     for path in tools.rglob("*"):
         # Insurance for interpreters whose tarfile does not restore modes: the
         # wrapper scripts and bin/ entrypoints must stay executable.
-        if path.is_file() and (path.suffix == ".sh" or path.parent.name == "bin"):
+        # Symlinks are skipped, never followed, so a planted link inside an
+        # existing tools/ tree cannot redirect the chmod outside it. That
+        # includes a symlinked ancestor directory: on interpreters whose
+        # rglob descends into linked directories, a plain file reached
+        # through the link must not be chmodded either.
+        if tools.is_symlink() or path.is_symlink() or not path.is_file():
+            continue
+        rel_parts = path.relative_to(tools).parts
+        if any(tools.joinpath(*rel_parts[:depth]).is_symlink()
+               for depth in range(1, len(rel_parts))):
+            continue
+        if path.suffix == ".sh" or path.parent.name == "bin":
             path.chmod(path.stat().st_mode | 0o111)
     return tools
 
