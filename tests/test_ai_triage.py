@@ -219,6 +219,52 @@ class TestLocalProvider(unittest.TestCase):
         self.assertEqual(rec["hypothesis"], "")
         self.assertTrue(rec["unavailable_reason"])
 
+    def test_local_provider_rejects_flag_shaped_model_and_binary(self):
+        # A model value that looks like a CLI flag, or carries control
+        # characters, must never reach the provider's argv; the same holds
+        # for a flag-shaped binary name even when an executable with that
+        # name sits on PATH.
+        self.assertIsNotNone(AI._local_provider_command(self.cfg))
+        for model in ("--override-flag", "-m", "llama3\n--flag", "llama3\x7f"):
+            cfg = _cfg(binary=str(self.fake_bin), model=model)
+            self.assertIsNone(AI._local_provider_command(cfg), repr(model))
+        evil = self.root / "--evil-provider"
+        evil.write_text(_FAKE_OLLAMA, encoding="utf-8")
+        evil.chmod(evil.stat().st_mode | stat.S_IEXEC)
+        for binary in ("--evil-provider", "evil\tprovider", "evil\x01provider"):
+            cfg = _cfg(binary=binary)
+            with mock.patch.dict(os.environ, {"PATH": str(self.root)}):
+                self.assertIsNone(AI._local_provider_command(cfg), repr(binary))
+
+    def test_local_provider_binary_paths_stay_contained_or_on_path(self):
+        # A bare name resolves only through absolute PATH entries; a
+        # relative path that escapes the repository root is refused even
+        # when an executable waits at the escaped location.
+        with mock.patch.dict(os.environ, {"PATH": str(self.root)}):
+            cmd = AI._local_provider_command(_cfg(binary="fake-ollama"))
+        self.assertIsNotNone(cmd)
+        self.assertTrue(cmd[0].endswith("fake-ollama"))
+        with mock.patch.dict(os.environ, {"PATH": "."}):
+            self.assertIsNone(AI._local_provider_command(_cfg(binary="fake-ollama")))
+        # Re-root the resolver inside the test temp dir: a relative path
+        # that escapes that root is refused even though an executable waits
+        # at the escaped location, while a root-contained relative path to
+        # an executable still resolves.
+        proj = self.root / "proj"
+        (proj / "bin").mkdir(parents=True)
+        inside = proj / "bin" / "fake-in"
+        inside.write_text(_FAKE_OLLAMA, encoding="utf-8")
+        inside.chmod(inside.stat().st_mode | stat.S_IEXEC)
+        outside = self.root / "outside-probe"
+        outside.write_text(_FAKE_OLLAMA, encoding="utf-8")
+        outside.chmod(outside.stat().st_mode | stat.S_IEXEC)
+        with mock.patch.object(C, "ROOT", proj):
+            self.assertIsNone(
+                AI._local_provider_command(_cfg(binary="../outside-probe")))
+            contained = AI._local_provider_command(_cfg(binary="bin/fake-in"))
+        self.assertIsNotNone(contained)
+        self.assertTrue(contained[0].endswith("fake-in"))
+
     def test_local_timeout_is_deterministic_unavailable(self):
         slow = self.root / "slow-provider"
         slow.write_text("#!/usr/bin/env python3\nimport time\ntime.sleep(30)\n",

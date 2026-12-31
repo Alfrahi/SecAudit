@@ -517,7 +517,7 @@ without a profile the fixed six-stage behaviour applies. Exit statuses:
 | `0` | success — including a single-target stage that recorded an `error` (see `--strict` above: its failure is in `run_manifest.json`, not the exit code) |
 | `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), a failed **batch** stage (`sca`, `mobsf`, `dynamic`), a report that could not be rendered for an app, or **stage-artefact integrity failure** — a core stage result that exists but is truncated, corrupt, the wrong shape, symlinked, oversized, or whose every finding failed validation (see *Artefact health* under *Stage coverage*); the report still renders what could be loaded and names the artefact, but never exits `0` on unusable evidence |
 | `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, empty `--hook`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above), an unknown `--name` in `plugins`, and an unknown `--coverage-profile` (a profile naming an unknown stage fails the same way) |
-| `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
+| `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression`. The regression gate is evaluated after the report stage returns, so a `--fail-on-regression` hit **replaces** the report's exit `1` (partial render, stage-artefact integrity failure, or a failed `--export-tracker` payload) and exit `4` (coverage gate) — exit `3` wins whenever a new or worsened finding is present; when the primary report itself could not be rendered the compare is skipped and exit `1` stands |
 | `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing, stale, or **unusable (integrity-failed)** result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run`, or an `artefact_health` integrity failure in `coverage.json` in every mode (evaluated before `--fail-on`). With `--coverage-profile`, the stage gate (and the staleness pre-check) judge only the profile's required stages, resolved per target platform — see *Assessment profiles* under *Stage coverage*. A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
@@ -617,6 +617,15 @@ count — see *One population per number* under Reports; third-party SDK finding
 never gate `--fail-on SEV`.
 `all` also accepts `--fail-on`, `--fail-on-confidence`, and `--include-potential`.
 `all` runs the pipeline through reporting (`--skip report` skips report rendering).
+
+`report --compare PREV.json --fail-on-regression` exits `3` when any finding is
+new or worsened versus the previous report. That exit `3` is decided after the
+report stage itself has returned, so it takes precedence over the report's
+own exit `1` (a partial render, a stage-artefact integrity failure, or a
+failed `--export-tracker` payload) and exit `4` (the `--fail-on-coverage`
+gate): a regression always surfaces as exit `3`, never hidden behind `1` or
+`4`. The compare targets a single app, so when that app's report could not be
+rendered at all the compare is skipped instead and the exit `1` stands.
 `all` never runs `dynamic` by itself because it needs a device;
 `all --with-dynamic [--duration 30] [--proxy]` opts in.
 
@@ -4598,7 +4607,7 @@ python scripts/mutate_artifacts.py --mutations 500 --minimize-violations
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (3826 passed, 9 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (3829 passed, 9 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -4821,7 +4830,7 @@ time, never hand-maintained).
 | `plugins` prints `unavailable` for an analyzer | The external binary/jar is not installed (or `python_bin` is wrong) — the honest default-off status; install the tool or leave the plugin disabled |
 | `plugins` prints `not_run` for flowdroid/capa/ghidra | An experimental gate is unmet, and the recorded reason names it: flowdroid needs `analyzers.flowdroid.enabled` **and** `SECAUDIT_EXPERIMENTAL=1`; capa/ghidra additionally need `analyzers.<name>.analyst_mode: true` |
 | `--compare` exits with a package mismatch error | The previous JSON report is for a different app — compare only two reports of the same package |
-| `report --compare ... --fail-on-regression` exits 3 | A finding is new or worsened versus the previous run (a newly-suppressed finding is an improvement and never trips it); the diff is in `reports/<slug>-compare.json` |
+| `report --compare ... --fail-on-regression` exits 3 | A finding is new or worsened versus the previous run (a newly-suppressed finding is an improvement and never trips it); the diff is in `reports/<slug>-compare.json`. Exit `3` takes precedence over the report stage's exit `1`/`4` outcomes when a regression fires |
 | Appendix B shows no AI hypotheses | AI triage is gated off, or no provider is reachable/stub model is missing — the deterministic "triage unavailable" note is the expected output. A provider that answers without the required `Citation: finding=… evidence=…` line (or with a mismatched one) also yields that note by design: uncited answers are discarded, never rendered |
 | An analyzer stage disappears from §1.1 stage coverage | Its result JSON was never written (stage skipped, errored, or `clean`-ed before it ran) — rerun the stage; `report` never assumes a stage ran |
 

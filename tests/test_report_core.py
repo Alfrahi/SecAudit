@@ -2531,6 +2531,9 @@ class TestPdfExport(unittest.TestCase):
         def fake_run(cmd, *args, **kwargs):
             captured["cmd"] = cmd
             captured["kwargs"] = kwargs
+            src = Path(str(cmd[-1]).removeprefix("file://"))
+            captured["src_mode"] = src.stat().st_mode & 0o777
+            captured["tmp_dir"] = src.parent
             dst = next(a for a in cmd if str(a).startswith("--print-to-pdf="))
             Path(str(dst).split("=", 1)[1]).write_bytes(b"%PDF-1.4 headless")
             return CompletedProcess(cmd, 0, "", "")
@@ -2547,8 +2550,16 @@ class TestPdfExport(unittest.TestCase):
         self.assertEqual(cmd[0], browser)
         self.assertIn("--headless", cmd)
         self.assertIn("--disable-background-networking", cmd)
+        self.assertIn("--disable-javascript", cmd)
+        self.assertIn("--host-resolver-rules=MAP * ~NOTFOUND", cmd)
         self.assertIn("--no-pdf-header-footer", cmd)
         self.assertNotIn("--no-sandbox", cmd)
+        profile_arg = next(a for a in cmd if str(a).startswith("--user-data-dir="))
+        profile_dir = Path(str(profile_arg).split("=", 1)[1])
+        tmp_dir = captured["tmp_dir"]
+        self.assertEqual(profile_dir.parent, tmp_dir)
+        self.assertEqual(captured["src_mode"], 0o600)
+        self.assertFalse(tmp_dir.exists())
         self.assertTrue(any(str(a).startswith("--print-to-pdf=") for a in cmd))
         self.assertTrue(cmd[-1].startswith("file://"))
         kwargs = captured["kwargs"]

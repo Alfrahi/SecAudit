@@ -165,11 +165,20 @@ class TestDefectsOnlyGuard(unittest.TestCase):
                      arbitration={"state": "refuted_by_observation"}),
             _finding(rule_id="v1.1-refuted", title="refuted via verification_state",
                      verification_state="refuted_by_observation"),
+            _finding(rule_id="REF-2", title="runtime refuted",
+                     verification_state="runtime_refuted"),
+            _finding(rule_id="REF-3", title="manually refuted",
+                     verification_state="manually_refuted"),
             "not-a-finding",
             None,
         ]
         kept = base.defects_only(population)
         self.assertEqual([f["rule_id"] for f in kept], ["CRYPTO-ECB"])
+        # Non-refuted verification states stay in the export population.
+        for state in ("manually_validated", "runtime_corroborated",
+                      "static_observed", "unverified", "needs_review"):
+            kept = base.defects_only([_finding(verification_state=state)])
+            self.assertEqual([f["rule_id"] for f in kept], ["CRYPTO-ECB"], state)
 
     def test_positive_flag_and_known_positive_ids_both_drop(self):
         self.assertEqual(base.defects_only([_finding(positive=True)]), [])

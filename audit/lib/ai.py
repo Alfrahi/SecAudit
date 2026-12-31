@@ -268,30 +268,67 @@ def build_prompt(lead: dict[str, Any], *, cfg: C.Config | dict | None = None,
     return prompt
 
 
+def _has_control_chars(value: str) -> bool:
+    """True when *value* carries a C0 control character or DEL."""
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _resolve_provider_binary(raw: str) -> str | None:
+    """Resolve a configured provider binary to an executable path, or None.
+
+    The same posture as the analyzer binary resolvers: a value that looks
+    like a flag (leading ``-``) or carries control characters is refused
+    outright; a path containing a separator must be absolute or stay under
+    the repository root (relative traversal outside it is refused); a bare
+    command name is looked up only on absolute PATH entries, so a relative
+    or empty PATH entry (the current directory) can never supply it.
+    """
+    if not raw or raw.startswith("-") or _has_control_chars(raw):
+        return None
+    if "/" in raw or os.sep in raw:
+        cand = Path(raw)
+        if not cand.is_absolute():
+            cand = (C.ROOT / raw).resolve()
+            if cand != C.ROOT and C.ROOT not in cand.parents:
+                return None
+        else:
+            cand = cand.resolve()
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+        return None
+    clean_path = os.pathsep.join(
+        p for p in (os.environ.get("PATH") or "").split(os.pathsep)
+        if p and os.path.isabs(p))
+    found = shutil.which(raw, path=clean_path) if clean_path else None
+    if not found or not os.path.isabs(found) or not os.access(found, os.X_OK):
+        return None
+    return found
+
+
 def _local_provider_command(cfg: C.Config | dict | None) -> list[str] | None:
     """Resolve the local provider launcher (Ollama/llama.cpp binary).
 
-    An explicitly configured ``binary`` must resolve (PATH or repo-relative);
-    it never silently falls back to another interpreter.  With no binary
-    configured, the provider's default command name is looked up on PATH.
+    An explicitly configured ``binary`` must resolve through
+    :func:`_resolve_provider_binary` (absolute path, repo-contained relative
+    path, or bare name on absolute PATH entries); it never silently falls
+    back to another interpreter.  With no binary configured, the provider's
+    default command name goes through the same resolution.  A model name
+    that looks like a flag (leading ``-``) or carries control characters is
+    refused: the model is placed on the provider's command line, so a
+    flag-shaped value must never reach argv parsing.
     """
     sec = _section(cfg)
     provider = str(sec.get("provider") or "ollama").strip().lower()
     model = str(sec.get("model") or "").strip()
-    if not model:
+    if not model or model.startswith("-") or _has_control_chars(model):
         return None
     binary = str(sec.get("binary") or "").strip()
-    found: str | None = None
     if binary:
-        found = shutil.which(binary)
-        if not found:
-            cand = Path(binary) if Path(binary).is_absolute() else (C.ROOT / binary)
-            if cand.is_file() and os.access(cand, os.X_OK):
-                found = str(cand)
+        found = _resolve_provider_binary(binary)
     else:
         default_bin = "ollama" if provider == "ollama" else provider
-        found = shutil.which(default_bin)
-    if not found or not os.access(found, os.X_OK):
+        found = _resolve_provider_binary(default_bin)
+    if not found:
         return None
     if provider == "ollama":
         return [found, "run", model]

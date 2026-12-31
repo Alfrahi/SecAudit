@@ -14,7 +14,9 @@ actionable installation message; when a detected backend fails,
 writes a placeholder or empty ``.pdf`` file.  External resource loading is
 refused in both backends: the source HTML is self-contained, WeasyPrint runs
 behind a fetcher that rejects every non-``data:`` URL, and the headless
-browser starts with networking and background fetches disabled (the HTML's own
+browser starts with networking and background fetches disabled, JavaScript
+off, an unresolvable host-resolver rule set, and an isolated per-run
+``--user-data-dir`` profile (the HTML's own
 ``Content-Security-Policy`` ``default-src 'none'`` is additionally enforced by
 the renderer itself).
 
@@ -25,9 +27,7 @@ needs no separate header/footer plumbing here and stays fully offline.
 """
 from __future__ import annotations
 
-import shutil
-import tempfile
-from pathlib import Path
+import os
 from typing import Callable
 from urllib.parse import urlsplit
 
@@ -50,8 +50,13 @@ _CHROMIUM_CANDIDATES = (
 
 #: Headless flags for the print-to-PDF run.  The renderer sandbox is never
 #: weakened (no ``--no-sandbox``); networking/background fetches are disabled
-#: on top of the document's own CSP, and page chrome (headers/footers) is off
-#: because the report carries its own layout and metadata.
+#: on top of the document's own CSP, JavaScript is off (the report HTML is
+#: fully rendered markup and needs no scripting), the host resolver cannot
+#: resolve any name (every lookup answers NOTFOUND, so no referenced host
+#: can be reached even if a reference survived sanitisation), and page
+#: chrome (headers/footers) is off because the report carries its own
+#: layout and metadata.  The per-run ``--user-data-dir`` is added by the
+#: caller so the browser never touches the operator's real profile.
 _CHROMIUM_FLAGS = (
     "--headless",
     "--disable-gpu",
@@ -59,6 +64,8 @@ _CHROMIUM_FLAGS = (
     "--disable-background-networking",
     "--disable-component-update",
     "--disable-sync",
+    "--disable-javascript",
+    "--host-resolver-rules=MAP * ~NOTFOUND",
     "--no-pdf-header-footer",
 )
 
@@ -152,21 +159,30 @@ def find_chromium() -> str | None:
 def _render_with_chromium(html_text: str, binary: str) -> bytes:
     """Render HTML to PDF bytes with a headless Chromium/Chrome subprocess.
 
-    The document is written to a 0600 temp file and handed over as a
-    ``file://`` URI; the browser runs through ``common.exec.run`` (argv list,
-    minimal environment, process-group reaping on timeout) and never sees a
-    shell.  A non-zero exit, a timeout, or an output file without a PDF
-    header is an honest failure — no partial file is ever returned.
+    The document is written to a fresh 0600 file (``O_CREAT | O_EXCL`` — a
+    pre-existing path is refused, never truncated) inside a private
+    ``common.temp_dir()`` directory and handed over as a ``file://`` URI;
+    the browser runs with an isolated ``--user-data-dir`` profile inside
+    that same directory through ``common.exec.run`` (argv list, minimal
+    environment, process-group reaping on timeout) and never sees a shell.
+    A non-zero exit, a timeout, or an output file without a PDF header is
+    an honest failure — no partial file is ever returned.
     """
-    tmp_dir = Path(tempfile.mkdtemp(prefix="secaudit-pdf-"))
-    try:
+    with C.temp_dir(prefix="secaudit-pdf-") as tmp_dir:
         src = tmp_dir / "report.html"
-        src.write_text(html_text, encoding="utf-8")
-        src.chmod(0o600)
+        fd = os.open(src, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        # The open mode is masked by the process umask; pin the exact mode
+        # so the document is 0600 regardless of the caller's umask.
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(html_text)
+        profile_dir = tmp_dir / "chromium-profile"
+        profile_dir.mkdir()
         dst = tmp_dir / "report.pdf"
         cmd = [
             binary,
             *_CHROMIUM_FLAGS,
+            f"--user-data-dir={profile_dir}",
             f"--print-to-pdf={dst}",
             src.resolve().as_uri(),
         ]
@@ -185,8 +201,6 @@ def _render_with_chromium(html_text: str, binary: str) -> bytes:
                 "headless browser output is not a PDF document; refusing to "
                 "write it as one")
         return data
-    finally:
-        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def render_pdf(
