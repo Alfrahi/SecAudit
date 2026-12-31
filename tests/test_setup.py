@@ -333,5 +333,354 @@ class TestSetupCommand(unittest.TestCase):
         self.assertTrue(info["env_key_set"])
 
 
+class TestFridaSetupHardening(unittest.TestCase):
+    """Regression tests for frida_setup validation, redirects, bounds, and cache safety."""
+
+    def test_abi_and_version_validation(self):
+        for raw, expected in (
+            ("arm64-v8a", "arm64"),
+            ("arm64-v8a\n", "arm64"),
+            ("armeabi-v7a", "arm"),
+            ("armeabi", "arm"),
+            ("x86_64", "x86_64"),
+            ("x86", "x86"),
+            ("arm64", "arm64"),
+            ("arm", "arm"),
+        ):
+            self.assertEqual(FS._normalise_abi(raw), expected)
+
+        for bad_abi in (
+            "../../../../tmp/evil",
+            "arm64/../x86",
+            "arm64;id",
+            "riscv64",
+            "arm64\nid",
+            "mips/../../etc/passwd",
+        ):
+            with self.subTest(bad_abi=bad_abi):
+                with self.assertRaises(ValueError):
+                    FS._normalise_abi(bad_abi)
+                with self.assertRaises(ValueError):
+                    FS._asset_name("17.26.2", bad_abi)
+
+        for bad_ver in (
+            "",
+            "latest",
+            "17.26",
+            "17.26.2.1",
+            "17.26.2\n",
+            "١٧.٢٦.٢",
+            "17.26.2/../../evil",
+            "17.26.2?x=1",
+        ):
+            with self.subTest(bad_ver=bad_ver):
+                with self.assertRaises(ValueError):
+                    FS._validate_version(bad_ver)
+                with self.assertRaises(ValueError):
+                    FS._asset_name(bad_ver, "arm64-v8a")
+                with self.assertRaises(ValueError):
+                    FS._published_sha256("frida-server-17.26.2-android-arm64.xz", bad_ver)
+
+        for bad_asset in (
+            "frida-server-17.26.2-android-../../../evil.xz",
+            "frida-server-١٧.٢٦.٢-android-arm64.xz",
+            "frida-server-17.26.2-android-arm64.xz\n",
+        ):
+            with self.subTest(bad_asset=bad_asset):
+                with self.assertRaises(ValueError):
+                    FS._published_sha256(bad_asset, "17.26.2")
+
+    def test_server_path_rejects_hostile_abi_and_version(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / ".frida"
+            evil_abi = mock.MagicMock(returncode=0, stdout="../../../../tmp/evil\n", stderr="")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=evil_abi), \
+                 mock.patch.object(FS, "_expected_sha256") as m_sha:
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            m_sha.assert_not_called()
+
+            ok_abi = mock.MagicMock(returncode=0, stdout="arm64-v8a\n", stderr="")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=ok_abi), \
+                 mock.patch.object(FS, "_expected_sha256") as m_sha:
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2/../../evil"))
+            m_sha.assert_not_called()
+
+    def test_https_only_redirect_handler(self):
+        import urllib.request
+
+        handler = FS._HttpsOnlyRedirectHandler()
+        orig = urllib.request.Request(
+            "https://github.com/frida/frida/releases/download/17.26.2/a.xz",
+            headers={"Authorization": "Bearer secret", "Proxy-Authorization": "Basic x"},
+        )
+        for bad_target in (
+            "http://github.com/frida/a.xz",
+            "file:///etc/passwd",
+            "ftp://example.com/a.xz",
+            "https:///missing-host",
+            "http://127.0.0.1/a.xz",
+            " https://github.com/a.xz",
+            "https://evil.com\\@github.com/a.xz",
+            "https://github.com\r\nX-Injected: 1/a.xz",
+            "https://github.com:abc/a.xz",
+            "https://github.com:0/a.xz",
+            "https://github.com:99999/a.xz",
+        ):
+            with self.subTest(bad_target=bad_target):
+                with self.assertRaises(ValueError):
+                    handler.redirect_request(orig, None, 302, "Found", {}, bad_target)
+
+        orig.add_unredirected_header("Proxy-Authorization", "Basic y")
+        cross = handler.redirect_request(
+            orig, None, 302, "Found", {}, "https://objects.githubusercontent.com/a.xz",
+        )
+        self.assertIsNotNone(cross)
+        assert cross is not None
+        for mapping in (cross.headers, cross.unredirected_hdrs):
+            self.assertFalse(
+                any(k.lower() in {"authorization", "proxy-authorization"} for k in mapping),
+                mapping,
+            )
+
+        same_port = handler.redirect_request(
+            orig, None, 302, "Found", {}, "https://github.com:443/frida/frida/other.xz",
+        )
+        self.assertIsNotNone(same_port)
+        assert same_port is not None
+        self.assertTrue(any(k.lower() == "authorization" for k in same_port.headers))
+
+        diff_port = handler.redirect_request(
+            orig, None, 302, "Found", {}, "https://github.com:8443/frida/frida/other.xz",
+        )
+        self.assertIsNotNone(diff_port)
+        assert diff_port is not None
+        self.assertFalse(
+            any(k.lower() in {"authorization", "proxy-authorization"} for k in diff_port.headers),
+        )
+
+        # Direct test for _strip_auth_headers covering both headers and unredirected_hdrs.
+        direct_req = urllib.request.Request(
+            "https://objects.githubusercontent.com/a.xz",
+            headers={"Authorization": "Bearer secret", "Proxy-Authorization": "Basic x", "Accept": "*/*"},
+        )
+        direct_req.add_unredirected_header("Authorization", "Bearer unred")
+        direct_req.add_unredirected_header("Proxy-Authorization", "Basic unred")
+        FS._strip_auth_headers(direct_req)
+        for mapping in (direct_req.headers, direct_req.unredirected_hdrs):
+            self.assertFalse(
+                any(k.lower() in {"authorization", "proxy-authorization"} for k in mapping),
+                mapping,
+            )
+        self.assertEqual(direct_req.get_header("Accept"), "*/*")
+
+        # Exercise http_error_302 entry point directly with a stub parent opener.
+        import io as _io
+        import urllib.error
+
+        seen_reqs: list[urllib.request.Request] = []
+
+        class _StubParent:
+            def open(self, req, timeout=None):
+                seen_reqs.append(req)
+                return req
+
+        handler.add_parent(_StubParent())
+        orig.timeout = 10  # OpenerDirector normally attaches timeout before calling handlers.
+        for loc in ("http://github.com/a.xz", "file:///etc/passwd", "https://github.com:0/a.xz"):
+            with self.subTest(http_302_bad=loc):
+                with self.assertRaises((ValueError, urllib.error.HTTPError)):
+                    handler.http_error_302(orig, _io.BytesIO(b""), 302, "Found", {"location": loc})
+        result_req = handler.http_error_302(
+            orig,
+            _io.BytesIO(b""),
+            302,
+            "Found",
+            {"location": "https://objects.githubusercontent.com/a.xz"},
+        )
+        self.assertEqual(len(seen_reqs), 1)
+        self.assertFalse(
+            any(k.lower() in {"authorization", "proxy-authorization"} for k in result_req.headers),
+        )
+
+        for bad_url in ("http://github.com/a", "file:///etc/passwd", "https:///nohost"):
+            with self.assertRaises(ValueError):
+                FS._https_open(bad_url)
+
+    def test_download_and_xz_decompression_enforce_byte_caps(self):
+        import io
+        import lzma
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dest = root / "archive.xz"
+            oversized = b"A" * 5000
+
+            class FakeResp:
+                def __init__(self, data: bytes):
+                    self._buf = io.BytesIO(data)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    pass
+
+                def read(self, n=-1):
+                    return self._buf.read(n)
+
+            with mock.patch.object(FS, "_https_open", return_value=FakeResp(oversized)):
+                with self.assertRaises(ValueError):
+                    FS._download("https://github.com/frida/a.xz", dest, max_bytes=1024)
+            self.assertFalse(dest.exists())
+            self.assertEqual(list(root.glob("*.tmp")), [])
+
+            # High-ratio .xz bomb: 512 KiB of zeros compresses to <1 KiB.
+            bomb_xz = root / "bomb.xz"
+            bomb_xz.write_bytes(lzma.compress(b"\x00" * (512 * 1024)))
+            self.assertLess(bomb_xz.stat().st_size, 4096)
+            out_bin = root / "frida-server-17.26.2-android-arm64"
+            with self.assertRaises(ValueError):
+                FS._decompress_xz(bomb_xz, out_bin, max_bytes=4096)
+            self.assertFalse(out_bin.exists())
+            self.assertEqual(list(root.glob("*.tmp")), [])
+
+    def test_symlink_cache_binary_and_sidecar_refused(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            cache = base / ".frida"
+            cache.mkdir()
+            outside = base / "outside-target"
+            outside.write_bytes(b"do-not-touch")
+            digest = hashlib.sha256(b"do-not-touch").hexdigest()
+
+            binary = cache / "frida-server-17.26.2-android-arm64"
+            binary.symlink_to(outside)
+            abi = mock.MagicMock(returncode=0, stdout="arm64-v8a\n", stderr="")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi), \
+                 mock.patch.object(FS, "_expected_sha256") as m_sha:
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            m_sha.assert_not_called()
+            self.assertTrue(binary.is_symlink())
+            self.assertEqual(outside.read_bytes(), b"do-not-touch")
+
+            # Dangling symlink must also be refused.
+            binary.unlink()
+            binary.symlink_to(base / "does-not-exist")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi):
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            self.assertFalse((base / "does-not-exist").exists())
+            binary.unlink()
+
+            # Symlinked sidecar must never be read or overwritten.
+            binary.write_bytes(b"legit-binary")
+            sidecar_out = base / "outside-sidecar"
+            sidecar_out.write_text(digest + "\n", encoding="ascii")
+            primary = Path(str(binary) + ".sha256")
+            primary.symlink_to(sidecar_out)
+            self.assertIsNone(FS._read_cached_digest(binary))
+            with self.assertRaises(ValueError):
+                FS._write_digest_sidecar(binary, "a" * 64)
+            self.assertEqual(sidecar_out.read_text(encoding="ascii"), digest + "\n")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi):
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            self.assertEqual(sidecar_out.read_text(encoding="ascii"), digest + "\n")
+            primary.unlink()
+
+            # Symlinked legacy sidecar must also be refused.
+            legacy = binary.with_suffix(".sha256")
+            legacy.symlink_to(sidecar_out)
+            self.assertIsNone(FS._read_cached_digest(binary))
+            with self.assertRaises(ValueError):
+                FS._write_digest_sidecar(binary, "a" * 64)
+            legacy.unlink()
+
+            # Directory at cache binary path must be refused without deleting sidecars or downloading.
+            binary.unlink()
+            binary.mkdir()
+            primary.write_text(digest + "\n", encoding="ascii")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi), \
+                 mock.patch.object(FS, "_expected_sha256") as m_sha:
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            m_sha.assert_not_called()
+            self.assertTrue(primary.exists())
+            binary.rmdir()
+            primary.unlink()
+
+            # FIFO must fail immediately without blocking.
+            if hasattr(os, "mkfifo"):
+                fifo = cache / "pipe"
+                os.mkfifo(fifo)
+                with self.assertRaises(OSError):
+                    FS._open_nofollow_read(fifo)
+                fifo.unlink()
+
+            # Symlinked CACHE directory must be refused without writing to outside dir.
+            outside_cache = base / "outside-cache"
+            outside_cache.mkdir()
+            link_cache = base / "link-frida"
+            link_cache.symlink_to(outside_cache)
+            with mock.patch.object(FS, "CACHE", link_cache), \
+                 mock.patch.object(C, "run", return_value=abi), \
+                 mock.patch.object(FS, "_expected_sha256") as m_sha:
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            m_sha.assert_not_called()
+            self.assertEqual(list(outside_cache.iterdir()), [])
+
+            # Direct _download() must refuse a symlinked parent before opening network.
+            with mock.patch.object(FS, "_https_open") as m_open:
+                with self.assertRaises(ValueError):
+                    FS._download("https://github.com/frida/a.xz", link_cache / "a.xz")
+            m_open.assert_not_called()
+
+    def test_server_path_verified_download_sets_executable_mode(self):
+        import hashlib
+        import io
+        import lzma
+
+        payload = b"\x7fELF-frida-server-test-binary"
+        archive_bytes = lzma.compress(payload)
+        archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+        binary_sha = hashlib.sha256(payload).hexdigest()
+
+        class FakeResp:
+            def __init__(self, data: bytes):
+                self._buf = io.BytesIO(data)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                pass
+
+            def read(self, n=-1):
+                return self._buf.read(n)
+
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td) / ".frida"
+            abi = mock.MagicMock(returncode=0, stdout="arm64-v8a\n", stderr="")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi), \
+                 mock.patch.object(FS, "_expected_sha256", return_value=archive_sha), \
+                 mock.patch.object(FS, "_https_open", return_value=FakeResp(archive_bytes)):
+                out = FS.server_path("emulator-5554", "17.26.2")
+            self.assertIsNotNone(out)
+            assert out is not None
+            self.assertEqual(out.read_bytes(), payload)
+            self.assertEqual(out.stat().st_mode & 0o777, 0o755)
+            sidecar = Path(str(out) + ".sha256")
+            self.assertEqual(sidecar.read_text(encoding="ascii").strip(), binary_sha)
+            self.assertEqual(sidecar.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(list(cache.glob("*.part")), [])
+            self.assertEqual(list(cache.glob("*.tmp")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

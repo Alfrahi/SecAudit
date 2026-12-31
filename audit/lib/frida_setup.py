@@ -10,10 +10,13 @@ root-level binary is worse than no dynamic analysis.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import lzma
 import os
-import shutil
+import re
+import stat
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -26,6 +29,14 @@ CACHE = C.ROOT / ".frida"
 RELEASE = "https://github.com/frida/frida/releases/download/{ver}/{asset}"
 RELEASE_API = "https://api.github.com/repos/frida/frida/releases/tags/{ver}"
 
+# Streaming bounds for frida-server downloads and .xz decompression.
+# Real archives are ~15-25 MiB and extracted binaries are ~50-115 MiB; these
+# ceilings leave headroom while aborting runaway downloads and decompression bombs.
+CHUNK_BYTES = 64 * 1024
+MAX_ARCHIVE_BYTES = 128 * 1024 * 1024
+MAX_BINARY_BYTES = 256 * 1024 * 1024
+MAX_SIDECAR_BYTES = 1024
+_VERSION_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 
 ABI_ALIASES = {
     "arm64-v8a": "arm64",
@@ -34,16 +45,155 @@ ABI_ALIASES = {
     "x86_64": "x86_64",
     "x86": "x86",
 }
+ALLOWED_ABIS = frozenset(ABI_ALIASES.values())
+_ASSET_RE = re.compile(
+    r"frida-server-[0-9]+\.[0-9]+\.[0-9]+-android-(?:"
+    + "|".join(sorted(re.escape(a) for a in ALLOWED_ABIS))
+    + r")\.xz"
+)
+
+
+def _safe_token(value: object, *, limit: int = 64) -> str:
+    """Format an untrusted token safely for warnings/errors without control chars."""
+    text = C.redact(str(value or ""))
+    cleaned = "".join(ch if 32 <= ord(ch) <= 126 else "?" for ch in text)
+    if len(cleaned) > limit:
+        cleaned = cleaned[:limit] + "..."
+    return cleaned
+
+
+def _validate_version(version: str) -> str:
+    """Validate a Frida version strictly as ``MAJOR.MINOR.PATCH``."""
+    if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
+        raise ValueError(f"invalid frida-server version: {_safe_token(version)!r}")
+    return version
 
 
 def _normalise_abi(abi: str) -> str:
-    """Map Android ABI names to the names used in Frida release assets."""
+    """Map Android ABI names to allowed Frida release asset architecture names."""
     raw = (abi or "").strip().lower()
-    return ABI_ALIASES.get(raw, raw)
+    mapped = ABI_ALIASES.get(raw, raw)
+    if mapped not in ALLOWED_ABIS:
+        raise ValueError(f"unsupported Android ABI: {_safe_token(raw)!r}")
+    return mapped
 
 
 def _asset_name(version: str, abi: str) -> str:
-    return f"frida-server-{version}-android-{_normalise_abi(abi)}.xz"
+    ver = _validate_version(version)
+    arch = _normalise_abi(abi)
+    return f"frida-server-{ver}-android-{arch}.xz"
+
+
+def _validate_asset_name(asset: str) -> str:
+    if not isinstance(asset, str) or not _ASSET_RE.fullmatch(asset):
+        raise ValueError(f"invalid frida-server asset name: {_safe_token(asset)!r}")
+    return asset
+
+
+def _ensure_cache_path(path: Path, cache_root: Path) -> Path:
+    """Verify ``path`` is a direct child inside non-symlink ``cache_root``."""
+    if cache_root.is_symlink() or path.parent.is_symlink():
+        raise ValueError(f"refusing symlinked frida cache directory: {_safe_token(path.parent.name)}")
+    resolved_root = cache_root.resolve()
+    if path.is_symlink():
+        raise ValueError(f"refusing symlink in frida cache: {_safe_token(path.name)}")
+    resolved = path.resolve(strict=False)
+    if resolved == resolved_root or not resolved.is_relative_to(resolved_root):
+        raise ValueError(f"refusing path outside frida cache: {_safe_token(path.name)}")
+    if resolved.parent != resolved_root:
+        raise ValueError(f"refusing nested path in frida cache: {_safe_token(path.name)}")
+    return path
+
+
+def _open_nofollow_read(path: Path) -> int:
+    """Open an existing regular file read-only without following symlinks or blocking on FIFOs."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"refusing non-regular file: {_safe_token(path.name)}")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _fdopen_read(path: Path):
+    """Open ``path`` via ``_open_nofollow_read`` and close raw fd if ``fdopen`` fails."""
+    fd = _open_nofollow_read(path)
+    try:
+        return os.fdopen(fd, "rb")
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write(dest: Path, writer, *, mode: int = 0o600) -> None:
+    """Atomically write ``dest`` via a private temp file in ``dest.parent``."""
+    if dest.parent.is_symlink():
+        raise ValueError(f"refusing symlinked frida cache directory: {_safe_token(dest.parent.name)}")
+    cache_root = dest.parent.resolve()
+    _ensure_cache_path(dest, cache_root)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{dest.name}.",
+        suffix=".tmp",
+        dir=str(dest.parent),
+    )
+    tmp_path = Path(tmp_name)
+    closed = False
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            closed = True
+            writer(fh)
+            fh.flush()
+            if hasattr(os, "fchmod"):
+                os.fchmod(fh.fileno(), mode)
+            os.fsync(fh.fileno())
+        if not hasattr(os, "fchmod"):
+            os.chmod(tmp_path, mode)
+        # Re-check immediately before replace so a pre-existing symlink is never targeted.
+        _ensure_cache_path(dest, cache_root)
+        os.replace(tmp_path, dest)
+    except BaseException:
+        if not closed:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _copy_bounded(src, dst, *, max_bytes: int, label: str) -> int:
+    """Copy from binary stream ``src`` to ``dst``, aborting if output exceeds ``max_bytes``."""
+    if max_bytes < 1:
+        raise ValueError(f"invalid byte cap for {label}: {max_bytes}")
+    total = 0
+    while True:
+        remaining = max_bytes - total
+        to_read = min(CHUNK_BYTES, remaining + 1)
+        chunk = src.read(to_read)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise ValueError(
+                f"{label} exceeded maximum allowed size ({max_bytes} bytes)"
+            )
+        dst.write(chunk)
+    return total
 
 
 def _sidecar_path(binary: Path) -> Path:
@@ -65,12 +215,19 @@ def _sidecar_paths(binary: Path) -> set[Path]:
 
 
 def _read_cached_digest(binary: Path) -> str | None:
+    if binary.parent.is_symlink():
+        return None
+    cache_root = binary.parent.resolve()
     for sidecar in (_sidecar_path(binary), _legacy_sidecar_path(binary)):
         try:
-            text = sidecar.read_text(encoding="ascii", errors="replace")
-        except OSError:
+            _ensure_cache_path(sidecar, cache_root)
+            with _fdopen_read(sidecar) as fh:
+                raw = fh.read(MAX_SIDECAR_BYTES)
+        except (OSError, ValueError):
             continue
-        token = text.split()[0] if text.split() else ""
+        text = raw.decode("ascii", errors="replace")
+        parts = text.split()
+        token = parts[0] if parts else ""
         digest = _normalise_sha(token)
         if digest:
             return digest
@@ -83,11 +240,12 @@ def _cache_verified(binary: Path) -> bool:
 
 
 def _write_digest_sidecar(binary: Path, digest: str) -> None:
+    payload = (digest + "\n").encode("ascii")
     primary = _sidecar_path(binary)
-    primary.write_text(digest + "\n", encoding="ascii")
+    _atomic_write(primary, lambda fh: fh.write(payload), mode=0o600)
     legacy = _legacy_sidecar_path(binary)
     if legacy != primary:
-        legacy.write_text(digest + "\n", encoding="ascii")
+        _atomic_write(legacy, lambda fh: fh.write(payload), mode=0o600)
 
 
 def _normalise_sha(value: str | None) -> str | None:
@@ -101,18 +259,105 @@ def _normalise_sha(value: str | None) -> str | None:
     return digest
 
 
+def _validate_https_url(url: str, *, allow_relative: bool = False) -> urllib.parse.SplitResult:
+    """Validate URL syntax and enforce HTTPS scheme with valid hostname/port."""
+    if not isinstance(url, str) or not url:
+        raise ValueError("refusing empty or non-string download URL")
+    if url != url.strip() or "\\" in url or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in url):
+        raise ValueError("refusing malformed download URL")
+    parsed = urllib.parse.urlsplit(url)
+    # Validate port strictly (raises ValueError on non-numeric or out-of-range ports).
+    port = parsed.port
+    if port is not None and port < 1:
+        raise ValueError(f"refusing invalid download port: {port}")
+    if parsed.scheme:
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            raise ValueError(
+                f"refusing non-HTTPS URL: {_safe_token(parsed.scheme or '<none>')}"
+            )
+    elif not allow_relative:
+        raise ValueError("refusing non-HTTPS download: <none>")
+    return parsed
+
+
+def _origin(parsed: urllib.parse.SplitResult) -> tuple[str, str, int]:
+    port = 443 if parsed.port is None else parsed.port
+    return (parsed.scheme.lower(), (parsed.hostname or "").lower(), port)
+
+
+def _strip_auth_headers(req: urllib.request.Request) -> None:
+    """Remove Authorization / Proxy-Authorization case-insensitively from all header dicts."""
+    sensitive = {"authorization", "proxy-authorization"}
+    for mapping in (req.headers, req.unredirected_hdrs):
+        for key in list(mapping):
+            if key.lower() in sensitive:
+                del mapping[key]
+
+
+class _HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject non-HTTPS/malformed redirects and strip auth headers cross-origin."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_https_url(newurl, allow_relative=True)
+        target = urllib.parse.urljoin(req.full_url, newurl)
+        parsed = _validate_https_url(target, allow_relative=False)
+        redirected = super().redirect_request(req, fp, code, msg, headers, target)
+        if redirected is None:
+            return None
+        orig = _validate_https_url(req.full_url, allow_relative=False)
+        if _origin(orig) != _origin(parsed):
+            _strip_auth_headers(redirected)
+        return redirected
+
+
 def _https_open(url: str, timeout: int = 60):
-    parsed = urllib.parse.urlparse(url)
-    if parsed.scheme != "https":
-        raise ValueError(f"refusing non-HTTPS download: {url}")
+    _validate_https_url(url, allow_relative=False)
     req = urllib.request.Request(url, headers={"User-Agent": "sec-audit/1.0"})
-    return urllib.request.urlopen(req, timeout=timeout)
+    opener = urllib.request.build_opener(_HttpsOnlyRedirectHandler())
+    return opener.open(req, timeout=timeout)
 
 
-def _download(url: str, dest: Path) -> None:
+def _download(
+    url: str,
+    dest: Path,
+    *,
+    timeout: int = 60,
+    max_bytes: int = MAX_ARCHIVE_BYTES,
+) -> None:
+    if dest.parent.is_symlink():
+        raise ValueError(f"refusing symlinked frida cache directory: {_safe_token(dest.parent.name)}")
+    _ensure_cache_path(dest, dest.parent.resolve())
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with _https_open(url) as response, open(dest, "wb") as fh:
-        shutil.copyfileobj(response, fh)
+    with _https_open(url, timeout=timeout) as response:
+        _atomic_write(
+            dest,
+            lambda fh: _copy_bounded(
+                response,
+                fh,
+                max_bytes=max_bytes,
+                label="frida-server download",
+            ),
+            mode=0o600,
+        )
+
+
+def _decompress_xz(
+    archive: Path,
+    dest: Path,
+    *,
+    max_bytes: int = MAX_BINARY_BYTES,
+) -> None:
+    with _fdopen_read(archive) as raw_fh, lzma.open(raw_fh, "rb") as src:
+        _atomic_write(
+            dest,
+            lambda fh: _copy_bounded(
+                src,
+                fh,
+                max_bytes=max_bytes,
+                label="frida-server decompression",
+            ),
+            mode=0o755,
+        )
 
 
 def _download_text(url: str, timeout: int = 30, max_bytes: int = 65536) -> str:
@@ -120,9 +365,26 @@ def _download_text(url: str, timeout: int = 30, max_bytes: int = 65536) -> str:
         return response.read(max_bytes).decode("utf-8", errors="replace")
 
 
+def _sha256_nofollow(path: Path) -> str:
+    """Compute SHA-256 of a regular file without following symlinks."""
+    digest = hashlib.sha256()
+    with _fdopen_read(path) as fh:
+        while True:
+            chunk = fh.read(CHUNK_BYTES)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def _verify_sha256(path: Path, expected: str | None) -> bool:
     expected = _normalise_sha(expected)
-    return bool(expected) and C.sha256_file(path).lower() == expected
+    if not expected:
+        return False
+    try:
+        return _sha256_nofollow(path).lower() == expected
+    except OSError:
+        return False
 
 
 def _configured_sha256(asset: str, cfg: C.Config | dict | None = None) -> str | None:
@@ -134,9 +396,11 @@ def _configured_sha256(asset: str, cfg: C.Config | dict | None = None) -> str | 
 
 def _published_sha256(asset: str, version: str) -> str | None:
     """Fetch the release checksum without trusting an unverified download."""
+    ver = _validate_version(version)
+    safe_asset = _validate_asset_name(asset)
     # Some releases publish a sibling .sha256 file.
     try:
-        url = RELEASE.format(ver=version, asset=asset + ".sha256")
+        url = RELEASE.format(ver=ver, asset=safe_asset + ".sha256")
         token = _download_text(url).split()[0]
         digest = _normalise_sha(token)
         if digest:
@@ -146,9 +410,9 @@ def _published_sha256(asset: str, version: str) -> str | None:
 
     # GitHub's API exposes a digest for every release asset.
     try:
-        data = json.loads(_download_text(RELEASE_API.format(ver=version)))
+        data = json.loads(_download_text(RELEASE_API.format(ver=ver)))
         for item in data.get("assets", []):
-            if item.get("name") == asset:
+            if item.get("name") == safe_asset:
                 digest = _normalise_sha(item.get("digest"))
                 if digest:
                     return digest
@@ -199,20 +463,48 @@ def server_path(
         ["adb", "-s", serial, "shell", "getprop", "ro.product.cpu.abi"],
         timeout=step_t,
     )
-    abi = _normalise_abi((abi_proc.stdout or "").strip() or "x86_64")
-    ver = version or _installed_version()
-    asset = _asset_name(ver, abi)
+    try:
+        abi = _normalise_abi((abi_proc.stdout or "").strip() or "x86_64")
+        ver = _validate_version(version or _installed_version())
+        asset = _asset_name(ver, abi)
+    except ValueError as exc:
+        C.warn(f"refusing frida-server setup: {exc}")
+        return None
     name = asset[:-3]  # strip .xz
+    if CACHE.is_symlink():
+        C.warn("refusing symlinked frida cache directory")
+        return None
+    cache_root = CACHE.resolve()
     out = CACHE / name
-    if out.exists():
+    try:
+        _ensure_cache_path(out, cache_root)
+        for sidecar in _sidecar_paths(out):
+            _ensure_cache_path(sidecar, cache_root)
+    except ValueError as exc:
+        C.warn(f"refusing frida-server cache access: {exc}")
+        return None
+
+    try:
+        out_st = os.lstat(out)
+    except FileNotFoundError:
+        out_st = None
+    except OSError as exc:
+        C.warn(f"refusing frida-server cache access: {_safe_token(exc)}")
+        return None
+    if out_st is not None and not stat.S_ISREG(out_st.st_mode):
+        C.warn(f"refusing non-regular frida-server cache entry: {_safe_token(out.name)}")
+        return None
+
+    if out_st is not None:
         if _cache_verified(out):
             return out
         C.warn(f"cached frida-server {out.name} failed SHA-256 verification; "
                "discarding it and re-downloading")
         for stale in _sidecar_paths(out) | {out}:
             try:
+                _ensure_cache_path(stale, cache_root)
                 stale.unlink()
-            except OSError:
+            except (OSError, ValueError):
                 pass
 
     if offline_only:
@@ -228,36 +520,40 @@ def server_path(
         return None
 
     url = RELEASE.format(ver=ver, asset=asset)
-    archive = CACHE / f".{asset}.part"
-    extracted = CACHE / f".{name}.part"
+    if CACHE.is_symlink() or CACHE.resolve() != cache_root:
+        C.warn("refusing symlinked or relocated frida cache directory")
+        return None
+    arch_fd, arch_tmp = tempfile.mkstemp(prefix=f".{asset}.", suffix=".part", dir=str(CACHE))
+    os.close(arch_fd)
+    archive = Path(arch_tmp)
+    wrote_out = False
     C.log(f"downloading frida-server {ver} ({abi})")
     try:
         _download(url, archive)
         if not _verify_sha256(archive, expected):
             C.warn(f"checksum mismatch for {asset}; download discarded")
             return None
-        with lzma.open(archive, "rb") as src, open(extracted, "wb") as dst:
-            shutil.copyfileobj(src, dst)
-        os.chmod(extracted, 0o755)
-        os.replace(extracted, out)
-        binary_digest = C.sha256_file(out)
+        _decompress_xz(archive, out)
+        wrote_out = True
+        binary_digest = _sha256_nofollow(out)
         _write_digest_sidecar(out, binary_digest)
         C.ok(f"frida-server {ver} verified (archive sha256 {expected[:16]}..., "
              f"binary sha256 {binary_digest[:16]}...)")
         return out
     except Exception as exc:
-        C.warn(f"frida-server download failed: {exc}")
-        try:
-            out.unlink()
-        except OSError:
-            pass
+        C.warn(f"frida-server download failed: {_safe_token(exc, limit=240)}")
+        if wrote_out:
+            try:
+                _ensure_cache_path(out, cache_root)
+                out.unlink()
+            except (OSError, ValueError):
+                pass
         return None
     finally:
-        for partial in (archive, extracted):
-            try:
-                partial.unlink()
-            except FileNotFoundError:
-                pass
+        try:
+            archive.unlink()
+        except OSError:
+            pass
 
 
 def _installed_version() -> str:
