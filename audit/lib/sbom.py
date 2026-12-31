@@ -1016,6 +1016,50 @@ def _norm_dep_name(f: dict) -> str:
     return dep.lower()
 
 
+def _stem_without_version(stem: str) -> str:
+    """Drop a trailing ``-<version>`` qualifier from an artifact stem, linearly.
+
+    Mirrors the anchored ``(.+?)-(\\d+\\.\\d+[0-9A-Za-z._-]*)$`` split: the
+    earliest hyphen whose tail is digits, a dot, digits, then only version
+    characters wins.  A single pass records the last character that can never
+    appear in a version tail and the last non-ASCII digit (which may only sit
+    inside the version's digit runs), so each candidate hyphen is checked
+    against those bounds instead of rescanning the tail.
+    """
+    end = len(stem) - 1 if stem.endswith("\n") else len(stem)
+    if end <= 0 or stem.find("\n", 0, end) != -1:
+        return stem
+    last_hard = -1
+    last_soft = -1
+    for idx in range(end):
+        ch = stem[idx]
+        o = ord(ch)
+        if o < 128:
+            if 48 <= o <= 57 or 65 <= o <= 90 or 97 <= o <= 122 or ch in "-._":
+                continue
+            last_hard = idx
+        elif ch.isdecimal():
+            last_soft = idx
+        else:
+            last_hard = idx
+    pos = stem.find("-", max(1, last_hard), end)
+    while pos != -1:
+        v = pos + 1
+        if v < end and stem[v].isdecimal():
+            d = v
+            while d < end and stem[d].isdecimal():
+                d += 1
+            if d < end and stem[d] == ".":
+                e = d + 1
+                if e < end and stem[e].isdecimal():
+                    while e < end and stem[e].isdecimal():
+                        e += 1
+                    if e > last_soft:
+                        return stem[:pos]
+        pos = stem.find("-", pos + 1, end)
+    return stem
+
+
 def cve_component_tokens(f: dict) -> tuple[str | None, str]:
     """Return ``(canonical_coord, bare_artifact)`` for cross-engine CVE deduplication."""
     dep = str(f.get("dependency") or "").strip()
@@ -1053,9 +1097,7 @@ def cve_component_tokens(f: dict) -> tuple[str | None, str]:
     if ver and stem.endswith("-" + ver.lower()):
         stem = stem[:-(len(ver) + 1)]
     else:
-        m_tail = re.match(r"^(.+?)-(\d+\.\d+[0-9A-Za-z._-]*)$", stem)
-        if m_tail:
-            stem = m_tail.group(1)
+        stem = _stem_without_version(stem)
     if stem == "okhttp3":
         stem = "okhttp"
     return None, stem or base

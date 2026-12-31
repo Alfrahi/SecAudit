@@ -207,9 +207,14 @@ def classify_webview_url(
     raw = str(expr or "").strip()
     if not raw:
         return ("dynamic_unknown", "")
-    # Unwrap simple Uri.parse("...") wrapper
-    uri_m = re.fullmatch(r'Uri\.parse\s*\(\s*([\s\S]+?)\s*\)', raw)
-    inner = uri_m.group(1).strip() if uri_m else raw
+    # Unwrap simple Uri.parse("...") wrapper with a linear prefix/suffix check:
+    # the opening must be ``Uri.parse`` plus optional whitespace and ``(``, the
+    # expression must end with ``)``, and at least one character (the captured
+    # group in the previous form) must sit between them.
+    inner = raw
+    uri_open_m = re.match(r'Uri\.parse\s*\(', raw)
+    if uri_open_m and raw.endswith(")") and uri_open_m.end() < len(raw) - 1:
+        inner = raw[uri_open_m.end():-1].strip()
     lit_m = _STRING_LITERAL_RE.fullmatch(inner)
     if lit_m:
         url = lit_m.group(1).strip()

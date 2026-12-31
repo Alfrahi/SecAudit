@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -2145,5 +2146,27 @@ class TestTaintScanIntegration(unittest.TestCase):
         )
         self.assertEqual(len(findings), 1)
         self.assertNotIn("taint", findings[0].extra)
+
+
+class TestSummaryParamBracketScan(unittest.TestCase):
+    """Trailing array-bracket stripping for parameter summaries stays linear."""
+
+    def test_trailing_bracket_strip_is_linear_and_matches_valid_forms(self):
+        self.assertEqual(SF._summary_param_info("String args[]")["name"], "args")
+        self.assertEqual(SF._summary_param_info("String args[]")["type_sig"], "String")
+        self.assertEqual(SF._summary_param_info("String[] args")["type_sig"], "String[]")
+        self.assertEqual(SF._strip_trailing_bracket_pairs("String[][]"), "String")
+        self.assertEqual(SF._strip_trailing_bracket_pairs("String[ ]"), "String")
+        self.assertEqual(SF._strip_trailing_bracket_pairs("String[] []"), "String[] ")
+        for decl in (
+            "String " + "[" * 40001,
+            "String [" + " " * 20000,
+            "String " + "[ ]" * 10000,
+        ):
+            t0 = time.perf_counter()
+            result = SF._summary_param_info(decl)
+            elapsed = time.perf_counter() - t0
+            self.assertIsNone(result["name"])
+            self.assertLess(elapsed, 0.050, f"param scan took {elapsed:.3f}s for {len(decl)} chars")
 
 

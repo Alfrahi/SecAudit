@@ -12,6 +12,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -1354,6 +1355,31 @@ class TestObjectionDeviceShellQuoting(unittest.TestCase):
                 self.assertEqual(len(monkeys), 1)
                 self.assertEqual(monkeys[0][monkeys[0].index("-p") + 1],
                                  shlex.quote(hostile))
+
+
+class TestEnvListLineSplit(unittest.TestCase):
+    """Objection ``env`` row splitting stays linear on long lines."""
+
+    def test_env_list_line_split_is_linear_and_matches_valid_forms(self):
+        self.assertEqual(
+            OBJ.parse_env_output(
+                "Name Path\nFILES /data/data/com.x/files\nCACHE (external) /sdcard/cache\n"
+            ),
+            {"FILES": "/data/data/com.x/files", "CACHE (external)": "/sdcard/cache"},
+        )
+        self.assertEqual(OBJ._split_env_list_line("A  /x"), ("A", "/x"))
+        self.assertEqual(OBJ._split_env_list_line("A B\t/x"), ("A B", "/x"))
+        self.assertIsNone(OBJ._split_env_list_line("A/B /x"))
+        for line in (
+            "A" * 25000 + " no slash here",
+            "A " * 12500 + "x",
+            "A / x " * 4000,
+        ):
+            t0 = time.perf_counter()
+            result = OBJ.parse_env_output(line)
+            elapsed = time.perf_counter() - t0
+            self.assertEqual(result, {})
+            self.assertLess(elapsed, 0.050, f"env parse took {elapsed:.3f}s for {len(line)} chars")
 
 
 if __name__ == "__main__":

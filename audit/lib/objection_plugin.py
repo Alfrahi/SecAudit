@@ -108,7 +108,6 @@ _APP_SCOPED_EXTERNAL_RE = re.compile(
 _HEX_BASE_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 _SIZE_PREFIX_RE = re.compile(r"^(0x[0-9a-fA-F]+|\d+)\b")
 # Android `env` reports absolute container filesystem paths starting with `/`; requiring `/` prevents banners from matching.
-_ENV_LIST_SEP_RE = re.compile(r"^([A-Za-z0-9 _().-]+?)\s+(/\S.*)$")
 _KEYSTORE_ROW_RE = re.compile(
     r"^([^\s].*?)\s{2,}(True|False|Yes|No|1|0)\s+(True|False|Yes|No|1|0)\s*$",
     re.IGNORECASE,
@@ -1242,6 +1241,42 @@ def _is_divider_line(s: str) -> bool:
     return not s or set(s) <= {"-", "=", " "}
 
 
+_ENV_LABEL_CHARS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _().-"
+)
+
+
+def _split_env_list_line(s: str) -> tuple[str, str] | None:
+    """Split an ``env`` row into ``(label, path)`` at the first ``/`` path.
+
+    Linear equivalent of the anchored label/separator/path shape: the label
+    uses only ``_ENV_LABEL_CHARS``, one or more whitespace characters follow
+    it, and the path starts with ``/`` plus a non-whitespace character.  The
+    first label-invalid character bounds every later candidate, because a
+    label may not contain it unless it sits inside the whitespace run that
+    immediately precedes the ``/``.
+    """
+    first_bad = -1
+    for idx, ch in enumerate(s):
+        if ch not in _ENV_LABEL_CHARS:
+            first_bad = idx
+            break
+    pos = s.find("/")
+    while pos != -1:
+        if pos + 1 < len(s) and not s[pos + 1].isspace():
+            w = pos
+            while w > 0 and s[w - 1].isspace():
+                w -= 1
+            # The label may end inside the whitespace run only when the run
+            # starts at 0: a leading space can itself be the (one-character)
+            # label, with the rest of the run as the separator.
+            label_end = w if w >= 1 else 1
+            if label_end < pos and (first_bad == -1 or first_bad >= label_end):
+                return s[:label_end], s[pos:]
+        pos = s.find("/", pos + 1)
+    return None
+
+
 def parse_env_output(raw_text: str) -> dict[str, str]:
     """Parse Objection ``env`` sandbox directory output cleanly."""
     dirs: dict[str, str] = {}
@@ -1251,10 +1286,10 @@ def parse_env_output(raw_text: str) -> dict[str, str]:
             continue
         if s.lower().startswith("name") and "path" in s.lower():
             continue
-        m = _ENV_LIST_SEP_RE.match(s)
-        if m:
-            label = C.redact(m.group(1).strip())
-            path_val = C.redact(m.group(2).strip())
+        sep = _split_env_list_line(s)
+        if sep:
+            label = C.redact(sep[0].strip())
+            path_val = C.redact(sep[1].strip())
             if label and path_val:
                 dirs[label] = path_val
     return dirs

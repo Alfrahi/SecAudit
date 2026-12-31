@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -986,6 +987,24 @@ class TestWebViewTrustBoundary(unittest.TestCase):
         self.assertEqual(SW.classify_webview_url('"content://com.other/item"')[0], "content_uri")
         self.assertEqual(SW.classify_webview_url('getIntent().getStringExtra("url")')[0], "dynamic_untrusted")
         self.assertEqual(SW.classify_webview_url('targetUrl', intent_vars={"targetUrl"})[0], "dynamic_untrusted")
+
+    def test_uri_parse_unwrap_is_linear_on_long_unterminated_expr(self):
+        self.assertEqual(
+            SW.classify_webview_url('Uri.parse("https://api.example.com/portal")')[0], "remote_https"
+        )
+        self.assertEqual(
+            SW.classify_webview_url('Uri.parse("file:///android_asset/help.html")')[0], "local_asset"
+        )
+        self.assertEqual(
+            SW.classify_webview_url('Uri.parse( "javascript:alert(1)" )')[0], "javascript_or_data"
+        )
+        short = SW.classify_webview_url('Uri.parse("' + "a" * 20)[0]
+        expr = 'Uri.parse("' + "a" * 10055
+        t0 = time.perf_counter()
+        result = SW.classify_webview_url(expr)[0]
+        elapsed = time.perf_counter() - t0
+        self.assertEqual(result, short)
+        self.assertLess(elapsed, 0.050, f"Uri.parse classification took {elapsed:.3f}s")
 
     def test_local_asset_only_bridge_downgraded_not_high_severity(self):
         with tempfile.TemporaryDirectory() as td:

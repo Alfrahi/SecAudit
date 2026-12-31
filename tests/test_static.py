@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1705,3 +1707,32 @@ class TestIncrementalStaticAnalysis(unittest.TestCase):
             res = S.analyse_apk(apk, cfg=cfg)
         self.assertTrue(dec.called)
         self.assertFalse(res["cache"].get("incremental_hit", False))
+
+
+class TestBuilderAssignmentScan(unittest.TestCase):
+    """Variable-split builder detection stays linear on long opening runs."""
+
+    def test_builder_assignment_scan_is_linear_and_matches_valid_forms(self):
+        cfg_re = re.compile(r"addMigrations\s*\(")
+        configured = (
+            "RoomDatabase.Builder builder = new RoomDatabase.Builder(ctx);\n"
+            "builder.addMigrations(m);\nbuilder.build();\n"
+        )
+        self.assertFalse(SCN._builder_lacks_config(configured, configured.index("new"), cfg_re))
+        unconfigured = (
+            "RoomDatabase.Builder builder = new RoomDatabase.Builder(ctx);\n"
+            "builder.build();\n"
+        )
+        self.assertTrue(SCN._builder_lacks_config(unconfigured, unconfigured.index("new"), cfg_re))
+        self.assertEqual(
+            SCN._builder_var_assignment("val builder: com.example.Builder = new "), "builder"
+        )
+        self.assertEqual(SCN._builder_var_assignment("this.builder = new com.example."), "builder")
+        self.assertEqual(SCN._builder_var_assignment("val builder:\nString = new "), "builder")
+        for prefix in ("b = " + "a." * 170 + "!", "b = " + "a" * 4000 + "!"):
+            text = prefix + "Builder()"
+            t0 = time.perf_counter()
+            result = SCN._builder_lacks_config(text, len(prefix), cfg_re)
+            elapsed = time.perf_counter() - t0
+            self.assertFalse(result)
+            self.assertLess(elapsed, 0.050, f"builder scan took {elapsed:.3f}s for {len(prefix)} chars")

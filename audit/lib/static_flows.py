@@ -748,6 +748,27 @@ def _param_default_free(decl: str) -> str:
     return decl
 
 
+def _strip_trailing_bracket_pairs(text: str) -> str:
+    """Drop a contiguous trailing run of ``[]`` pairs (optional whitespace inside).
+
+    Linear scan from the end: pairs must be adjacent (``[][]``), matching the
+    repeated-group shape this replaces; a whitespace-separated earlier pair is
+    left in place, and text without a trailing pair is returned unchanged.
+    """
+    end = len(text)
+    while end > 0 and text[end - 1].isspace():
+        end -= 1
+    start = end
+    while start > 0 and text[start - 1] == "]":
+        j = start - 1
+        while j > 0 and text[j - 1].isspace():
+            j -= 1
+        if j <= 0 or text[j - 1] != "[":
+            break
+        start = j - 1
+    return text[:start] if start < end else text
+
+
 def _summary_param_info(decl: str) -> dict[str, Any]:
     """Name, vararg flag and normalized type signature for one parameter declaration."""
     vararg = bool(re.search(r"\.\.\.", decl) or re.search(r"\bvararg\b", decl))
@@ -763,7 +784,7 @@ def _summary_param_info(decl: str) -> dict[str, Any]:
         name = m_kt.group(1)
         type_part = cleaned[m_kt.end():]
     else:
-        java_form = re.sub(r"(?:\[\s*\])+\s*$", "", cleaned)
+        java_form = _strip_trailing_bracket_pairs(cleaned)
         idents = list(re.finditer(r"[A-Za-z_$][\w$]*", java_form))
         if len(idents) >= 2:
             last = idents[-1]

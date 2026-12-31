@@ -10,6 +10,7 @@ network, no external database.
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -1065,3 +1066,26 @@ class TestScaStageEndToEnd(ReachabilityFixtureBase):
             self.assertEqual(annotated[4]["patch_evidence"]["basis"], "native_banner_or_soname")
             self.assertEqual(annotated[4]["patch_evidence"]["status"], "unknown")
             self.assertEqual(cov["patch_evidence"], {"backported": 1, "unpatched": 1, "unknown": 3})
+
+
+class TestVersionStrippedStem(unittest.TestCase):
+    """Archive stem version stripping stays linear on long stems."""
+
+    def test_version_stripped_stem_is_linear_and_matches_valid_forms(self):
+        self.assertEqual(DR._version_stripped_stem("okhttp-4.12.0", "4.12.0"), "okhttp")
+        self.assertEqual(DR._version_stripped_stem("okhttp-4.12.0", ""), "okhttp")
+        self.assertEqual(DR._version_stripped_stem("foo-1-2.3", ""), "foo-1")
+        self.assertEqual(DR._version_stripped_stem("lib-2.0.1.Final", ""), "lib")
+        self.assertEqual(DR._version_stripped_stem("a-1.2!b-3.4", ""), "a-1.2!b")
+        self.assertEqual(DR._version_stripped_stem("noversion", ""), "noversion")
+        for stem, expected in (
+            ("a" * 25030 + "-1.2", "a" * 25030),
+            ("a-" + "1" * 25030, "a-" + "1" * 25030),
+            ("a" + "-a" * 12515, "a" + "-a" * 12515),
+            ("a-1.2" * 4000 + "!", "a-1.2" * 4000 + "!"),
+        ):
+            t0 = time.perf_counter()
+            result = DR._version_stripped_stem(stem, "")
+            elapsed = time.perf_counter() - t0
+            self.assertEqual(result, expected)
+            self.assertLess(elapsed, 0.050, f"stem scan took {elapsed:.3f}s for {len(stem)} chars")

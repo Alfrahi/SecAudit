@@ -555,8 +555,7 @@ def _version_stripped_stem(stem: str, version: str) -> str:
     version = str(version or "").strip().lower()
     if version and stem.endswith("-" + version):
         return stem[: -(len(version) + 1)]
-    m = re.match(r"^(.+?)-(\d+\.\d+[0-9A-Za-z._-]*)$", stem)
-    return m.group(1) if m else stem
+    return SB._stem_without_version(stem)
 
 
 def _finding_dep_names(finding: dict) -> list[str]:

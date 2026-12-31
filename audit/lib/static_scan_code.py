@@ -1472,6 +1472,78 @@ def _method_window(text: str, pos: int, *, back: int = 800, forward: int = 3500)
     return w_start, w_end
 
 
+def _builder_var_assignment(prefix: str) -> str | None:
+    """Variable name from a trailing ``var = [new] qualified.`` assignment prefix.
+
+    Linear backward scan of the assignment tail (qualified-name segments,
+    optional ``new``, the ``=``), then a forward scan of the region since the
+    previous ``=`` for the declared name. The region scan mirrors the
+    ``var [: type] =`` shape: an identifier followed only by whitespace and
+    then ``=`` or a ``: type`` annotation (which may span lines).
+    """
+    n = len(prefix)
+
+    def skip_ws_back(j: int) -> int:
+        while j > 0 and prefix[j - 1].isspace():
+            j -= 1
+        return j
+
+    def token_start_back(j: int) -> int | None:
+        k = j
+        while k > 0:
+            ch = prefix[k - 1]
+            if ch == "_" or "0" <= ch <= "9" or "A" <= ch <= "Z" or "a" <= ch <= "z":
+                k -= 1
+            else:
+                break
+        return k if k < j else None
+
+    def ident_start(ch: str) -> bool:
+        return ch == "_" or "A" <= ch <= "Z" or "a" <= ch <= "z"
+
+    def ident_char(ch: str) -> bool:
+        return ident_start(ch) or "0" <= ch <= "9"
+
+    i = skip_ws_back(n)
+    if i <= 0:
+        return None
+    if prefix[i - 1] == ".":
+        while True:
+            if i <= 0 or prefix[i - 1] != ".":
+                return None
+            i = skip_ws_back(i - 1)
+            tok = token_start_back(i)
+            if tok is None:
+                return None
+            i = skip_ws_back(tok)
+            if i > 0 and prefix[i - 1] == ".":
+                continue
+            break
+    if i >= 3 and prefix[i - 3:i] == "new" and i < n and prefix[i].isspace():
+        i -= 3
+    i = skip_ws_back(i)
+    if i <= 0 or prefix[i - 1] != "=":
+        return None
+    eq = i - 1
+    pos = prefix.rfind("=", 0, eq) + 1
+    while pos < eq:
+        if not ident_start(prefix[pos]):
+            pos += 1
+            continue
+        end = pos + 1
+        while end < eq and ident_char(prefix[end]):
+            end += 1
+        j = end
+        while j < eq and prefix[j].isspace():
+            j += 1
+        if j >= eq:
+            return prefix[pos:end]
+        if prefix[j] == ":" and j + 1 < eq:
+            return prefix[pos:end]
+        pos = end
+    return None
+
+
 def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[str]) -> bool:
     """Inspect a Builder invocation (single-statement or variable-split) for required configuration."""
     _, w_end = _method_window(text, match_start, back=0, forward=3500)
@@ -1490,11 +1562,8 @@ def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[s
         text.rfind("}", w_start, match_start),
     )
     prefix = text[max(w_start, stmt_start + 1):match_start]
-    m_var = re.search(
-        r'(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=\s*(?:new\s+)?(?:[A-Za-z0-9_.]+\s*\.\s*)*$',
-        prefix,
-    )
-    if not m_var:
+    var_name = _builder_var_assignment(prefix)
+    if var_name is None:
         # Handle Kotlin scope blocks (.apply / .run / .also) on the builder expression.
         scope_end = text.find("\n\n", match_start, w_end)
         end_pos = scope_end if scope_end != -1 else w_end
@@ -1503,7 +1572,6 @@ def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[s
             return False
         return not bool(required_re.search(text, match_start, m_b.end()))
 
-    var_name = m_var.group(1)
     m_var_build = re.search(
         rf'\b{re.escape(var_name)}\s*\.\s*build\s*\(',
         text[match_start:w_end],
