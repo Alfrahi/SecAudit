@@ -513,7 +513,12 @@ def _archive_package_candidates(
             if not packages and name.lower().endswith(".aar"):
                 # An AAR's classes live in a nested classes.jar.
                 classes_info = zf.getinfo("classes.jar") if "classes.jar" in zf.namelist() else None
-                if classes_info is not None and classes_info.file_size <= MAX_CLASSES_JAR_BYTES:
+                if classes_info is not None and classes_info.file_size > MAX_CLASSES_JAR_BYTES:
+                    # The nested archive was not inspected at all, so the
+                    # absence of package evidence must read as truncated
+                    # rather than as a complete scan that found nothing.
+                    truncated = True
+                elif classes_info is not None:
                     with zf.open(classes_info) as fp:
                         nested = io.BytesIO(fp.read(MAX_CLASSES_JAR_BYTES))
                     with zipfile.ZipFile(nested) as nz:

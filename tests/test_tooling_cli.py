@@ -1071,6 +1071,83 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
         self.assertEqual(A.main(["clean", "--apk", str(apk), "--yes"]), 0)
         self.assertFalse((pkg_dir / "apktool").exists())
 
+    def test_clean_skips_symlinked_slug_and_leaves_external_tree(self):
+        from lib import clean as CL
+
+        work_root = self.root / "work"
+        external_pkg = self.root / "external" / "com.example"
+        (external_pkg / "apktool").mkdir(parents=True)
+        (external_pkg / "apktool" / "keep.txt").write_text("keep", encoding="utf-8")
+        (external_pkg / "dynamic").mkdir(parents=True)
+        (external_pkg / "dynamic" / "events.json").write_text("keep", encoding="utf-8")
+        (external_pkg / "dynamic" / "findings.json").write_text("{}", encoding="utf-8")
+        work_root.mkdir(parents=True, exist_ok=True)
+        (work_root / "com.example").symlink_to(external_pkg, target_is_directory=True)
+
+        real_pkg = work_root / "com.real"
+        (real_pkg / "apktool").mkdir(parents=True)
+        (real_pkg / "apktool" / "res.txt").write_text("x" * 32, encoding="utf-8")
+        (real_pkg / "dynamic").mkdir(parents=True)
+        (real_pkg / "dynamic" / "events.json").write_text("scratch", encoding="utf-8")
+        (real_pkg / "dynamic" / "findings.json").write_text("{}", encoding="utf-8")
+        (real_pkg / "static.json").write_text("{}", encoding="utf-8")
+
+        target_names = [d.name for d in CL.targets([])]
+        self.assertNotIn("com.example", target_names)
+        self.assertIn("com.real", target_names)
+        self.assertEqual(CL.size_of(work_root / "com.example"), 0)
+        self.assertEqual(CL.clean_dir(work_root / "com.example"), 0)
+        self.assertTrue((external_pkg / "apktool" / "keep.txt").exists())
+        self.assertTrue((external_pkg / "dynamic" / "events.json").exists())
+
+        # Positive control: a real package directory still cleans normally,
+        # reclaiming intermediates while preserving results.
+        self.assertGreater(CL.clean_dir(real_pkg), 0)
+        self.assertFalse((real_pkg / "apktool").exists())
+        self.assertFalse((real_pkg / "dynamic" / "events.json").exists())
+        self.assertTrue((real_pkg / "dynamic" / "findings.json").exists())
+        self.assertTrue((real_pkg / "static.json").exists())
+
+    def test_clean_skips_symlinked_reclaimable_dynamic_and_scratch(self):
+        from lib import clean as CL
+
+        work_root = self.root / "work"
+        external_apktool = self.root / "external-apktool"
+        external_apktool.mkdir(parents=True)
+        (external_apktool / "keep.txt").write_text("keep", encoding="utf-8")
+        external_dynamic = self.root / "external-dynamic"
+        external_dynamic.mkdir(parents=True)
+        (external_dynamic / "events.json").write_text("keep", encoding="utf-8")
+
+        pkg = work_root / "com.sym"
+        pkg.mkdir(parents=True)
+        (pkg / "apktool").symlink_to(external_apktool, target_is_directory=True)
+        (pkg / "dynamic").symlink_to(external_dynamic, target_is_directory=True)
+        (pkg / "jadx").mkdir()
+        (pkg / "jadx" / "A.java").write_text("y" * 16, encoding="utf-8")
+        (pkg / "static.json").write_text("{}", encoding="utf-8")
+
+        self.assertEqual(CL.size_of(pkg), 16)
+        CL.clean_dir(pkg)
+        self.assertTrue((external_apktool / "keep.txt").exists())
+        self.assertTrue((external_dynamic / "events.json").exists())
+        self.assertTrue((pkg / "apktool").is_symlink())
+        self.assertTrue((pkg / "dynamic").is_symlink())
+        self.assertFalse((pkg / "jadx").exists())
+        self.assertTrue((pkg / "static.json").exists())
+
+        scratch_pkg = work_root / "com.scratch"
+        (scratch_pkg / "dynamic").mkdir(parents=True)
+        external_events = self.root / "external-events.json"
+        external_events.write_text("keep", encoding="utf-8")
+        (scratch_pkg / "dynamic" / "events.json").symlink_to(external_events)
+        (scratch_pkg / "dynamic" / "findings.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(CL.size_of(scratch_pkg), 0)
+        CL.clean_dir(scratch_pkg)
+        self.assertTrue(external_events.exists())
+        self.assertTrue((scratch_pkg / "dynamic" / "events.json").is_symlink())
+        self.assertTrue((scratch_pkg / "dynamic" / "findings.json").exists())
+
     def test_version_flag_prints_version_and_exits_zero(self):
         expected = f"secaudit {C.package_version()}"
         for tokens in (["--version"], ["static", "--version"]):

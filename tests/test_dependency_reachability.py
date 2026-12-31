@@ -552,6 +552,51 @@ class TestArchivePackageDiscovery(ReachabilityFixtureBase):
         self.assertNotIn("reachability", f)
         self.assertIn("no classes of", f["reachability_annotation"])
 
+    def test_oversized_nested_classes_jar_reports_truncated(self):
+        import io
+        import zipfile
+
+        nested = io.BytesIO()
+        with zipfile.ZipFile(nested, "w") as jz:
+            jz.writestr("org/apache/vulnlib/VulnApi.class", b"\xca\xfe\xba\xbe")
+        aar_buf = io.BytesIO()
+        with zipfile.ZipFile(aar_buf, "w") as az:
+            az.writestr("classes.jar", nested.getvalue())
+            az.writestr("AndroidManifest.xml", b"<manifest/>")
+        dep = {
+            "fileName": "vulnlib-1.0.aar",
+            "group": "commons-vulnlib",
+            "artifact": "vulnlib",
+            "version": "1.0",
+            "identifiers": ["pkg:maven/commons-vulnlib/vulnlib@1.0"],
+        }
+        finding = vuln_finding(dependency="vulnlib-1.0.aar", version="1.0",
+                               cve="CVE-2021-0002", title="CVE-2021-0002 in vulnlib")
+
+        def _workdir() -> Path:
+            base = self.write_workdir({
+                "com/app/MainActivity.java": EMPTY_APP_SRC,
+                "org/apache/vulnlib/VulnApi.java": "package org.apache.vulnlib;\npublic class VulnApi { }\n",
+            })
+            (base / "jars").mkdir()
+            (base / "jars" / "vulnlib-1.0.aar").write_bytes(aar_buf.getvalue())
+            return base
+
+        # Positive control: a nested classes.jar within the cap resolves the
+        # archive's packages and the scan is not truncated.
+        findings, coverage = self.annotate(_workdir(), [dict(finding)], deps=[dict(dep)])
+        self.assertEqual(findings[0]["reachability"], "not_referenced")
+        self.assertFalse(coverage["code_index"]["truncated"])
+
+        # The same archive with its nested jar over the cap is never
+        # inspected, so the scan must honestly report truncated instead of
+        # presenting the empty package set as a complete result.
+        with mock.patch.object(DR, "MAX_CLASSES_JAR_BYTES", 8):
+            findings, coverage = self.annotate(_workdir(), [dict(finding)], deps=[dict(dep)])
+        self.assertNotIn("reachability", findings[0])
+        self.assertIn("no classes of", findings[0]["reachability_annotation"])
+        self.assertTrue(coverage["code_index"]["truncated"])
+
     def test_corrupt_archive_degrades_to_unknown(self):
         # The group spelling matches no package, so the archive is the only
         # package source - and it is unreadable, which makes the index

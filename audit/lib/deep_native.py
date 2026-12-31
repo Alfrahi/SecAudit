@@ -210,7 +210,15 @@ def flagged_libraries(
             decoded = base / "apktool"
             if decoded.is_dir():
                 for so in sorted(decoded.glob("lib/*/*.so")):
-                    found.append(so.resolve())
+                    if so.is_symlink() or not so.is_file():
+                        continue
+                    try:
+                        resolved = so.resolve()
+                    except (OSError, RuntimeError):
+                        continue
+                    if not resolved.is_relative_to(base):
+                        continue
+                    found.append(resolved)
                     if len(found) >= max_libraries:
                         break
     return sorted(found)[:max_libraries]
@@ -233,14 +241,20 @@ def _resolve_so(base: Path, loc: str) -> Path | None:
         candidates = [Path(cleaned)]
     else:
         candidates = [base / "apktool" / cleaned, base / cleaned]
+    try:
+        base_resolved = base.resolve()
+    except (OSError, RuntimeError):
+        return None
     for cand in candidates:
+        if cand.is_symlink():
+            continue
         try:
             resolved = cand.resolve()
-        except OSError:
+        except (OSError, RuntimeError):
             continue
         if not resolved.is_file() or resolved.suffix != ".so":
             continue
-        if resolved != base and base not in resolved.parents:
+        if not resolved.is_relative_to(base_resolved):
             continue  # escapes the work directory: untrusted input, rejected
         return resolved
     return None
@@ -664,6 +678,32 @@ def capa_bin(cfg: C.Config | dict | None = None) -> str | None:
     return found if (found and os.access(found, os.X_OK)) else None
 
 
+def _read_tool_output_file(out_file: Path, *, tool: str, max_bytes: int) -> str:
+    """Read a tool-written JSON output file, refusing oversized output.
+
+    The file is written by the external analyzer itself, not through the
+    bounded stdout path, so its size must be checked before ``read_text``
+    loads it whole into memory.
+    """
+    if not out_file.is_file():
+        return ""
+    try:
+        out_size = out_file.stat().st_size
+        if out_size > max_bytes:
+            raise DeepNativeStageError(
+                f"{tool} output exceeded {max_bytes} bytes ({out_size})",
+                outcome="error",
+            )
+        return out_file.read_text(encoding="utf-8", errors="replace")
+    except DeepNativeStageError:
+        raise
+    except OSError as exc:
+        raise DeepNativeStageError(
+            f"{tool} output could not be read: {exc}",
+            outcome="error",
+        ) from exc
+
+
 def scan_capa(
     apk: Path | str,
     *,
@@ -723,7 +763,7 @@ def scan_capa(
                 out_file = Path(tmp_dir) / "capa.json"
                 cmd = [binary, "--quiet", "--json", "--output", str(out_file), str(lib)]
                 _run_tool(cmd, cfg=c, timeout=timeout, max_bytes=max_bytes)
-                raw = out_file.read_text(encoding="utf-8", errors="replace") if out_file.is_file() else ""
+                raw = _read_tool_output_file(out_file, tool="capa", max_bytes=max_bytes)
             if not raw.strip():
                 raise ValueError("capa produced no output for this library")
             payload = json.loads(raw)
@@ -998,7 +1038,7 @@ def scan_ghidra(
                     "-deleteProject",
                 ]
                 _run_tool(cmd, cfg=c, timeout=timeout, max_bytes=max_bytes)
-                raw = out_file.read_text(encoding="utf-8", errors="replace") if out_file.is_file() else ""
+                raw = _read_tool_output_file(out_file, tool="ghidra", max_bytes=max_bytes)
             if not raw.strip():
                 raise ValueError("ghidra post-script produced no output for this library")
             payload = json.loads(raw)
