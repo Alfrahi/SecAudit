@@ -514,6 +514,64 @@ class TestCoverageHealth(unittest.TestCase):
         self.assertEqual(zap_rec["status"], "stale_target")
         self.assertEqual(zap_rec["dropped"], 3)
 
+    def test_overlay_refuses_symlinked_and_oversized_snapshots(self):
+        # The persisted snapshot is untrusted input to the overlay: a
+        # symlinked or oversized snapshot earns no merged statuses, while
+        # the fresh file-level read still stands on its own.  The regular
+        # in-workdir snapshot keeps overlaying (positive control above).
+        _write(self.base, "static.json", {"package": self.slug, "findings": [_valid_finding()]})
+        snap = {
+            "schema_version": AH.HEALTH_SCHEMA_VERSION,
+            "artefacts": {
+                "static.json": {
+                    "artefact": "static.json", "status": "rejected",
+                    "reason": "borrowed rejection", "declared": 1,
+                    "accepted": 0, "rejected": 1,
+                },
+            },
+            "integrity_ok": False,
+            "integrity_failures": ["static.json: rejected (borrowed rejection)"],
+        }
+        real_snap = self.base / "elsewhere-health.json"
+        C.write_json(real_snap, snap)
+        (self.base / "artefact_health.json").symlink_to(real_snap)
+        doc = AH.load_health_document(self.base)
+        self.assertEqual(doc["artefacts"]["static.json"]["status"], "ok")
+        self.assertTrue(doc["integrity_ok"])
+        (self.base / "artefact_health.json").unlink()
+        # Oversized: a sparse file past the strict reader's byte cap is
+        # refused before parsing, never read whole into memory.
+        big = self.base / "artefact_health.json"
+        with open(big, "wb") as fh:
+            fh.seek(AH.DEFAULT_MAX_BYTES + 1)
+            fh.write(b"x")
+        doc = AH.load_health_document(self.base)
+        self.assertEqual(doc["artefacts"]["static.json"]["status"], "ok")
+        self.assertTrue(doc["integrity_ok"])
+        big.unlink()
+
+    def test_overlay_ignores_traversal_artefact_names_in_snapshot(self):
+        # Artefact names inside the snapshot are untrusted: a name climbing
+        # out of the work dir must not be statted or merged as this run's
+        # artefact evidence.
+        _write(self.base, "static.json", {"package": self.slug, "findings": [_valid_finding()]})
+        snap = {
+            "schema_version": AH.HEALTH_SCHEMA_VERSION,
+            "artefacts": {
+                "../static.json": {
+                    "artefact": "../static.json", "status": "rejected",
+                    "reason": "escaped rejection", "declared": 1,
+                    "accepted": 0, "rejected": 1,
+                },
+            },
+            "integrity_ok": False,
+            "integrity_failures": [],
+        }
+        C.write_json(self.base / "artefact_health.json", snap)
+        doc = AH.load_health_document(self.base)
+        self.assertEqual(doc["artefacts"]["static.json"]["status"], "ok")
+        self.assertNotIn("../static.json", doc["artefacts"])
+
     def test_traversal_and_absolute_paths_are_refused(self):
         outside_dir = Path(tempfile.mkdtemp())
         try:

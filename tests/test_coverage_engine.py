@@ -1088,6 +1088,92 @@ class TestCoverageProfiles(unittest.TestCase):
             C.record_stage_status(app_dir, "sbom", "error", "export failed", cfg=cfg)
             self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 4)
 
+    @staticmethod
+    def _cdx_doc(sha: str | None) -> dict:
+        doc: dict = {
+            "metadata": {"component": {"name": "com.example.app", "type": "application"}},
+            "components": [],
+        }
+        if sha is not None:
+            doc["metadata"]["component"]["hashes"] = [{"alg": "SHA-256", "content": sha}]
+        return doc
+
+    def test_foreign_sbom_identity_fails_the_profile_gate(self):
+        # A CycloneDX document built from another build's bytes names that
+        # build's digest on its application component; it must not satisfy
+        # a profile requiring the SBOM stage for this target.
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "inventory.json", {
+                "package": "com.example.app", "sha256": "a" * 64})
+            C.write_json(app_dir / "sbom.cdx.json", self._cdx_doc("e" * 64))
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertFalse(outcome["ran"])
+            self.assertEqual(outcome["status"], "error")
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 4)
+
+    def test_matching_sbom_identity_earns_profile_credit(self):
+        # Positive control: the document naming this target's own digest
+        # still satisfies the gate.
+        with tempfile.TemporaryDirectory() as td:
+            apk, app_dir, cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "inventory.json", {
+                "package": "com.example.app", "sha256": "a" * 64})
+            C.write_json(app_dir / "sbom.cdx.json", self._cdx_doc("a" * 64))
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertTrue(outcome["ran"])
+            self.assertEqual(self._gate(apk, cfg, coverage_profile="android_static"), 0)
+
+    def test_legacy_sbom_without_identity_fails_only_on_identity_aware_dir(self):
+        # A document recording no digest is unverifiable: on an
+        # identity-aware work directory it earns no credit, while a legacy
+        # directory (no recorded identity to compare against) keeps the
+        # pre-identity behaviour.
+        with tempfile.TemporaryDirectory() as td:
+            _apk, app_dir, _cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "inventory.json", {
+                "package": "com.example.app", "sha256": "a" * 64,
+                "assessment": {"target": {
+                    "sha256": "a" * 64, "package": "com.example.app"}}})
+            C.write_json(app_dir / "sbom.cdx.json", self._cdx_doc(None))
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertFalse(outcome["ran"])
+            self.assertEqual(outcome["status"], "error")
+        with tempfile.TemporaryDirectory() as td:
+            _apk, app_dir, _cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "inventory.json", {
+                "package": "com.example.app", "sha256": "a" * 64})
+            C.write_json(app_dir / "sbom.cdx.json", self._cdx_doc(None))
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertTrue(outcome["ran"])
+
+    def test_non_dict_and_symlinked_sbom_markers_are_refused(self):
+        # A truthy non-object marker ([1]) previously crashed the outcome
+        # reader with AttributeError; a symlinked marker or artefact borrows
+        # its verdict from outside the work dir.  All three refuse cleanly.
+        with tempfile.TemporaryDirectory() as td:
+            _apk, app_dir, _cfg = self._workdir(Path(td))
+            C.write_json(app_dir / "inventory.json", {
+                "package": "com.example.app", "sha256": "a" * 64})
+            C.write_json(app_dir / "sbom.cdx.json", self._cdx_doc("a" * 64))
+            (app_dir / "sbom.status.json").write_text("[1]", encoding="utf-8")
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertFalse(outcome["ran"])
+            self.assertEqual(outcome["status"], "error")
+            (app_dir / "sbom.status.json").unlink()
+            (app_dir / "sbom.status.json").symlink_to(app_dir / "inventory.json")
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertFalse(outcome["ran"])
+            self.assertEqual(outcome["status"], "error")
+            (app_dir / "sbom.status.json").unlink()
+            real = app_dir / "real-sbom.json"
+            C.write_json(real, self._cdx_doc("a" * 64))
+            (app_dir / "sbom.cdx.json").unlink()
+            (app_dir / "sbom.cdx.json").symlink_to(real)
+            outcome = COV.required_stage_outcomes(app_dir, ["sbom"])["sbom"]
+            self.assertFalse(outcome["ran"])
+            self.assertEqual(outcome["status"], "error")
+
     def test_required_stage_gap_is_disclosed_in_the_summary_notes(self):
         # A required stage the six-stage table does not track has no §1.1 row;
         # its gate-relevant gap must still reach the SUMMARY notes, not only

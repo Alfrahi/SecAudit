@@ -409,11 +409,17 @@ def overlay_loader_health(doc: dict[str, Any], base: Path | str) -> dict[str, An
     """
     base_path = Path(base)
     health_path = base_path / "artefact_health.json"
+    # The persisted snapshot is consumed through the strict artefact reader,
+    # never the permissive one: a symlinked, oversized, or wrong-shaped
+    # snapshot must earn no overlay credit (and an unbounded read of it
+    # would let a planted file exhaust memory before any check ran).
+    snap_health, prev = read_artefact(base_path, "artefact_health.json", list_key=None)
+    if snap_health["status"] in (STATUS_MISSING, STATUS_INVALID, STATUS_UNREADABLE):
+        return doc
     try:
         health_mtime = health_path.stat().st_mtime
     except OSError:
         return doc
-    prev = C.read_json(health_path)
     prev_arts = prev.get("artefacts") if isinstance(prev, dict) else None
     if not isinstance(prev_arts, dict):
         return doc
@@ -428,8 +434,16 @@ def overlay_loader_health(doc: dict[str, Any], base: Path | str) -> dict[str, An
             continue
         if cur.get("status") not in (STATUS_OK, STATUS_VALID_EMPTY):
             continue
+        # The snapshot's artefact names are untrusted text: a name that
+        # climbs out of the work dir (or an absolute path) must never be
+        # statted as if it were one of this run's artefacts.
+        rel_path = Path(str(rel))
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            continue
         try:
-            if (base_path / rel).stat().st_mtime > health_mtime:
+            if (base_path / rel_path).is_symlink():
+                continue
+            if (base_path / rel_path).stat().st_mtime > health_mtime:
                 continue
         except OSError:
             continue

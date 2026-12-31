@@ -165,7 +165,8 @@ def run(apks: list[Path], yes: bool = False, cfg: C.Config | dict | None = None)
                     target_shas.add(C.sha256_file(apk_p))
                 except OSError:
                     pass
-            inv = C.read_json(C.workdir_for(apk_p, cfg=c, update_index=False) / "inventory.json") or {}
+            _raw_inv = C.read_json(C.workdir_for(apk_p, cfg=c, update_index=False) / "inventory.json")
+            inv = _raw_inv if isinstance(_raw_inv, dict) else {}
             if inv.get("sha256"):
                 target_shas.add(str(inv["sha256"]))
     cache_bytes = cache_size_of(wd, sha256s=None if clear_all_cache else target_shas, cfg=c)

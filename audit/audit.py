@@ -1150,8 +1150,9 @@ def _run_sbom_stage(sbom_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int 
         artefacts = [Path(info["cdx"]).name]
         if info.get("spdx"):
             artefacts.append(Path(info["spdx"]).name)
-        inv = C.read_json(info_wd / "inventory.json") or {}
-        apk_sha = (inv.get("sha256") if isinstance(inv, dict) else None) or info.get("apk_sha256") or None
+        _raw_inv = C.read_json(info_wd / "inventory.json")
+        inv = _raw_inv if isinstance(_raw_inv, dict) else {}
+        apk_sha = inv.get("sha256") or info.get("apk_sha256") or None
         PL.record_stage_run(
             info_wd,
             "sbom",
@@ -2534,7 +2535,8 @@ def _main_impl(args) -> int:
                     base = out.parent.parent
             target = None
             if base is not None:
-                inv = C.read_json(base / "inventory.json") or {}
+                _raw_inv = C.read_json(base / "inventory.json")
+                inv = _raw_inv if isinstance(_raw_inv, dict) else {}
                 pkg = str(inv.get("package") or "").strip()
                 if pkg:
                     target = {"package": pkg}

@@ -270,12 +270,21 @@ def stage_status(
     cur_identity: AC.TargetIdentity | None = None
     for stage in STAGES:
         marker = base / f"{stage}.status.json"
-        marker_data = C.read_json(marker) if marker.exists() else None
+        # A symlinked marker is never followed: its recorded status would be
+        # borrowed from wherever the link points, so the stage earns no
+        # credit from it (the artefact itself is strict-read below).
+        marker_symlink = marker.is_symlink()
+        marker_data = (
+            C.read_json(marker) if marker.exists() and not marker_symlink else None
+        )
 
         path = base / STAGE_ARTEFACTS[stage]
-        ran = path.exists()
+        ran = path.exists() and not marker_symlink
         status_val = "ok" if ran else "not_run"
         reason = None
+        if marker_symlink:
+            status_val = "error"
+            reason = "symlinked status marker refused"
 
         if marker_data and isinstance(marker_data, dict):
             m_status = marker_data.get("status")
@@ -760,15 +769,66 @@ def required_stage_outcomes(
                 **({"interrupted": True} if entry.get("interrupted") else {}),
             }
 
+    def _sbom_recorded_sha(data: Any) -> str:
+        """App SHA-256 the CycloneDX document itself records ("" when absent).
+
+        The SBOM writer stamps the audited application's digest on the
+        ``metadata.component`` hashes; anything malformed along that walk
+        (non-object levels, non-list hashes, a non-digest content) records no
+        identity, so the comparison degrades to the legacy verdict instead
+        of trusting a partially-shaped document.
+        """
+        if not isinstance(data, dict):
+            return ""
+        metadata = data.get("metadata")
+        if not isinstance(metadata, dict):
+            return ""
+        component = metadata.get("component")
+        if not isinstance(component, dict):
+            return ""
+        hashes = component.get("hashes")
+        if not isinstance(hashes, list):
+            return ""
+        for entry in hashes:
+            if isinstance(entry, dict) and str(entry.get("alg") or "").strip().upper() == "SHA-256":
+                return AC._sha256_hex(entry.get("content"))
+        return ""
+
     def _marker_state(stage: str, artefact: str) -> dict[str, Any]:
         path = base / artefact
         marker = base / f"{stage}.status.json"
-        marker_data = C.read_json(marker) if marker.exists() else None
+        # A symlinked marker is refused outright: following it would let a
+        # link planted in the work dir borrow another run's recorded status
+        # (or crash the reader on a non-object document).  The artefact
+        # itself gets the same refusal through the strict reader below,
+        # which also walks intermediate directories; the marker is read
+        # permissively, so its final component is checked here.
+        marker_refused = marker.is_symlink()
+        marker_data: Any = None
+        marker_invalid = False
+        if marker_refused:
+            marker_invalid = True
+        elif marker.exists():
+            marker_data = C.read_json(marker)
+            if not isinstance(marker_data, dict):
+                # Present but unreadable or not a JSON object (e.g. a list):
+                # never credit the stage on a marker whose recorded status
+                # cannot be read as the object the writer emits.
+                marker_invalid = True
+                marker_data = None
         m_status = str((marker_data or {}).get("status") or "").strip().lower()
         m_reason = (marker_data or {}).get("reason")
-        ran = path.exists()
+        int_reason = ""
+        ran = path.exists() and not marker_invalid
         status_val = "ok" if ran else "not_run"
         reason = None
+        if marker_invalid:
+            status_val = "error"
+            reason = (
+                "symlinked status marker refused"
+                if marker_refused
+                else "status marker is not a readable JSON object"
+            )
         # Any recorded non-success marker status (error, timeout, unavailable,
         # not_run, denied_network, ...) overrides a missing or older artefact
         # — the same freshness rule the core stage table applies — so the
@@ -800,9 +860,33 @@ def required_stage_outcomes(
                         reason = _clean_reason(
                             f"{existing}; {int_reason}" if existing else int_reason
                         )
-                try:
-                    age = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
-                except OSError:
+                # The CycloneDX document earns SBOM coverage only for the
+                # target it names: a document built from another build's
+                # bytes (or a legacy identity-less document on an
+                # identity-aware work directory) describes a different
+                # assessment, so it must not satisfy the profile gate.
+                if artefact in EXTRA_CORE_STAGE_ARTEFACTS.values():
+                    sbom_cur = AC.current_target(base, cfg=cfg)
+                    if sbom_cur.known:
+                        recorded = _sbom_recorded_sha(data)
+                        doc_target = {"sha256": recorded} if recorded else None
+                        verdict, vreason = AC.compare_target(doc_target, sbom_cur)
+                        if AC.quarantine_verdict(
+                            verdict,
+                            identity_recorded=sbom_cur.identity_recorded,
+                            cfg=cfg,
+                        ):
+                            ran = False
+                            status_val = "error"
+                            reason = _clean_reason(
+                                vreason or f"SBOM artefact is {verdict} for this target"
+                            )
+                if ran:
+                    try:
+                        age = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
+                    except OSError:
+                        age = None
+                else:
                     age = None
                 stale = age is not None and age > stale_after_days
         else:

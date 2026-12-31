@@ -1735,6 +1735,24 @@ class TestDynamicZapCaptureIsolation(unittest.TestCase):
         self.assertEqual(status["zap"]["status"], "partial")
         self.assertIn("incomplete/truncated", str(status["zap"]["reason"]))
 
+    def test_non_dict_inventory_json_does_not_crash_the_run(self):
+        # A hand-edited or corrupted inventory holding a JSON list instead
+        # of an object must degrade to "no inventory" (package resolved
+        # from elsewhere), never crash the driver with AttributeError.
+        import contextlib
+
+        from tests.test_zap import _FakeZapDaemon
+
+        base = self.p / "work" / "com.alpha.app"
+        (base / "inventory.json").write_text("[1]", encoding="utf-8")
+        calls = {"loads": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._enter(calls, _FakeZapDaemon()):
+                stack.enter_context(p_)
+            rc = D.run([self.apks["com.alpha.app"]], duration=0, via_proxy=True,
+                       cfg=self.cfg)
+        self.assertEqual(rc, 0)
+
 
 class TestHookRuntimeStates(unittest.TestCase):
     """The event-derived hook-install/fire states shared by both drivers."""
