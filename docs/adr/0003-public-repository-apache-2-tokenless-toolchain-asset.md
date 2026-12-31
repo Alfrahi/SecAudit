@@ -36,7 +36,9 @@ is managed.
 Detailed legal-exposure analysis is deliberately not reproduced here: the
 bundled add-on and catalogue-extract inventories are itemised in `NOTICE` and
 README §Licensing, and a dedicated counsel review of those inventories remains
-open follow-up (tracked in [docs/SECURITY-POSTURE.md](../SECURITY-POSTURE.md)).
+open follow-up (the open questions are recorded in
+[docs/legal/zap-addons-inventory.md](../legal/zap-addons-inventory.md),
+"Questions for counsel").
 
 ## Consequences
 

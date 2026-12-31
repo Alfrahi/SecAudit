@@ -20,7 +20,7 @@ for the full contract and RUNBOOK §11 for the fixed host):
   iteration counts and manifest digest that produced them. A pending family
   appears with a reason, never a number.
 
-The gate (`scripts/perf_capture.py --check FRESH BASELINE`) enforces the
+The gate (`.venv/bin/python scripts/perf_capture.py --check FRESH BASELINE`) enforces the
 baseline's recorded proposed p95 fraction, any new stage timeout, and the
 `config.json` absolute budgets; a fresh capture whose recorded identity
 differs from the baseline is a re-capture request (exit 2), never a false

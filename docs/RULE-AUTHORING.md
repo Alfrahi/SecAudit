@@ -18,7 +18,7 @@ Code-pattern rules are split by category into domain modules under
 | `audit/lib/rules/webview_ipc.py` | `WEBVIEW_IPC_RULES` | WebView and IPC/component communication |
 | `audit/lib/rules/privacy_platform.py` | `PRIVACY_PLATFORM_RULES` | Privacy, logging, platform hardening, authentication, code quality, resilience |
 | `audit/lib/rules/secrets_rules.py` | `SECRETS_RULES` | Hardcoded-secret detection; also `SECRET_PUBLIC_PATTERNS` and `REDACT_RULES` |
-| `audit/lib/rules/native.py` | `NATIVE_RULES` | Strings in bundled native libraries (`lib/<abi>/*.so`) |
+| `audit/lib/rules/native.py` | `NATIVE_RULES` | Strings (regex rules) and ELF hardening checks (`kind`-based, no regex) in bundled native libraries (`lib/<abi>/*.so`) |
 | `audit/lib/rules/smali.py` | `SMALI_RULES` | Smali fallback when jadx yields no sources; reuses canonical ids |
 | `audit/lib/rules/metadata.py` | — | `RULE_META`, `POSITIVE`, `SKIP_PACKAGES`, permission hints, path classification |
 
@@ -57,7 +57,11 @@ list. Fields: `id`, `title`, `severity`, `masvs`, `cwe`, `glob`,
 `confidence`, `regex`, `note`. Optional: `min_target_sdk=N` (the rule only
 describes a defect on newer platforms; `scan_code` gates it against the
 decoded manifest's `targetSdkVersion`, and an unknown SDK means the rule
-applies) and `impact` (used when present instead of falling back to `note`).
+applies), `impact` (used when present instead of falling back to `note`),
+and `"taint": true` (opts the rule into the bounded taint engine in
+`static_flows.py`, which attaches `is_tainted`/`taint_path` evidence —
+additive only, never a suppression or a confidence promotion; no shipped
+rule opts in).
 
 Conventions the tables follow:
 
@@ -120,9 +124,11 @@ A new rule in none of the three fails the accounting test.
 Add the id to `TestRuleCorpus.CORPUS` in
 `tests/test_rule_corpus_samples.py` with at least one positive sample (must
 match) and one negative sample (must stay silent). The corpus check is strict
-at 100% for new rules: `./scripts/check_rule_corpus.py --strict` fails on any
-rule without samples, and native/smali/manifest surfaces must stay at 100%
-with no exemptions. Negative samples should cover the near-miss shapes that
+at 100% for new rules: `./scripts/check_rule_corpus.py --strict` enforces the
+burn-down ceiling in `tests/corpus_burndown.json` (currently zero
+grandfathered rules at 100% coverage, so any uncovered rule fails; the
+absolute no-exemptions mode is `--no-burndown`), and native/smali/manifest
+surfaces must stay at 100% with no exemptions. Negative samples should cover the near-miss shapes that
 look similar but are safe — that is where false positives come from.
 
 ### 2.7 Secret-bearing and positive rules
@@ -184,14 +190,18 @@ Manifest/resource rules are pure data in `audit/lib/rules_manifest.py`
 4. Add positive and negative samples to `TestManifestRuleCorpus.CORPUS` in
    `tests/test_rule_corpus.py`.
 
-Two deliberate exceptions to "emit from `manifest_findings()`":
+Deliberate exceptions to "emit from `manifest_findings()`" — these findings
+are emitted from `static.analyse_apk()` instead (their payloads/decisions
+still live in `static_manifest.py`):
 
-- The `<paths>` FileProvider payload lives in `_paths_findings()` in
-  `audit/lib/static_manifest.py` and is emitted from `analyse_apk`, not from
-  `manifest_findings()`.
-- `MANIFEST-FRAMEWORK` is emitted by `static.analyse_apk()` from the
-  framework fingerprint. It is a coverage statement, not a control — keep it
-  out of the positive controls.
+- `MANIFEST-FILEPROVIDER-PATHS` via `_paths_finding()` (the `<paths>`
+  FileProvider payload is collected by `_paths_findings()`).
+- `MANIFEST-FRAMEWORK` via `_framework_finding()` from the framework
+  fingerprint. It is a coverage statement, not a control — keep it out of
+  the positive controls.
+- `MANIFEST-BACKUP-RULES` via `_backup_rules_finding()`.
+- `MANIFEST-V1-ONLY-SIGNING` and `MANIFEST-SIGNING-MODERN` via
+  `_signing_scheme_finding()` from the inventory signing record.
 
 ## 4. Confidence and severity policy
 
@@ -285,8 +295,10 @@ render:
 - Update the precision labels under `tests/precision/` if fixture behaviour
   changes, and re-run `./scripts/precision_harness.py --strict
   --min-rule-coverage 1.0 --check-baseline`.
-- Regenerate golden reports with `./scripts/regen_golden_reports.py` (read
-  its `--help` first; `--check` verifies without writing) and review the
+- Regenerate golden reports with
+  `./scripts/regen_golden_reports.py --regen-golden` (a mode flag is
+  required; read its `--help` first — `--check` verifies without writing)
+  and review the
   regenerated diff line by line — every changed line must be explained by
   the new rule.
 - Run the fixture smoke tests:

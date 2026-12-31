@@ -8,9 +8,72 @@ not follow the convention ("Add …", "Fix …", "Split …", `static:`,
 group; every bullet keeps its short commit hash, so `git show <hash>` gives
 the complete change.
 
+## Unreleased
+
+Post-v2026.12.1 work on `main` (77 commits after the version-unification
+commit `ac9be22`), grouped by prefix.
+
+### Features
+
+- Manual verification workflow: `verify` CLI records operator decisions in
+  a `verification-v1` sidecar merged at report load (21f4d63).
+- `suppress` CLI subcommand with add/remove/list/validate baseline CRUD
+  helpers (9423983).
+- Opt-in compliance-framework overlays (PCI DSS, GDPR, SOC 2) with iOS rule
+  mappings (bcf2b6b, 59572d7), heuristic CVSS v3.1 scoring (7fcfb33), the
+  OWASP Mobile Top 10 (2024) overlay, and their wiring into the Markdown,
+  HTML, JSON and SARIF renderers (84738e5).
+- Context-aware rule suppression for test sources, placeholder literals and
+  allowlisted public keys (6a4bb67); opt-in intra-procedural taint analysis
+  with same-class summaries (a9a6324, c1e319c).
+- Cross-run incremental static analysis skipping (b93bdb3); configurable APK
+  size cap (35b79ff); non-destructive `setup` command for dynamic analysis
+  (3d2773a); SVG summary charts and badges (02730b4); Markdown navigation
+  and inline compare summary (59bcfe4); AI citation-validation hardening
+  (af76873).
+
+### Fixes
+
+- Report/exporter and CLI hardening; refuted findings dropped from scored
+  populations (ccf3603); cross-format report parity — SARIF completeness,
+  arbitration metadata, refuted populations, coverage gating, facade
+  exports (827195e, ba13dd1, 3bb0d75).
+- iOS binary-plist and export-trie bounds (f91d47e); bounded Frida lifecycle
+  watchdog (7942667).
+- Coverage/SBOM identity verification and malformed-marker refusal
+  (4878c2b); dynamic-coverage metrics extracted to a leaf module (9ed3493);
+  malformed-arbitration guard (582c690).
+- Work-directory artifact safety: symlinked artifact paths refused and
+  analyzer output bounded (2ef3ef1); `open_nofollow_regular` primitives
+  (5f1a821); plugin child environments stripped of credential variables
+  (b853d0f); linear-time analyzer parsing (11ad409); bootstrap download
+  redirect/tar hardening (08ed9d0).
+- Frida hook hardening (68ede3a) and frida-setup ABI/redirect/IO bounds
+  (47737f0); strict `config_bool` fail-closed toggles (a8b756b).
+- Detection accuracy: bounded rule regexes and tightened crypto/cleartext,
+  WebView/IPC/logging/native boundaries (e75f5af, 991874b, e112e36),
+  secret-rule backtracking removed (a89999d), smali `min_target_sdk`
+  enforcement and fallback parity (53af80f); cache digests completed
+  (76a6718, f7cc687); redaction grammar hardening (accaa29, 1c56d84);
+  ZAP stage status, truncation disclosure and export completeness
+  (0a5625b, 376986c); pipeline artefact/proxy/pipe hygiene (173f636).
+
+### CI, tests, docs, refactor
+
+- Differential CI job proving comparison-tool integrity and render
+  reproducibility (92c5938); loopback stub-server MobSF/ZAP client tests
+  (664282f); occurrence-corpus expansion with count guards (a559105);
+  strict typing extended to renderers and the load path (c05f309).
+- Governance documentation (0726089); rule-authoring guide rewritten for
+  the domain-module layout (961edf0); README contract alignment for
+  compare exit codes and diff coverage (e1090c8).
+
+---
+
 ## [v2026.12.1] — 2026-12-27
 
-The second tagged release. The toolkit version is now unified under a
+The second release version bump (the `v2026.12.1` tag itself is pending —
+only `v2026.12.0` is tagged). The toolkit version is now unified under a
 single source of truth: `TOOLKIT_VERSION` in `audit/lib/common/misc.py`
 is the constant every reported version derives from (`--version`, report
 headers and envelopes, SBOM tool stamps, the static analyzer version
@@ -22,6 +85,24 @@ the CalVer release version (`2026.12.1`, the patch increment after
 `v2026.12.0`). A release now bumps the constant and the pyproject
 version together, adds the changelog entry, and tags `v<version>` —
 see the README "Releases" section.
+
+### Release contents (since v2026.12.0)
+
+- Supply-chain automation: monthly Dependabot streams (`pip` +
+  `github-actions`), `CODEOWNERS` (`* @Alfrahi`), `SECURITY.md` (GitHub
+  private vulnerability reporting, toolkit-only scope), and a weekly
+  fail-closed `pip-audit` workflow over the venv pins plus its own
+  digest-pinned scanner (`requirements-pip-audit.txt`), all pinned by
+  `TestSupplyChainMeta` (7f10d53).
+- Fetched toolchain: `tools/` is no longer tracked in git —
+  `scripts/fetch_tools.py` installs the release archive pinned in
+  `audit/toolchain.json` (version, URL, SHA-256; verified before extraction,
+  fail-closed), CI's `test`/`coverage`/`smoke` jobs fetch it automatically,
+  and `TestToolchainFetch` pins the manifest shape, the script's guarantees
+  and the wiring (7cbe571).
+- Git history rewritten to remove `tools/` from every commit (pack
+  354.03 MiB → 11.03 MiB); the short-hash references in this changelog
+  were remapped to the rewritten history (9c206ef).
 
 ### Verification at tag time (core gates, all green)
 
@@ -87,35 +168,12 @@ the first.
 |---|---|---|
 | Fast suite | `.venv/bin/python -m pytest -q` | 1798 passed, 6 skipped, 802 subtests passed |
 | Lint | `ruff check .` | All checks passed |
-| Types | `.venv/bin/python -m mypy` | no issues found in 3 source files |
+| Types | `.venv/bin/python -m mypy` | no issues found in 7 source files |
 | Config drift | `.venv/bin/python scripts/check_config_defaults.py` | OK — 220 keys compared, 3 documented divergences exempt |
 | Rule corpus | `.venv/bin/python scripts/check_rule_corpus.py` | OK — code 109/109, native 18/18, smali 53/53, manifest 35/35 |
 | Golden reports | `.venv/bin/python scripts/regen_golden_reports.py --check` | OK — all 16 golden reports match |
 
 ---
-
-## Unreleased (post-tag, 2026-12-15)
-
-### Features
-
-- Supply-chain automation: monthly Dependabot streams (`pip` +
-  `github-actions`), `CODEOWNERS` (`* @Alfrahi`), `SECURITY.md` (GitHub
-  private vulnerability reporting, toolkit-only scope), and a weekly
-  fail-closed `pip-audit` workflow over the venv pins plus its own
-  digest-pinned scanner (`requirements-pip-audit.txt`), all pinned by
-  `TestSupplyChainMeta` (7f10d53).
-- Fetched toolchain: `tools/` is no longer tracked in git —
-  `scripts/fetch_tools.py` installs the release archive pinned in
-  `audit/toolchain.json` (version, URL, SHA-256; verified before extraction,
-  fail-closed), CI's `test`/`coverage`/`smoke` jobs fetch it automatically,
-  and `TestToolchainFetch` pins the manifest shape, the script's guarantees
-  and the wiring (7cbe571).
-
-### Changed
-
-- Git history rewritten to remove `tools/` from every commit (pack
-  354.03 MiB → 11.03 MiB); the 157 short-hash references in this changelog
-  were remapped to the rewritten history (9c206ef).
 
 ---
 

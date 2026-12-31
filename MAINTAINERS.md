@@ -26,7 +26,8 @@ exposes; security contact runs through the private disclosure channel in
 
 Every pull request is reviewed by the repository owner (`.github/CODEOWNERS`
 routes all paths to `@Alfrahi`). CI is blocking — `ruff check .`, `mypy`,
-the full suite, and the pinned-surface gates run on every push and pull
+the full suite, the coverage job (enforcing the `fail_under` ratchet in
+`pyproject.toml`), and the pinned-surface gates run on every push and pull
 request with no `continue-on-error` step — and a red gate is fixed in code,
 never silenced. Contribution workflow details (gates, commit convention,
 suite-count discipline) are in [CONTRIBUTING.md](CONTRIBUTING.md).

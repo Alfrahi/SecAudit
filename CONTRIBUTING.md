@@ -18,6 +18,7 @@ python3 scripts/fetch_tools.py                         # install tools/ (pinned,
 cp .env.example .env                                   # $EDITOR .env — service keys, NVD key
 ./sec-audit preflight                                  # verify the environment
 ./sec-audit start mobsf                                # create/start the MobSF container
+./sec-audit start zap                                  # start the passive ZAP daemon (loopback)
 ```
 
 Rules of the road:
@@ -44,6 +45,8 @@ pinned-surface checks your change touches:
 
 ```bash
 .venv/bin/python -m pytest -q        # full fast suite (no device, no network)
+.venv/bin/python -m coverage run -m pytest -q && .venv/bin/python -m coverage report
+                                       # suite coverage; CI enforces the fail_under ratchet in pyproject.toml
 .venv/bin/python -m ruff check .     # lint (blocking in CI)
 .venv/bin/python -m mypy             # type check over the correctness core
 ```

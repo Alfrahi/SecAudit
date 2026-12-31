@@ -17,10 +17,13 @@ Suggested reading order: this file → `audit/README.md` (skim the Contents) →
 SecAudit is a defensive, client-side security analysis toolkit for Android
 (`.apk`/`.aab`) and iOS (`.ipa`) apps, built on OWASP MASVS v2 / MASTG. One
 pipeline serves both platforms: `inventory → static → apkid → sca → sbom →
-(optional plugins) → mobsf → report`, with an opt-in Frida `dynamic` stage and
-a passive-only ZAP proxy. Everything runs locally — no app data, extracted
-source, or scan artefact is ever sent to a third party, and every service
-binds loopback only. The honesty architecture (ADR-0004) governs what the
+osv_scanner → (optional plugins) → mobsf → dynamic → report`, where the
+Frida `dynamic` stage is opt-in (`all --with-dynamic`) and a passive-only
+ZAP proxy can front it. Everything runs locally by default — no app data,
+extracted source, or scan artefact is sent to a third party, and the
+services the toolkit itself spawns bind loopback only (the exceptions are
+explicit opt-ins: the remote AI triage endpoint and online OSV queries,
+both off by default). The honesty architecture (ADR-0004) governs what the
 reports are allowed to claim.
 
 ```bash
@@ -34,7 +37,8 @@ reports are allowed to claim.
 Host prerequisites (JDK 21 via `JAVA_HOME`, Android SDK + emulator, Docker,
 optionally `unshare`) are tabulated in RUNBOOK §1; the known-good versions
 recorded on this project's reference host are in RUNBOOK §2. The bring-up
-itself is six commands (README §Quick start, RUNBOOK §5):
+itself is these six commands (compare README §Quick start and RUNBOOK §5,
+which list their own, longer sequences):
 
 ```bash
 python3 -m venv .venv                                  # Python >= 3.11
@@ -124,6 +128,7 @@ fails CI or breaks the project's guarantees.
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke         # stages/rules/fixtures/reporting changed
 .venv/bin/python scripts/check_config_defaults.py               # config keys changed
 .venv/bin/python scripts/check_rule_corpus.py                   # rules changed
+.venv/bin/python scripts/check_rule_regex.py                    # rule regexes changed (CI lint job, blocking)
 .venv/bin/python scripts/regen_golden_reports.py --check        # rendering/scoring changed
 .venv/bin/python -m pytest -q tests/test_lint_config.py         # workflows/docs/pins changed
 ```
@@ -139,7 +144,8 @@ Releases are cut from `main` as CalVer-style tags named `vYYYY.M.P`
 (README §Releases):
 
 1. Gate set green on the tagged commit: the fast suite, `ruff check .`, `mypy`
-   over the correctness core, `scripts/check_config_defaults.py`,
+   over the correctness core, `scripts/check_rule_regex.py`,
+   `scripts/check_config_defaults.py`,
    `scripts/check_rule_corpus.py`, and
    `scripts/regen_golden_reports.py --check`. Record the results in
    `CHANGELOG.md` (grouped by month and conventional prefix) and in the tag
@@ -179,7 +185,7 @@ is documented in RUNBOOK §7 — check `dynamic/findings.json` for
 
 | Cadence | What | Where |
 |---|---|---|
-| Weekly (automatic) | `pip-audit` advisory scan over the pins + the transitive lock; gitleaks full-history scan | `.github/workflows/pip-audit.yml`, `ci.yml` `gitleaks_history` |
+| Weekly (automatic) | `pip-audit` advisory scan over the pins + the transitive lock; gitleaks full-history scan; parser mutation campaign; performance snapshot capture | `.github/workflows/pip-audit.yml`, `ci.yml` `gitleaks_history`, `mutation-campaign.yml`, `perf-snapshot.yml` |
 | Monthly | Process the Dependabot batch (a requirements bump must carry the matching `pyproject.toml` bump) and regenerate `constraints.txt` in the same merge — including the lowest-supported-interpreter resolution check | RUNBOOK, "Monthly dependency review" |
 | After every host/toolchain change | Re-capture the observation (and optionally perf) baselines, then `scripts/observe_snapshot.py --check` | README, differential-regression / observation-snapshot sections |
 | After major bring-up changes | Re-run the fresh-clone drill | RUNBOOK §10 |
@@ -190,7 +196,7 @@ is documented in RUNBOOK §7 — check `dynamic/findings.json` for
 | Question | Answer in |
 |---|---|
 | What does a stage do; what artefacts does it write? | `audit/README.md` §Stage reference |
-| How do I add a detection rule? | `audit/README.md` §Adding a rule; `AGENTS.md` §Adding or changing a detection rule |
+| How do I add a detection rule? | [docs/RULE-AUTHORING.md](RULE-AUTHORING.md) (full workflow); `audit/README.md` §Adding a rule; `AGENTS.md` §Adding or changing a detection rule |
 | Why is `tools/` fetched, and how do I upgrade it? | [ADR-0001](adr/0001-toolchain-distributed-as-a-digest-pinned-release-archive.md); `audit/README.md` §Tools (drift gates + upgrade procedure) |
 | Why are analyzers subprocess-isolated; what enforces the local-only posture? | [ADR-0002](adr/0002-local-only-posture-and-subprocess-plugin-boundary.md); `audit/README.md` (plugin sections) |
 | What can the reports claim, and why? | [ADR-0004](adr/0004-honesty-architecture-arbitration-coverage-scoring-bounds.md); `audit/README.md` §Confidence & honesty policy |

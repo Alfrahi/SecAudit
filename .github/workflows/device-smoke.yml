@@ -1,5 +1,5 @@
 # Nightly dynamic-analysis device smoke (P13 Stage 2; design record in
-# RUNBOOK.md §9.3).
+# RUNBOOK.md §9, "What the nightly workflow runs").
 #
 # Runs ONLY on the self-hosted, emulator-labelled runner documented in
 # RUNBOOK.md §9: the workspace must be pre-provisioned (tools/, .venv, .env,
@@ -42,7 +42,8 @@ concurrency:
 
 jobs:
   device-smoke:
-    # The emulator host registered per RUNBOOK.md §9.2 (KVM, AVDs per §3, and
+    # The emulator host registered per RUNBOOK.md §9 "Runner registration
+    # and the persistent workspace" (KVM, AVDs per §3, and
     # a booted emulator - headless boots need `-gpu host`, see §4).
     runs-on: [self-hosted, emulator]
     timeout-minutes: 60

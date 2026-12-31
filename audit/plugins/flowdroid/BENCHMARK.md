@@ -9,20 +9,25 @@ double-gated (`analyzers.flowdroid.enabled: true` in config **and**
 - at least 1 new true critical/high finding on the vulnerable fixture
 - under 5 minutes wall-clock per APK
 - under 4 GB peak RSS per APK
-- under 20% false-positive rate on the labelled fixtures (measured as the
-  share of fired rules the precision labels mark expected-silent, per APK)
+- under 20% false-positive rate on the labelled fixtures (the occurrence
+  evaluator's aggregate `fp/(tp+fp)` rate over the labelled corpus, recorded
+  in `gate_results.labelled_false_positives.fp_rate`; null while precision
+  is not estimated)
 
 ## Recorded measurement (2026-11-29, this environment)
 
-`scripts/benchmark_protocol.py --plugin flowdroid` was executed against all
-four labelled fixtures (`apks/sec-fixture-{vuln,clean,v1only,obfuscated}.apk`):
+`.venv/bin/python scripts/benchmark_protocol.py --plugin flowdroid` was
+executed against the fixture APKs (`apks/sec-fixture-{vuln,clean,v1only,obfuscated}.apk`;
+the script defaults to `apks/*.apk`, and no occurrence-label corpus ships
+for this plugin, so a run without a label document records
+`evaluation_error`):
 
 - every run returned the honest plugin-contract status `unavailable` with
   reason `flowdroid binary/jar not found` — the FlowDroid executable is not
   installed in this environment, so no taint run could be measured
 - duration ~0.1 s/APK (launch failure only), peak RSS ~29 MB (interpreter only)
 - no findings were emitted, so the false-discovery gate is unmeasured (the
-  harness records `fp_under: null` rather than assuming a pass)
+  harness records a null `fp_rate` rather than assuming a pass)
 
 ## Verdict
 

@@ -9,8 +9,11 @@ promises no response times and no service levels.
 SecAudit is a defensive, local-only security analysis toolkit for Android
 (`.apk`/`.aab`) and iOS (`.ipa`) apps, built on OWASP MASVS v2 / MASTG: it
 analyses the app bundles the operator supplies and renders the results as
-reports. Everything runs on the operator's own machine — no app data,
-extracted source, or scan artefact is ever sent to a third party.
+reports. Everything runs on the operator's own machine — by default no app
+data, extracted source, or scan artefact is ever sent to a third party (the
+only exceptions are explicit opt-ins: the remote AI triage endpoint behind
+`plugins.ai.allow_remote` + `SECAUDIT_AI_REMOTE=1`, and online OSV queries
+behind `sca.osv.enabled`, both off by default).
 
 What it is not:
 

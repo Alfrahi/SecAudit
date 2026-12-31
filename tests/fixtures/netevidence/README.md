@@ -13,5 +13,6 @@ test suite itself.
 | `server-expired.pem` / `.key` | CA-signed cert that expired 2024-02-01 |
 | `server-selfsigned.pem` / `.key` | self-signed `localhost` cert (untrusted chain) |
 
-Regenerate with `openssl` if a client rejects the small RSA keys; keep every
+Regenerate with `openssl` if a client rejects the RSA keys (all five keys
+are 2048-bit); keep every
 file synthetic and never commit production material here.

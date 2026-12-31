@@ -11,6 +11,7 @@ Each seed is a JSON document:
 
 | key | meaning |
 | --- | --- |
+| `schema_version` | seed document schema version (required by the replay test) |
 | `id` | stable slug, must equal the filename stem |
 | `family` / `target` | the parser surface (registry name) the input attacks |
 | `invariant` | which invariant was violated when first observed |
@@ -23,12 +24,14 @@ Each seed is a JSON document:
 
 ## How a seed is added
 
-1. Run a campaign: `python scripts/mutate_artifacts.py --mutations N --minimize-violations`.
+1. Run a campaign: `.venv/bin/python scripts/mutate_artifacts.py --mutations N --minimize-violations`.
 2. Fix the underlying parser gap so the input conforms again.
 3. Commit the seed file the run wrote into this directory together with the
    fix.  The replay test then guards the fix permanently.
 
-An empty directory means no violation has survived a fix - the harness
+Five seeds are currently committed (`aab-member-unreadable`,
+`dex-fingerprint-unreadable-entry`, `ipa-member-unreadable`,
+`osv-db-unreadable-archive`, `osv-results-type-confusion`); the harness
 mechanics themselves are exercised in `test_mutation_harness.py` regardless.
 
 All seed content is synthetic data built by `tests/adversarial/seeds.py`;

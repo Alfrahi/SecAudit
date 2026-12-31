@@ -21,7 +21,7 @@ the baseline below when you stand the environment up on a new host.
 
 | Input | Why | Notes |
 |---|---|---|
-| **JDK 21** via `JAVA_HOME` | apktool, dependency-check (java -jar), fixture builds (javac/keytool) | `JAVA_HOME`, **not** PATH `java`, is what the toolkit resolves — see §7 |
+| **JDK 21** via `JAVA_HOME` | apktool, dependency-check (java -jar), fixture builds (javac/keytool) | `JAVA_HOME`, **not** PATH `java`, is what the toolkit resolves — see §8 |
 | **Android SDK** + emulator | `adb`, emulator/AVDs, `aapt`/`apksigner`, fixture builds (`ANDROID_HOME`/`ANDROID_SDK_ROOT`/standard paths) | platform-tools, build-tools, at least one system image |
 | **A display or `-gpu host` for the emulator** | the emulator crashes headless with this toolkit's `-gpu guest` renderer (the emulator's own default mode is `auto`) | headless boots need `-gpu host`; windowed works either way (see §4) |
 | **Docker** | the MobSF container (`./sec-audit start mobsf` creates it from config; no hand-written `docker run`) | loopback-only publication |
@@ -71,10 +71,10 @@ by default — an honest `unavailable`, not a failure).
 | Component | Known-good value on this host |
 |---|---|
 | OS / kernel | Linux 6.12.0-160000.42-default, x86_64 (openSUSE) |
-| Python | 3.13.16 (system and `.venv`; CI runs 3.13 — anything ≥ 3.11 works) |
-| JDK | `JAVA_HOME=/usr/lib64/jvm/java-21-openjdk-21` → OpenJDK **21.0.13.1** (see the PATH caveat in §7) |
+| Python | 3.13.16 (system and `.venv`; CI's test job runs a 3.11/3.12/3.13 matrix, the other jobs stay on 3.13 — anything ≥ 3.11 works) |
+| JDK | `JAVA_HOME=/usr/lib64/jvm/java-21-openjdk-21` → OpenJDK **21.0.13.1** (see the PATH caveat in §8) |
 | Android SDK | `ANDROID_HOME` (= `ANDROID_SDK_ROOT`); `sdkmanager` **19.0**; platforms **android-34/35/36**; build-tools **28.0.3 / 34.0.0 / 35.0.0 / 36.0.0** (`aapt`/`apksigner` resolve from 36.0.0); platform-tools **37.0.0** |
-| adb | SDK platform-tools adb 1.0.41/37.0.0; preflight resolved `/usr/bin/adb` (distro package, 1.0.41/35.0.2) — either works (§7) |
+| adb | SDK platform-tools adb 1.0.41/37.0.0; preflight resolved `/usr/bin/adb` (distro package, 1.0.41/35.0.2) — either works (§8) |
 | System images | `system-images/android-35/google_apis/x86_64` and `.../google_apis_playstore/x86_64` (Android 15, API 35) |
 | Emulator | **36.4.9.0** (build_id 14788078) |
 | Docker | **29.7.2-ce** |
@@ -233,7 +233,7 @@ python3 -m venv .venv                                  # Python >= 3.11
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
 python3 scripts/fetch_tools.py                         # install tools/ (pinned, digest-verified)
 cp .env.example .env                                   # $EDITOR .env — see below
-./sec-audit preflight                                  # must match §2 shape: 18/18 PASS
+./sec-audit preflight                                  # fresh-clone shape is 14/18 PASS (§10); MobSF/ZAP/adb pass only after §6
 ```
 
 `-c constraints.txt` resolves the transitive dependency closure to the locked
@@ -265,9 +265,10 @@ Always drive everything through the `./sec-audit` wrapper (it is
 * `SECAUDIT_FRIDA_SHA256` — optional pin for the frida-server download.
 
 Optional analyzer CLIs (`apkid`, `semgrep`, …) resolve from
-`.venv-analyzers/` (bootstrap: `./scripts/setup_analyzers.sh`) or the
-`secaudit-analyzers:latest` container (`Dockerfile.analyzers`); anything absent
-reports an honest `unavailable` and stays disabled by default. See README
+`.venv-analyzers/` (bootstrap: `./scripts/setup_analyzers.sh`), the host
+`PATH` for system binaries, or the `secaudit-analyzers:latest` container
+(`Dockerfile.analyzers`); anything absent reports an honest `unavailable`
+and stays disabled by default. See README
 [Tools](audit/README.md#tools).
 
 ## 6. Services, the fixture run, teardown
@@ -326,12 +327,12 @@ Expected on this baseline (recorded 2026-12-15, exit **0**):
 * `clean` never touches `reports/`, `.frida/` or `.mobsf/`, and `dynamic/`
   results survive it — see README §Disk usage.
 
-## 7. Verification on this machine (2026-12-15)
+## 7. Verification on this machine (2026-12-15; resolution 2026-12-17)
 
 | Check | Command | Result |
 |---|---|---|
-| Fast suite | `.venv/bin/python -m pytest -q` | **1798 passed, 6 skipped, 802 subtests passed** (174.6 s) — matches the documented counts |
-| Fixture smoke (CI cannot run the tool-backed ones live) | `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke` | **5 passed, 1 skipped** (the device test, deselected without the flag), 0.99 s on a warm `work/.cache/`; minutes when cold |
+| Fast suite | `.venv/bin/python -m pytest -q` | **1798 passed, 6 skipped, 802 subtests passed** (174.6 s) — the counts documented at that date; the current documented count is 3829 passed, 9 skipped (3838 collected; see `audit/README.md` → Verification) |
+| Fixture smoke | `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke` | **5 passed, 1 skipped** at that date (the device test, deselected without the flag), 0.99 s on a warm `work/.cache/`; minutes when cold. CI's smoke job now runs the four fixture smokes live; `-k Smoke` also collects the device and unit matches (18 collected) |
 | Device smoke (live dynamic stage) | `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device` | **FAILED — reproducible (×2)**; diagnosed below, no repo regression |
 | Acceptance: green pipeline | `./sec-audit all --apk apks/sec-fixture-vuln.apk` | **exit 0**; stages `ok` (apkid, inventory, mobsf, report, sbom, static), `sca` `partial` (§6), `dynamic` intentionally not run by `all` |
 
@@ -421,17 +422,19 @@ corroborated, all three titled findings). §2/§7's frida pair (17.26.2 /
 |---|---|
 | `java -version` shows a different JDK than preflight reports | PATH `java` (`/usr/bin/java`, OpenJDK 25 here) is not what the toolkit uses — preflight resolves `JAVA_HOME`/`bin/java` (21.0.13.1 here). Export `JAVA_HOME` to a JDK 21 install |
 | Preflight/adb disagree with SDK versions | `/usr/bin/adb` (distro package) may be older than `$ANDROID_HOME/platform-tools/adb`. Harmless — both speak the emulator; pin `PATH` if you care |
-| Device smoke fails with ~5 findings / child-attach timeouts | The WebView-block diagnosis in §7 — a host/image/frida combination issue, not a pipeline bug |
+| Device smoke fails with ~5 findings / child-attach timeouts | Historical (2026-12-15/16): the §7 diagnosis first blamed a host/image/frida combination; the §7 Resolution (2026-12-17) found the cause in-repo and the smoke is green |
 | `sca` recorded `partial` | Expected on DEX-only apps (§6); an `error` would mean no usable report at all — see README §SCA |
 
 ## 9. Self-hosted runner for dynamic CI (spike, recorded 2026-12-16)
 
-A planned nightly dynamic workflow would run on a **self-hosted** runner —
-GitHub hosted runners have no emulator, no KVM and no persistent state. This
-section is a **design record, not a committed workflow**: `.github/workflows/`
-currently carries only `ci.yml` and `pip-audit.yml`. It records what such a
-machine needs beyond §1–§6, and what the spike proved on the host this file
-was recorded on.
+A nightly dynamic workflow runs on a **self-hosted** runner — GitHub hosted
+runners have no emulator, no KVM and no persistent state. The device-smoke
+workflow was committed 2026-12-17 (`.github/workflows/device-smoke.yml`, see
+"Runner registration and the persistent workspace" and "What the nightly
+workflow runs" below); `.github/workflows/` now carries `ci.yml`,
+`device-smoke.yml`, `mutation-campaign.yml`, `perf-snapshot.yml`, and
+`pip-audit.yml`. This section records what such a machine needs beyond
+§1–§6, and what the spike proved on the host this file was recorded on.
 
 ### Host prerequisites (beyond §1–§6)
 
@@ -499,8 +502,9 @@ secret.
 | Device smoke (2026-12-17, post-fix) | same command | **PASSED twice consecutively** (15.1 s / 16.5 s; last run 23 findings / 104 hook events) — the §7 Resolution fixes landed |
 | Bounded dynamic run (2026-12-17, post-fix) | same command | **exit 0**; 23 dynamic findings / 104 hook events, report rendered, dedupe 79 → 68 |
 
-**Blocker recorded honestly:** the pipeline-with-dynamic is green on this
-host, but the *device smoke* is red for the §7 WebView/frida reason, so the
+**Blocker recorded honestly (2026-12-16, superseded by the note below):** the
+pipeline-with-dynamic is green on this host, but the *device smoke* is red
+for the §7 WebView/frida reason, so the
 workflow as specified would be born red on every scheduled run — and
 `continue-on-error` is banned repo-wide. The §7 re-baseline (one variable at
 a time: newer system image, newer frida-server, or a physical device) must
@@ -510,7 +514,7 @@ only after that.
 
 **Resolved 2026-12-17:** the smoke redness was in-repo (§7 Resolution), not
 environmental — the device smoke is green, so Stage 2 (the workflow committed
-in §9.3) is unblocked. The §7 "newer frida-server" variable is
+in "What the nightly workflow runs" below) is unblocked. The §7 "newer frida-server" variable is
 answered: frida-server 17.32.0 cannot compile the java bridge (see §7
 Resolution); the known-good pair remains 17.26.2/17.26.2.
 
@@ -632,7 +636,7 @@ The family performance gate (`.github/workflows/perf-snapshot.yml`) needs the
 same kind of pre-provisioned self-hosted runner as the dynamic workflow (§9),
 but with the label **`perf`** instead of `emulator` — a fixed machine whose
 identity is what makes the committed baselines comparable. Register it exactly
-as in §9.2 (repo-scoped, `workflow_dispatch` + scheduled triggers only, never
+as in §9 "Runner registration and the persistent workspace" (repo-scoped, `workflow_dispatch` + scheduled triggers only, never
 `pull_request`), with `runs-on: [self-hosted, perf]` instead of the emulator
 label, and keep the §5 workspace bring-up on it. It needs **no emulator and no
 GitHub secrets**; the MobSF container (§6) must be up because the measured
@@ -640,19 +644,24 @@ pipeline includes the `mobsf` stage.
 
 What the job runs, in order (see audit/README.md → "Continuous assessment"):
 
-1. `observe_snapshot.py --perf` — fresh four-fixture perf medians (runs the
+1. checkout of the default branch into the persistent workspace (`clean`
+   disabled, credentials not persisted), then print the host/toolchain
+   identity, then `./sec-audit preflight`;
+2. `observe_snapshot.py --perf` — fresh four-fixture perf medians (runs the
    pipeline itself);
-2. `observe_snapshot.py --check` — gates the artifacts against the committed
+3. `observe_snapshot.py --check` — gates the artifacts against the committed
    snapshot (before the re-align step, which would otherwise make the check
    vacuous);
-3. `observe_snapshot.py` — re-aligns the snapshot for the review artifact;
-4. `perf_capture.py --out work/perf-fresh.json --against
+4. `observe_snapshot.py` — re-aligns the snapshot for the review artifact;
+5. `perf_capture.py --out work/perf-fresh.json --against
    tests/performance/baseline.json` — the family capture (five cold + five
    warm runs per measured app in `tests/performance/manifest.json`) and the
    reviewed-regression gate (p95 beyond the baseline's proposed fraction, any
    new stage timeout, a config-budget violation), which refuses a
    host/toolchain/plan mismatch as a re-capture request (exit 2) instead of
-   comparing across environments.
+   comparing across environments;
+6. upload of the fresh measurement documents as a workflow artifact (red
+   runs too).
 
 Host-relative, by design: after changing the host, toolchain or the measured
 app set, re-capture and commit the new baseline in a reviewed change —

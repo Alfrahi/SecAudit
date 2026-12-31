@@ -17,8 +17,11 @@ trusting that their apps and data stay on the analyst's machine.
 
 - Nothing APK-derived is ever executed on the host; dynamic analysis runs only
   on the configured emulator or an explicitly authorized device.
-- No app data, extracted source, or scan artefact is ever sent to a third
-  party; every service binds loopback only.
+- By default no app data, extracted source, or scan artefact is ever sent
+  to a third party, and every service the toolkit spawns binds loopback
+  only (later explicit opt-ins — the remote AI triage endpoint and online
+  OSV queries — are double-gated / default-off exceptions to the first
+  clause, tracked in `docs/SECURITY-POSTURE.md`).
 - Copyleft analyzers stay external: never imported, never vendored.
 - Network and environment restrictions are enforced at the strongest boundary
   the host allows — and reported honestly where it does not.

@@ -9,13 +9,20 @@ in-repo ELF hardening stage flagged, never every bundled library.
 ## Adoption gates
 
 - under 10 minutes wall-clock per flagged library
+- at least 1 labelled true positive (the protocol's `min_true_tp` floor)
+- under 20% aggregate false-positive rate (`fp/(tp+fp)`) on the labelled
+  fixtures (the protocol's default `max_fp_rate = 0.20` ceiling)
+- under 4 GB peak RSS (the protocol's default `max_peak_rss_mb = 4096`
+  ceiling)
 - mapping layer emits canonical findings at `potential` confidence only
 - analyst-triggered only; zero impact on default runs
 
 ## Recorded measurement (2026-11-30, this environment)
 
-`scripts/benchmark_protocol.py --plugin capa` was executed against all four
-labelled fixtures:
+`.venv/bin/python scripts/benchmark_protocol.py --plugin capa` was executed
+against the fixture APKs (the script defaults to `apks/*.apk`; no
+occurrence-label corpus ships for this plugin, so a run without a label
+document records `evaluation_error`):
 
 - every run returned the honest plugin-contract status `unavailable` with
   reason `capa binary not found` — capa is not installed in this environment,

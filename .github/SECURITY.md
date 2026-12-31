@@ -5,8 +5,10 @@
 SecAudit is a **defensive** app-security audit toolkit: it analyses app
 bundles the operator supplies and never attacks the systems those apps talk
 to. This policy covers vulnerabilities **in SecAudit itself** — the code
-under `audit/` and `scripts/`, the CI workflows under `.github/`, and the
-wiring of the vendored toolchain under `tools/` (apktool, jadx, OWASP
+under `audit/` and `scripts/`, the CI workflows under `.github/`, the root
+`Dockerfile`/`Dockerfile.analyzers`, the dependency-pin surfaces
+(`pyproject.toml`, `requirements*.txt`, `constraints.txt`), and the wiring
+of the vendored toolchain under `tools/` (apktool, jadx, OWASP
 dependency-check, OWASP ZAP) — for example:
 
 * any path by which scan artefacts, APK-derived data, or host credentials

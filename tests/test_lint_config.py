@@ -1210,7 +1210,7 @@ if __name__ == "__main__":
 class TestCiJdkPin(unittest.TestCase):
     """Every CI job that invokes Java tools pins and prints JDK 21.
 
-    The toolkit resolves its Java tools via ``JAVA_HOME`` first (RUNBOOK §7),
+    The toolkit resolves its Java tools via ``JAVA_HOME`` first (RUNBOOK §8),
     so an unpinned runner default silently moves the toolchain every image
     bump: the test job's static canaries and fixture-pipeline tests invoke
     apktool/jadx, the coverage job measures the same suite, and the smoke job

@@ -129,7 +129,7 @@ audit/
                    that were measured)
   schemas/         vendored JSON schemas: cyclonedx-1.5, spdx-2.3 (SBOM
                    validation) + finding-v1, finding-v1.1, baseline-v2,
-                   sarif-2.1.0
+                   analyst-review-v1, sarif-2.1.0
   frida/           Android hooks: _util.js + 01_crypto .. 16_analytics
   frida/ios/       iOS hooks: _util_ios.js + 01_keychain, 02_network_ios,
                    03_ssl_ios, 04_auth_ios, 05_webview_ios, 06_privacy_ios
@@ -156,10 +156,14 @@ tests/             unittest suite (also collected by pytest); golden/ holds the
                    frozen holdout manifest)
 docs/              maintainer docs: ONBOARDING.md (second-maintainer guide),
                    SECURITY-POSTURE.md (living risk register), adr/ (decision records)
-scripts/           helper CLIs (rule corpus check, config-defaults drift check, golden
-                   report regen, precision harness/report, baseline migration, benchmark
-                   protocol for gated plugins, run-to-run comparison for CI differential
-                   regression, fetch_tools.py toolchain install, setup_analyzers.sh)
+scripts/           helper CLIs (rule corpus check, rule-regex safety lint, config-defaults
+                   drift check, dependency-pin parity check, golden report regen,
+                   precision harness/report, baseline migration, benchmark protocol
+                   for gated plugins, run-to-run comparison for CI differential
+                   regression, parser mutation campaign, operational/perf snapshot
+                   capture, wheelhouse build, fetch_tools.py toolchain install,
+                   setup_analyzers.sh)
+Dockerfile        all-in-one container image (toolkit + tools; see RUNBOOK §12)
 Dockerfile.analyzers  reproducible container image pre-installing optional CLI analyzers
 .github/            dependabot.yml (monthly pip + github-actions update streams over
                     the pinned requirements files and the SHA-pinned actions),
@@ -180,10 +184,15 @@ Dockerfile.analyzers  reproducible container image pre-installing optional CLI a
                     scheduled runs)) plus
                     pip-audit.yml (weekly scheduled + manual-dispatch advisory scan
                     over the pins and the constraints.txt transitive lock; never
-                    push-gated) and device-smoke.yml (nightly scheduled +
+                    push-gated), device-smoke.yml (nightly scheduled +
                     manual-dispatch device smoke + bounded dynamic run on the
                     self-hosted emulator runner, RUNBOOK §9; provisions
-                    nothing, reads no secrets, never push-gated)
+                    nothing, reads no secrets, never push-gated),
+                    mutation-campaign.yml (weekly scheduled + manual-dispatch
+                    parser mutation campaign over tests/adversarial/; never
+                    push-gated), and perf-snapshot.yml (scheduled +
+                    manual-dispatch performance capture on the fixed
+                    perf-labelled runner, RUNBOOK §11; never push-gated)
 ```
 
 `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; the
@@ -429,7 +438,9 @@ after goldens are regenerated. Upgrade **one tool at a time**:
 
 Global options (accepted by every sub-command): `--config PATH` (extra
 config file merged over `audit/config.json`), `--work-dir DIR`,
-`--reports-dir DIR`, and `--strict`. Every command also accepts `--help` for
+`--reports-dir DIR`, `--strict`, `--quiet`/`-q`, `--verbose`/`-v`,
+`--log-format {text,json}` (env `SECAUDIT_LOG_FORMAT`), and `--version`.
+Every command also accepts `--help` for
 its own flag list. Machine-local overrides (such as enabling individual
 optional analyzers) belong in a git-ignored overlay file — e.g.
 `config.local.json`, passed as `--config config.local.json` — never in the
@@ -460,7 +471,7 @@ but ignore it. Likewise, the
 container-lifecycle service forms (`mobsf start|stop|status`, `zap start`)
 accept `--work-dir`/`--reports-dir` for uniformity and ignore them — they read
 only the `mobsf`/`zap` config sections; `--config` and `--strict` apply there,
-`zap export` honours the path overrides, and every stage does too. The four
+`zap export` honours the path overrides, and every stage does too. The
 globals may be given before or after the command at any nesting depth.
 
 ### Temporary files (`<repo>/.tmp`)
@@ -485,6 +496,7 @@ session through the same `lib.common.paths` implementation.
 | Command | Purpose |
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
+| `setup {doctor,env,services}` | Non-destructive dynamic prerequisites: JDK 21/SDK/emulator/Docker/Frida/MobSF/ZAP (`doctor`), `.env` and key config (`env`), service reachability (`services`) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
 | `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 181 MASVS rules (Java, native `.so`, smali fallback; plus 38 manifest/resource/graph rules — 219 entries across 165 distinct ids) + component/permission graph + focused component-to-sink flow evidence + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
@@ -492,6 +504,8 @@ session through the same `lib.common.paths` implementation.
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
 | `sbom [--apk X] [--platform P]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (DEX fingerprints on Android; `Frameworks/*.framework/Info.plist`, CocoaPods, SPM on `.ipa`; also run by `all`; skip with `--skip sbom`) |
 | `patch-gadget --apk X --gadget-so SO [--arch {arm64-v8a\|armeabi-v7a\|x86\|x86_64}] [--host H] [--port N] [--on-load wait\|resume] [--no-inject-smali]` | Repackage and re-sign an APK with `libfrida-gadget.so`, config JSON, `INTERNET`/`extractNativeLibs`, and launcher `<clinit>` smali loader (`gadget.py`) for non-rooted `--attach` runs. `--apk` and `--gadget-so` are **required**; `--arch` defaults to `arm64-v8a`, `--host` to `127.0.0.1`, `--port` to `27042`, `--on-load` to `wait` |
+| `verify --apk X --finding-id ID --state {verified,refuted,needs-review} [--exploitability {proven,likely,unknown,not-applicable}] [--reason TEXT] [--by NAME] [--entity TEXT] [--rule-id ID]` | Record a manual verification decision in `work/<slug>/verification.json` (merged at report load when `report.verification_enabled`) |
+| `suppress {add,remove,list,validate} [--file PATH] …` | Manage accepted-risk suppressions in `baseline.json` (`add` requires `--reason`; optional `--rule-id`/`--finding-id`/`--entity`/`--package`/`--by`/`--expires`/`--date`) |
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X] [--platform P]` | MobSF upload/scan/report via REST API (`.apk`/`.aab` and `.ipa`) |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
@@ -502,8 +516,8 @@ session through the same `lib.common.paths` implementation.
 | `completion {bash\|zsh\|fish}` | Print a static shell completion script derived from the live argparse parser tree (every subcommand, option, choice, and nested `mobsf`/`zap` action). Pure parser introspection: no config load, no stage import, no `apks/` discovery. Install with `sec-audit completion bash > /etc/bash_completion.d/sec-audit`, `sec-audit completion zsh > .../_sec_audit` (in `fpath`), or `sec-audit completion fish > ~/.config/fish/completions/sec-audit.fish` |
 | `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--coverage-profile NAME] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--hook PATH] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--export-tracker {defectdojo,jira,github}] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`). `--hook` applies to `--with-dynamic` runs. `--format pdf` is opt-in and needs an installed PDF backend |
 
-`--format` accepts `markdown` (default), `json`, `sarif` or `html`. The opt-in
-`pdf` format re-renders the sanitized HTML report through an installed PDF
+`--format` accepts `markdown` (default), `json`, `sarif`, `html`, or the
+opt-in `pdf`. The `pdf` format re-renders the sanitized HTML report through an installed PDF
 backend (see *Reports*); without one the report is refused with installation
 guidance instead of writing an empty or placeholder file.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
@@ -702,6 +716,7 @@ machine-specific absolute paths.
   "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 },
                  "osv_scanner": { "enabled": false, "binary": "osv-scanner",
                                   "offline_db_dir": "", "max_db_bytes": 2147483648,
+                                  "db_digest_max_bytes": 134217728,
                                   "timeout_sec": 120 },
                  "semgrep": { "enabled": false, "binary": "semgrep",
                               "rules_dir": "audit/plugins/semgrep/rules",
@@ -877,6 +892,8 @@ machine-specific absolute paths.
     "evidence_locations": 15,
     "baseline_v2": true,              // accept baseline.json schema v2
     "history_enabled": false,         // opt-in finding history (never default-on)
+    "explain_score_in_report": true,  // render the score breakdown section in reports
+    "include_comment_only": false,    // include comment-only matches in findings
     "trust_legacy_artefacts": false,  // opt-in: loader accepts identity-less legacy artefacts (input gates stay strict)
     "analyst_review": false,          // opt-in: render work/<slug>/analyst_review.json verdicts (additive, never scored)
     "bundle_max_artefact_bytes": 67108864, // per-artefact evidence-bundle cap (oversized artefacts are skipped and named)
@@ -1025,6 +1042,7 @@ broken — keep that property.
 | Stage | Module | Reads | Writes to `work/<package>/` |
 |---|---|---|---|
 | `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
+| `setup` | `audit.py` (`_run_setup`) | JDK 21, Android SDK, emulator, Docker, Frida, `.env`, service reachability | — (read-only checks) |
 | `inventory` | `inventory.py`, `aab.py` | APK / `.aab` bytes (`bundletool` or pure-Python `base/` + proto manifest), apksigner, aapt badging | `inventory.json`, `aab_extract/` (for `.aab`) |
 | `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_flows.py`, `static_webview.py`, `static_analyse.py`, `aab.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.aab` / `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
@@ -1035,6 +1053,8 @@ broken — keep that property.
 | `patch-gadget` | `gadget.py` | APK + `libfrida-gadget.so` | `gadget/gadget.json` + `<slug>-gadget-signed.apk` |
 | `dynamic` | `dynamic/__init__.py` (facade) + `dynamic/hooks.py`, `dynamic/events.py`, `dynamic/exercise.py`, `dynamic/session.py`, `dynamic/run.py`, `dynamic/common.py`, `ios/events.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py`, `mitmproxy_plugin.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/`, `findings.mitmproxy.json` |
 | `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}` (opt-in `pdf`), `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
+| `verify` | `audit.py` (`_run_verify`) + `report_common.py` | finding id + operator decision | `verification.json` (`verification-v1` sidecar) |
+| `suppress` | `audit.py` (`_run_suppress`) + `report_baseline.py` | `baseline.json` entries | `baseline.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common/` provides config/env loading, paths, subprocess, logging
@@ -1117,9 +1137,9 @@ failed decode cannot prove the APK ships no native code. Error lists name the
 full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
 distinguishable.
 
-Plus 36 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
-resource XML — 216 rule entries in total, 162 distinct rule ids. The OWASP
-catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 242 Android
+Plus 38 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
+resource XML — 219 rule entries in total, 165 distinct rule ids. The OWASP
+catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 247 Android
 rules (static, manifest, SCA, and dynamic) covering 62 / 78 (79.5%) MASWE v1.0.0
 weaknesses and 100 / 100 (100.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
 control coverage).
@@ -2069,7 +2089,7 @@ entitlements, privacy manifest, Mach-O, cross-platform) and 13 are runtime
 
 Scoring, confidence weighting, baseline suppression, cross-engine dedupe and
 `--fail-on` gating are platform-neutral: an `IOS-*` finding scores exactly like
-an Android one. Control coverage rolls up from the 56 iOS taxonomy entries in
+an Android one. Control coverage rolls up from the 57 iOS taxonomy entries in
 `audit/lib/catalog/rule_taxonomy.json` (`ios_rules`) against the 24 active
 `mastg_v2_ios.json` tests, and report §6 states the iOS limits plainly:
 client-side only, bounded Mach-O inspection without full ARM64 decompilation,
@@ -2349,8 +2369,9 @@ an unresolvable iOS event classifier). Both surface as coverage notes
 
 ## Frida hook catalogue
 
-Order comes from `config.json: frida.hooks`, mirrored by the fallback list in
-`dynamic.run()`. Hooks communicate only through `_util.js`'s `__send()`; turning
+Order comes from `config.json: frida.hooks`, mirrored by the `DEFAULT_HOOKS`
+fallback list in `dynamic/hooks.py` (consumed by `dynamic/run.py`). Hooks
+communicate only through `_util.js`'s `__send()`; turning
 events into findings is `dynamic._collect_keys()`.
 
 | Hook | Classes hooked | Events |
@@ -2395,7 +2416,8 @@ length and a keyword hit, tokens become an account/token type. Every
 the deprecated 5-arg form) and both the `int` and the API-33 typed-flag forms
 of `getInstalledPackages`/`getInstalledApplications` are hooked, so a request
 through any of them is still observed. Hook order is `config.json: frida.hooks`,
-with the same list as the fallback in `dynamic.run()` — keep the two in sync.
+with the same list as the `DEFAULT_HOOKS` fallback in `dynamic/hooks.py` —
+keep the two in sync.
 
 The classes are late-loading (see above), so every hook goes through a retrying
 `install(name, attempts, apply)` and reports `hook_unavailable` when a class
@@ -4581,8 +4603,9 @@ Scale is split honestly:
   worker and is reported as a violation, never wedges the host). The
   measured full run (18 targets × 500 = 9,000 subprocess-isolated mutations,
   Python 3.13, Linux) took 1,587 s (~26 min, ≈176 ms per mutation) and found
-  zero violations; that is the scale the weekly scheduled workflow
-  (`.github/workflows/mutation-campaign.yml`) runs. In-process sweeps of the
+  zero violations; the target set has since grown to 19, so the weekly
+  scheduled workflow (`.github/workflows/mutation-campaign.yml`) now runs
+  19 targets × 500 = 9,500 mutations. In-process sweeps of the
   same generator ran 54,000 mutations in ~34 s, which is the cheap way to
   widen the seed sweep locally.
 - The summary JSON reports exactly what ran (mutations, wall clock per
@@ -4647,8 +4670,10 @@ apktool/jadx through `static.analyse_apk()`, so a checkout that has not run
 `tests.test_core_common`) and discovery (`discover -s tests -t .`) are
 supported.
 
-The core-library tests are split by area under `tests/` (each file carries the
-class names it always had, so `-k` selectors and patch targets keep working):
+The core-library tests began as an area split under `tests/` and have since
+grown to 88 `test_*.py` files in total (each file carries the class names it
+always had, so `-k` selectors and patch targets keep working); the original
+area files are:
 `test_core_common` (common facade, config, logging, workdir resolution),
 `test_tooling_cli` (CLI surface and tool resolution), `test_zap`, `test_mobsf`,
 `test_sca_deps`, `test_dynamic_driver`, `test_frida_hooks`,
@@ -4683,14 +4708,14 @@ Both tools are pinned in the `dev` extra and in
 **Continuous integration** (`.github/workflows/ci.yml`) runs seven jobs:
 five on pushes and pull requests targeting `main` — `test` (Frida script syntax via
 `node --check`, the strict rule-corpus check, the config-defaults drift check,
-golden-report verification,
-the live static-to-golden canary, the strict precision harness with step
+the dependency-pin parity check, golden-report verification,
+the live static-to-golden canaries (primary fixture plus all fixtures), the strict precision harness with step
 summary output, then the fast suite above — as a `fail-fast: false` matrix
 over Python 3.11, 3.12 and 3.13, so `requires-python = ">=3.11"` is proven,
 not claimed; a version-specific failure is fixed in code, never excluded
 from the matrix), `lint` (running in parallel with
-`needs: []`: `ruff check .` over the tree and `mypy` over the correctness core,
-both blocking — no step in CI is advisory), `coverage` (suite coverage; the
+`needs: []`: `ruff check .` over the tree, `mypy` over the correctness core,
+and `scripts/check_rule_regex.py` — all blocking, no step in CI is advisory), `coverage` (suite coverage; the
 job's `coverage report` exit code enforces the `fail_under` floor from
 `pyproject.toml` — a ratchet that may move up, never down), `smoke` (the four
 fixture smoke tests), and `differential`
@@ -4800,7 +4825,8 @@ routes every pull request's review to the owner (`* @Alfrahi`).
 Notable invariants it guards: every rule has remediation/verify metadata and an
 impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without
 double-penalising the score; the privacy hooks never emit a secret value; hooks
-are listed in config *and* in `dynamic.run()`'s fallback; `audit/config.json`
+are listed in config *and* in the `DEFAULT_HOOKS` fallback in
+`dynamic/hooks.py`; `audit/config.json`
 and the in-code defaults stay one surface (`scripts/check_config_defaults.py`,
 run in CI, fails the build on either side drifting, on an undocumented value
 difference, or on an exemption that stopped differing); the tree stays

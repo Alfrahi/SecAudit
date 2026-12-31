@@ -1,10 +1,12 @@
 # Plugin benchmark label corpus
 
-Adoption benchmark labels for the gated optional plugins, one directory per
-plugin (`<plugin>/*.json`).  `scripts/benchmark_protocol.py` consumes these as
-the labelled universe for its true-positive and false-positive gates: it never
-passes a measurement without them, so nothing here means every benchmark stays
-honestly rejected until a real, labelled engine run exists.
+Adoption benchmark labels for the gated optional plugins. The intended
+layout is one directory per plugin (`<plugin>/*.json`), but **no label
+documents ship yet** — this directory currently contains only this README.
+`scripts/benchmark_protocol.py` consumes the labels as the labelled universe
+for its true-positive and false-positive gates and fails closed when a
+plugin's directory is missing or empty, so every benchmark stays honestly
+rejected (`evaluation_error`) until a real, labelled engine run exists.
 
 ## Format
 
