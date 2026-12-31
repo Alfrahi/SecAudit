@@ -64,6 +64,13 @@ class TestDocsAccuracy(unittest.TestCase):
         self.assertEqual(
             missing, [], "guide references paths that do not exist")
 
+    def test_fail_on_regression_exit_precedence_is_documented(self):
+        readme = re.sub(r"\s+", " ", (ROOT / "audit" / "README.md").read_text(encoding="utf-8"))
+        agents = re.sub(r"\s+", " ", (ROOT / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertIn("takes precedence over the report's own exit `1`", readme)
+        self.assertIn("exit `3` is decided after the report stage returns", agents)
+        self.assertIn("replaces rc `1`", agents)
+
     def test_every_rules_module_is_mentioned(self):
         text = GUIDE.read_text(encoding="utf-8")
         modules = sorted(

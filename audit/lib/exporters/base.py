@@ -175,6 +175,19 @@ def dedupe_key(f: dict) -> str:
     return f"secaudit:{canonical_rule_id_of(f)}:{finding_id_of(f)}:{location_hash(f)}"
 
 
+#: ``verification_state`` values that mark a finding as refuted and therefore
+#: not a defect.  The canonical states are ``runtime_refuted`` (runtime
+#: evidence showed the allegation does not hold) and ``manually_refuted``
+#: (an analyst recorded a refutation); the arbitration spelling
+#: ``refuted_by_observation`` is kept because raw loader output can still
+#: carry it before ``finding_semantics`` normalises the state.
+_REFUTED_VERIFICATION_STATES = frozenset({
+    "refuted_by_observation",
+    "runtime_refuted",
+    "manually_refuted",
+})
+
+
 def defects_only(findings: Any) -> list[dict]:
     """The export population: the report's primary defects, and nothing else.
 
@@ -183,7 +196,10 @@ def defects_only(findings: Any) -> list[dict]:
     refuted are dropped here — at the boundary, so no caller can leak
     non-defects into an external tracker.  Refutation is honored in both
     representations the pipeline produces: the arbitration record the
-    loader attaches and the derived ``verification_state`` metadata.
+    loader attaches and the derived ``verification_state`` metadata
+    (``runtime_refuted`` / ``manually_refuted``, plus the legacy
+    ``refuted_by_observation`` spelling) — the comparison is
+    case-insensitive so a differently-cased copy cannot slip through.
     Third-party SDK findings are excluded upstream: the report stage feeds
     the §4 primary population.  The result is ordered deterministically
     (worst severity first, then rule id, then finding id) so payload order
@@ -195,7 +211,8 @@ def defects_only(findings: Any) -> list[dict]:
             continue
         if finding.get("suppressed") or _is_positive(finding) or _is_refuted(finding):
             continue
-        if str(finding.get("verification_state") or "") == "refuted_by_observation":
+        state = str(finding.get("verification_state") or "").strip().lower()
+        if state in _REFUTED_VERIFICATION_STATES:
             continue
         kept.append(finding)
     kept.sort(key=lambda item: (

@@ -79,7 +79,12 @@ discrepancy and fix the right doc — don't silently pick one.
   and names the artefact, but a malformed stage artefact can never yield a
   clean exit `0`; `--fail-on-coverage` exit `4` also fails on those integrity
   failures in every gate mode, and `--fail-on` exit `3` still wins when it
-  fires, with the partial-render/integrity facts logged as warnings).
+  fires, with the partial-render/integrity facts logged as warnings.
+  `--fail-on-regression` exit `3` is decided after the report stage returns
+  (in `_run_report_stage`), so it likewise replaces rc `1` (partial render,
+  integrity failure, failed export payload) and rc `4` (coverage gate) when a
+  regression fires; a primary report that could not be rendered skips the
+  compare and keeps rc `1`).
   `report` also exits `1` when an opt-in `--export-tracker` payload could not
   be generated for some app (the failure is logged per target; an earlier
   return — refused/incomplete render, integrity failure, or a `3`/`4` gate —
@@ -120,7 +125,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3826 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 3829 passed,
   9 skipped (~8 min). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
