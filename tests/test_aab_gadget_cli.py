@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -144,6 +145,90 @@ class TestAabIngestionAndRouting(unittest.TestCase):
             with zipfile.ZipFile(bomb_aab, "r") as zf:
                 with self.assertRaises(ValueError):
                     AAB._read_bounded_zip_entry(zf, bad_info, AAB.AAB_MAX_ENTRY_BYTES)
+
+    def test_safe_zip_member_rejects_nul_bytes(self) -> None:
+        self.assertFalse(AAB._safe_zip_member("a\x00b"))
+        self.assertFalse(AAB._safe_zip_member("\x00"))
+        self.assertFalse(AAB._safe_zip_member("base/\x00/evil"))
+        self.assertTrue(AAB._safe_zip_member("base/dex/classes.dex"))
+        self.assertTrue(AAB._safe_zip_member("META-INF/MANIFEST.MF"))
+
+    def test_migrate_aab_extract_refuses_out_of_root_and_symlinked_extract(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = _cfg_for(tmp)
+            work_root = Path(cfg["paths"]["work"])
+            with mock.patch.dict(os.environ):
+                os.environ.pop("SECAUDIT_WORK_DIR", None)
+
+                external_extract = tmp / "external" / "aab_extract"
+                external_extract.mkdir(parents=True)
+                (external_extract / "base-static.apk").write_bytes(b"external-apk")
+                (external_extract / "sentinel.txt").write_text("keep", encoding="utf-8")
+                target_dir = work_root / "com.example.target"
+                meta = {
+                    "apk_path": str(external_extract / "base-static.apk"),
+                    "extract_dir": str(external_extract),
+                    "aab_sha256": "external-sha",
+                    "mode": "pure_python_base",
+                }
+                migrated_apk, migrated_meta = AAB.migrate_aab_extract(meta, target_dir, cfg=cfg)
+                self.assertTrue(external_extract.is_dir())
+                self.assertEqual(
+                    (external_extract / "sentinel.txt").read_text(encoding="utf-8"), "keep")
+                self.assertEqual((external_extract / "base-static.apk").read_bytes(), b"external-apk")
+                self.assertEqual(migrated_apk, target_dir / "aab_extract" / "base-static.apk")
+                self.assertFalse(migrated_apk.exists())
+                self.assertEqual(migrated_meta["extract_dir"], target_dir / "aab_extract")
+                self.assertFalse((target_dir / "aab_extract" / "aab_meta.json").exists())
+
+                victim_extract = tmp / "victim" / "aab_extract"
+                victim_extract.mkdir(parents=True)
+                (victim_extract / "base-static.apk").write_bytes(b"victim-apk")
+                (victim_extract / "sentinel.txt").write_text("keep", encoding="utf-8")
+                link_extract = work_root / "linkslug" / "aab_extract"
+                link_extract.parent.mkdir(parents=True)
+                link_extract.symlink_to(victim_extract, target_is_directory=True)
+                link_target = work_root / "com.example.linktarget"
+                link_meta = {
+                    "apk_path": str(link_extract / "base-static.apk"),
+                    "extract_dir": str(link_extract),
+                    "aab_sha256": "victim-sha",
+                    "mode": "pure_python_base",
+                }
+                AAB.migrate_aab_extract(link_meta, link_target, cfg=cfg)
+                self.assertTrue(link_extract.is_symlink())
+                self.assertEqual(
+                    (victim_extract / "sentinel.txt").read_text(encoding="utf-8"), "keep")
+                self.assertFalse((link_target / "aab_extract" / "sentinel.txt").exists())
+
+    def test_migrate_aab_extract_moves_in_root_extract_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = _cfg_for(tmp)
+            work_root = Path(cfg["paths"]["work"])
+            with mock.patch.dict(os.environ):
+                os.environ.pop("SECAUDIT_WORK_DIR", None)
+                old_extract = work_root / "com.example.old" / "aab_extract"
+                old_extract.mkdir(parents=True)
+                (old_extract / "base-static.apk").write_bytes(b"in-root-apk")
+                C.write_json(old_extract / "aab_meta.json", {"aab_sha256": "in-root-sha"})
+                target_dir = work_root / "com.example.new"
+                meta = {
+                    "apk_path": str(old_extract / "base-static.apk"),
+                    "extract_dir": str(old_extract),
+                    "aab_sha256": "in-root-sha",
+                    "mode": "pure_python_base",
+                }
+                migrated_apk, migrated_meta = AAB.migrate_aab_extract(meta, target_dir, cfg=cfg)
+                self.assertEqual(migrated_apk, target_dir / "aab_extract" / "base-static.apk")
+                self.assertEqual(migrated_apk.read_bytes(), b"in-root-apk")
+                self.assertFalse(old_extract.exists())
+                self.assertEqual(migrated_meta["extract_dir"], target_dir / "aab_extract")
+                written = C.read_json(target_dir / "aab_extract" / "aab_meta.json")
+                self.assertEqual(written["aab_sha256"], "in-root-sha")
+                self.assertEqual(written["extract_dir"],
+                                 str((target_dir / "aab_extract").resolve()))
 
     def test_pure_python_aab_extract_inventory_and_static_package_migration(self) -> None:
         with tempfile.TemporaryDirectory() as td:

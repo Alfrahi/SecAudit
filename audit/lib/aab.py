@@ -50,8 +50,8 @@ def find_bundletool(cfg: C.Config | dict | None = None) -> str | None:
 
 
 def _safe_zip_member(name: str) -> bool:
-    """Reject empty, Windows-backslash, absolute, and ``..`` traversal member names."""
-    if not name or name.startswith("/") or "\\" in name:
+    """Reject empty, NUL-bearing, Windows-backslash, absolute, and ``..`` traversal names."""
+    if not name or "\x00" in name or name.startswith("/") or "\\" in name:
         return False
     parts = Path(name).parts
     return ".." not in parts
@@ -428,7 +428,15 @@ def migrate_aab_extract(
     *,
     cfg: C.Config | dict | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """Relocate ``aab_extract/`` into *target_workdir*, replacing stale caches cleanly."""
+    """Relocate ``aab_extract/`` into *target_workdir*, replacing stale caches cleanly.
+
+    ``extract_dir`` is read from ``aab_meta.json``, which is derived from the
+    target archive, so it is untrusted input: only a non-symlink directory
+    named ``aab_extract`` inside the configured work directory may be moved
+    or deleted. Any other source is refused and the bundle is re-extracted
+    at the target from ``source_aab`` when that file is available, instead
+    of trusting whatever cache already sits at the target.
+    """
     target_dir = Path(target_workdir)
     target_dir.mkdir(parents=True, exist_ok=True)
     new_extract = target_dir / "aab_extract"
@@ -436,29 +444,59 @@ def migrate_aab_extract(
     old_extract_raw = aab_meta.get("extract_dir")
     old_extract = Path(str(old_extract_raw)) if old_extract_raw else new_extract
 
-    if old_extract.is_dir() and old_extract.resolve() != new_extract.resolve():
-        old_parent = old_extract.parent
-        if new_extract.exists():
-            existing_meta = C.read_json(new_extract / "aab_meta.json")
-            existing_apk = new_extract / apk_name
-            same_hash = (
-                isinstance(existing_meta, dict)
-                and existing_meta.get("aab_sha256")
-                and existing_meta.get("aab_sha256") == aab_meta.get("aab_sha256")
-                and existing_apk.is_file()
-            )
-            if same_hash:
-                shutil.rmtree(old_extract, ignore_errors=True)
-            else:
-                shutil.rmtree(new_extract, ignore_errors=True)
-                shutil.move(str(old_extract), str(new_extract))
+    new_is_symlink = new_extract.is_symlink()
+    try:
+        new_resolved = new_extract.resolve()
+    except (OSError, RuntimeError):
+        new_resolved = None
+    try:
+        old_resolved = old_extract.resolve()
+    except (OSError, RuntimeError):
+        old_resolved = None
+    try:
+        work_root = C.work_dir(cfg=cfg).resolve()
+    except (OSError, RuntimeError):
+        work_root = None
+    old_trusted = (
+        old_resolved is not None
+        and work_root is not None
+        and not old_extract.is_symlink()
+        and old_extract.name == "aab_extract"
+        and old_resolved.is_relative_to(work_root)
+    )
+
+    refuse_migration = False
+    if old_extract.is_dir() and old_resolved != new_resolved:
+        if not old_trusted or new_is_symlink:
+            C.warn("refusing to migrate aab_extract from outside the work directory")
+            refuse_migration = True
         else:
-            shutil.move(str(old_extract), str(new_extract))
-        if old_parent.is_dir() and not any(old_parent.iterdir()):
-            shutil.rmtree(old_parent, ignore_errors=True)
+            old_parent = old_extract.parent
+            if new_extract.exists():
+                existing_meta = C.read_json(new_extract / "aab_meta.json")
+                existing_apk = new_extract / apk_name
+                same_hash = (
+                    isinstance(existing_meta, dict)
+                    and existing_meta.get("aab_sha256")
+                    and existing_meta.get("aab_sha256") == aab_meta.get("aab_sha256")
+                    and existing_apk.is_file()
+                    and not existing_apk.is_symlink()
+                )
+                if same_hash:
+                    shutil.rmtree(old_extract, ignore_errors=True)
+                else:
+                    shutil.rmtree(new_extract, ignore_errors=True)
+                    shutil.move(str(old_extract), str(new_extract))
+            else:
+                shutil.move(str(old_extract), str(new_extract))
+            if old_parent.is_dir() and not old_parent.is_symlink() and not any(old_parent.iterdir()):
+                shutil.rmtree(old_parent, ignore_errors=True)
 
     new_apk = new_extract / apk_name
-    if not new_apk.is_file() and aab_meta.get("source_aab"):
+    if new_is_symlink:
+        C.warn("refusing to use a symlinked aab_extract at the migration target")
+        return new_apk, {**aab_meta, "apk_path": new_apk, "extract_dir": new_extract}
+    if (refuse_migration or not new_apk.is_file()) and aab_meta.get("source_aab"):
         src_aab = Path(str(aab_meta["source_aab"]))
         if src_aab.is_file():
             re_meta = extract_aab(src_aab, target_dir, cfg=cfg)
@@ -469,6 +507,21 @@ def migrate_aab_extract(
         "apk_path": new_apk,
         "extract_dir": new_extract,
     }
+    if refuse_migration:
+        # No trusted source was available to re-extract from. Only a
+        # destination cache already recording this bundle's hash may be
+        # kept; otherwise return the relocated paths without persisting a
+        # meta record that vouches for a cache we refused to replace.
+        existing_meta = C.read_json(new_extract / "aab_meta.json") if new_extract.is_dir() else None
+        cache_matches = (
+            isinstance(existing_meta, dict)
+            and bool(existing_meta.get("aab_sha256"))
+            and existing_meta.get("aab_sha256") == aab_meta.get("aab_sha256")
+            and new_apk.is_file()
+            and not new_apk.is_symlink()
+        )
+        if not cache_matches:
+            return new_apk, updated_meta
     if new_extract.is_dir():
         C.write_json(
             new_extract / "aab_meta.json",

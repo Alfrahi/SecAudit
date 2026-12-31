@@ -30,7 +30,7 @@ DYNAMIC_SCRATCH = ("events.json",)
 
 def _dir_size(path: Path) -> int:
     total = 0
-    if not path.is_dir():
+    if path.is_symlink() or not path.is_dir():
         return 0
     for p in path.rglob("*"):
         try:
@@ -52,29 +52,52 @@ def confirm(prompt: str) -> bool:
 
 
 def clean_dir(workdir: Path) -> int:
-    """Delete reclaimable subdirectories of one package directory."""
+    """Delete reclaimable subdirectories of one package directory.
+
+    A symlinked package directory, reclaimable subdirectory, ``dynamic/``
+    directory, or scratch file is skipped rather than followed: the symlink
+    target may live outside the work tree, and deleting through it would
+    remove files this stage does not own.
+    """
+    if workdir.is_symlink():
+        C.warn("skipping symlinked work directory during clean")
+        return 0
     freed = 0
     for name in RECLAIMABLE:
         d = workdir / name
+        if d.is_symlink():
+            C.warn(f"skipping symlinked reclaimable directory {name} during clean")
+            continue
         if d.is_dir():
             freed += _dir_size(d)
             shutil.rmtree(d, ignore_errors=True)
             if d.exists():
                 C.warn(f"could not fully remove {d}")
     # Scratch files only: everything else under dynamic/ is a result.
-    for name in DYNAMIC_SCRATCH:
-        f = workdir / "dynamic" / name
-        if f.is_file():
-            freed += f.stat().st_size
-            f.unlink(missing_ok=True)
+    dynamic_dir = workdir / "dynamic"
+    if not dynamic_dir.is_symlink():
+        for name in DYNAMIC_SCRATCH:
+            f = dynamic_dir / name
+            if f.is_symlink():
+                C.warn(f"skipping symlinked dynamic scratch file {name} during clean")
+                continue
+            if f.is_file():
+                freed += f.stat().st_size
+                f.unlink(missing_ok=True)
     return freed
 
 
 def size_of(workdir: Path) -> int:
-    return (sum(_dir_size(workdir / name) for name in RECLAIMABLE)
-            + sum((workdir / "dynamic" / name).stat().st_size
-                  for name in DYNAMIC_SCRATCH
-                  if (workdir / "dynamic" / name).is_file()))
+    if workdir.is_symlink():
+        return 0
+    dynamic_dir = workdir / "dynamic"
+    scratch = 0
+    if not dynamic_dir.is_symlink():
+        scratch = sum((dynamic_dir / name).stat().st_size
+                      for name in DYNAMIC_SCRATCH
+                      if not (dynamic_dir / name).is_symlink()
+                      and (dynamic_dir / name).is_file())
+    return sum(_dir_size(workdir / name) for name in RECLAIMABLE) + scratch
 
 
 def targets(apks: list[Path], cfg: C.Config | dict | None = None) -> list[Path]:
@@ -82,10 +105,12 @@ def targets(apks: list[Path], cfg: C.Config | dict | None = None) -> list[Path]:
     c = C.as_config(cfg)
     wd = C.work_dir(cfg=c)
     if apks:
-        return [d for d in (C.workdir_for(apk, cfg=c, update_index=False) for apk in apks) if d.is_dir()]
+        return [d for d in (C.workdir_for(apk, cfg=c, update_index=False) for apk in apks)
+                if not d.is_symlink() and d.is_dir()]
     if not wd.exists():
         return []
-    return [d for d in sorted(wd.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+    return [d for d in sorted(wd.iterdir())
+            if not d.is_symlink() and d.is_dir() and not d.name.startswith(".")]
 
 
 def cache_size_of(

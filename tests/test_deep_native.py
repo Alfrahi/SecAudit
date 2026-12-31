@@ -87,6 +87,40 @@ class TestFlaggedLibraries(unittest.TestCase):
                              "location": "/etc/passwd.so"}]}
         self.assertEqual(DN.flagged_libraries(self.base, doc), [])
 
+    def test_symlinked_so_is_excluded_from_fallback_scan(self):
+        with tempfile.TemporaryDirectory() as outside_td:
+            outside = Path(outside_td)
+            external_so = outside / "libexternal.so"
+            external_so.write_bytes(b"\x7fELF")
+            (self.decode / "libplain.so").unlink()
+            (self.decode / "libplain.so").symlink_to(external_so)
+            external_abi = outside / "abi"
+            external_abi.mkdir()
+            (external_abi / "libevil.so").write_bytes(b"\x7fELF")
+            (self.base / "apktool" / "lib" / "abi-link").symlink_to(
+                external_abi, target_is_directory=True)
+            libs = DN.flagged_libraries(self.base, {})
+            self.assertEqual([p.name for p in libs], ["libflagged.so"])
+            self.assertTrue(all(p.is_relative_to(self.base.resolve()) for p in libs))
+
+    def test_symlinked_flagged_so_is_excluded(self):
+        with tempfile.TemporaryDirectory() as outside_td:
+            external_so = Path(outside_td) / "libexternal.so"
+            external_so.write_bytes(b"\x7fELF")
+            (self.decode / "libplain.so").unlink()
+            (self.decode / "libplain.so").symlink_to(external_so)
+            doc = {"findings": [{"rule_id": "NATIVE-JNI-EXPORT",
+                                 "location": "lib/arm64-v8a/libplain.so"}]}
+            self.assertEqual(DN.flagged_libraries(self.base, doc), [])
+
+            internal_target = self.base / "elsewhere" / "libtarget.so"
+            internal_target.parent.mkdir(parents=True)
+            internal_target.write_bytes(b"\x7fELF")
+            (self.decode / "liblink.so").symlink_to(internal_target)
+            doc = {"findings": [{"rule_id": "NATIVE-JNI-EXPORT",
+                                 "location": "lib/arm64-v8a/liblink.so"}]}
+            self.assertEqual(DN.flagged_libraries(self.base, doc), [])
+
     def test_dict_locations_are_used(self):
         doc = {"findings": [{"rule_id": "NATIVE-JNI-EXPORT",
                              "location": "",
@@ -462,6 +496,28 @@ class TestCapaEndToEnd(unittest.TestCase):
             with self.assertRaises(C.StageUnavailable):
                 DN.scan_capa(self.apk, cfg=cfg, workdir=self.work)
 
+    def test_oversized_capa_output_is_refused(self):
+        big_bin = self.root / "big-capa"
+        big_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('--output') + 1]\n"
+            "open(out, 'w').write('x' * 10000)\n",
+            encoding="utf-8",
+        )
+        big_bin.chmod(0o755)
+        cfg = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"capa": {"enabled": True, "analyst_mode": True,
+                                   "binary": str(big_bin), "timeout_sec": 60,
+                                   "max_output_bytes": 1024}},
+        })
+        with mock.patch.dict(os.environ, {DN.EXPERIMENTAL_ENV: "1"}):
+            with self.assertRaises(DN.DeepNativeStageError) as ctx:
+                DN.scan_capa(self.apk, cfg=cfg, workdir=self.work)
+        self.assertIn("exceeded 1024 bytes", str(ctx.exception))
+
     def test_run_plugin_end_to_end(self):
         manifests = PR.discover()
         with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
@@ -597,6 +653,28 @@ class TestGhidraEndToEnd(unittest.TestCase):
         self.assertIn("GHIDRA-JNI-EXPORTS", ids)
         for f in doc["findings"]:
             self.assertEqual(f["confidence"], "potential")
+
+    def test_oversized_ghidra_output_is_refused(self):
+        big_bin = self.root / "big-analyzeHeadless"
+        big_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('SecAuditExports.py') + 1]\n"
+            "open(out, 'w').write('x' * 10000)\n",
+            encoding="utf-8",
+        )
+        big_bin.chmod(0o755)
+        cfg = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"ghidra": {"enabled": True, "analyst_mode": True,
+                                     "binary": str(big_bin), "timeout_sec": 60,
+                                     "max_output_bytes": 1024}},
+        })
+        with mock.patch.dict(os.environ, {DN.EXPERIMENTAL_ENV: "1"}):
+            with self.assertRaises(DN.DeepNativeStageError) as ctx:
+                DN.scan_ghidra(self.apk, cfg=cfg, workdir=self.work)
+        self.assertIn("exceeded 1024 bytes", str(ctx.exception))
 
     def test_child_env_uses_caller_config(self):
         # _run_tool must use the caller's config for the child environment, not
