@@ -7,6 +7,7 @@ import stat
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -1916,3 +1917,24 @@ class TestPackageResolvedIdentity(unittest.TestCase):
             self.assertTrue(cov["reason"].startswith("completed:"))
             self.assertIn("WidgetExt", names)
             self.assertIn("WatchFw", names)
+
+
+class TestStemWithoutVersion(unittest.TestCase):
+    """CVE token stem version stripping stays linear on long stems."""
+
+    def test_stem_without_version_is_linear_and_matches_valid_forms(self):
+        self.assertEqual(SB._stem_without_version("okhttp-4.12.0"), "okhttp")
+        self.assertEqual(SB._stem_without_version("my-lib-1.2.3"), "my-lib")
+        self.assertEqual(SB._stem_without_version("foo-1-2.3"), "foo-1")
+        self.assertEqual(SB.cve_component_tokens({"dependency": "okhttp3-4.12.0.jar"}), (None, "okhttp"))
+        self.assertEqual(SB.cve_component_tokens({"dependency": "my-lib-1.2.3.jar"}), (None, "my-lib"))
+        for stem, expected in (
+            ("a" * 25030 + "-1.2", "a" * 25030),
+            ("a-" + "1" * 25030, "a-" + "1" * 25030),
+            ("a" + "-a" * 12515, "a" + "-a" * 12515),
+        ):
+            t0 = time.perf_counter()
+            result = SB.cve_component_tokens({"dependency": stem + ".jar"})
+            elapsed = time.perf_counter() - t0
+            self.assertEqual(result, (None, expected))
+            self.assertLess(elapsed, 0.050, f"stem scan took {elapsed:.3f}s for {len(stem)} chars")
