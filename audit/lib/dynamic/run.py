@@ -208,7 +208,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 raise
         for orig_apk, apk in resolved_targets:
             base = C.workdir_for(orig_apk, cfg=c)
-            inv = C.read_json(base / "inventory.json") or {}
+            _raw_inv = C.read_json(base / "inventory.json")
+            inv = _raw_inv if isinstance(_raw_inv, dict) else {}
             package = pkg or inv.get("package")
             if not package:
                 # No inventory yet: read the package straight from the APK instead

@@ -1383,6 +1383,42 @@ class TestIosRuntimeLifecycle(unittest.TestCase):
             self.assertTrue(rt["detached"])
             self.assertNotIn("proxy", rt)
 
+    def test_non_dict_inventory_json_does_not_crash_the_ios_run(self) -> None:
+        # A corrupted inventory holding a JSON list instead of an object
+        # must degrade to "no inventory" (bundle id resolved from the .ipa
+        # or its stem), never crash the driver with AttributeError.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = self._cfg(tmp)
+            ipa = self._ipa(tmp, "healthy.ipa")
+            wd = tmp / "work" / "healthy"
+            wd.mkdir(parents=True)
+            (wd / "inventory.json").write_text("[1]", encoding="utf-8")
+
+            class Script:
+                def on(self, event, cb):
+                    pass
+
+                def load(self):
+                    pass
+
+                def detach(self):
+                    pass
+
+            session = mock.MagicMock()
+            session.create_script.return_value = Script()
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 444
+            dev.attach.return_value = session
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"):
+                rc = IOS.run_ios_dynamic([ipa], duration=0, cfg=cfg)
+            self.assertEqual(rc, 0)
+            self.assertTrue((wd / "dynamic" / "findings.json").is_file())
+
     def test_ios_proxy_request_is_warned_and_recorded_not_silently_dropped(self) -> None:
         # There is no iOS passive-proxy implementation yet: the request must
         # produce a visible warning and a requested-but-not-applied runtime

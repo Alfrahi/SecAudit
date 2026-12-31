@@ -285,7 +285,8 @@ def run_ios_dynamic(
     if ipas:
         for ipa_p in ipas:
             wd = C.workdir_for(ipa_p, cfg=c)
-            inv = C.read_json(wd / "inventory.json") or {}
+            _raw_inv = C.read_json(wd / "inventory.json")
+            inv = _raw_inv if isinstance(_raw_inv, dict) else {}
             bid = pkg or inv.get("bundle_id") or inv.get("package")
             app_name = str(inv.get("app_name") or "")
             executable = str(inv.get("executable") or "")
