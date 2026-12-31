@@ -331,7 +331,7 @@ def network_allowed(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
     """True unless the plugin *requires* network and the local-only posture denies it."""
     if not network_required(manifest):
         return True
-    return bool(_cfg_get(cfg, "plugins.allow_network", False))
+    return C.config_bool(cfg, "plugins.allow_network", False)
 
 
 # Kernel-level network isolation for denied-network plugin children.  A

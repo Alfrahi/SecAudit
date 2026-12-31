@@ -1761,6 +1761,18 @@ class TestPluginConfigHandoff(unittest.TestCase):
             self.assertEqual(forwarded, sorted(declared), name)
             self.assertNotIn("vendor_credential", json.dumps(doc))
 
+    def test_allow_network_fails_closed_on_malformed_values(self):
+        from lib import common as C
+
+        manifest = {"name": "netreq", "network": "required"}
+        for bad in ("false", "0", "no", 1, []):
+            with self.subTest(bad=bad):
+                with mock.patch.object(C, "warn") as mwarn:
+                    allowed = PR.network_allowed(manifest, cfg={"plugins": {"allow_network": bad}})
+                self.assertFalse(allowed)
+                mwarn.assert_called_once()
+        self.assertTrue(PR.network_allowed(manifest, cfg={"plugins": {"allow_network": True}}))
+
 
 if __name__ == "__main__":
     unittest.main()

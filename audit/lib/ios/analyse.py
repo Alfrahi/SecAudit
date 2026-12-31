@@ -79,7 +79,7 @@ def analyse_ipa(
     """Run bounded static iOS inspection across main/sub-bundles and write ``static.json``."""
     c = C.as_config(cfg)
     eff_optional_tools = (
-        bool(c.get("ios.enable_optional_tools", False))
+        C.config_bool(c, "ios.enable_optional_tools", False)
         if run_optional_tools is None
         else bool(run_optional_tools)
     )

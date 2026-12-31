@@ -475,6 +475,18 @@ class TestLoaderQuarantine(IdentityContextBase):
         cfg["report"] = {"trust_legacy_artefacts": True}
         self.assertEqual(RL.load_findings(self.slug, cfg=cfg), [])
 
+    def test_trust_legacy_artefacts_fails_closed_on_malformed_values(self):
+        self._anchor()
+        _write(self.base, "dynamic/findings.json", {"findings": [_finding("DYN-TEST")]})
+        for bad in ("false", "0", "no", 1, []):
+            with self.subTest(bad=bad):
+                cfg = self._cfg()
+                cfg["report"] = {"trust_legacy_artefacts": bad}
+                with mock.patch.object(C, "warn") as mwarn:
+                    self.assertFalse(AC.trust_legacy_artefacts(cfg))
+                mwarn.assert_called_once()
+                self.assertEqual(RL.load_findings(self.slug, cfg=cfg), [])
+
     def test_observations_quarantined_with_stale_dynamic_findings(self):
         self._anchor(sha="a" * 64)
         _write(self.base, "inventory.json", {

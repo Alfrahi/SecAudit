@@ -2283,7 +2283,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
         return []
     c = _effective_cfg(cfg)
     if include_sdk_sources is None:
-        include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
+        include_sdk_sources = C.config_bool(c, "scan.include_sdk_scan", False)
     skip = c.get("scan.skip_thirdparty_paths", [])
     # Opt-in taint engine (scan.taint_analysis): settings are read once; a
     # disabled or malformed section yields None and the scan below stays pure

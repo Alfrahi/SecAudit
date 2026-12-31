@@ -48,7 +48,8 @@ CONTAINER_LISTEN_PORT = 8000
 
 
 def _cfg(cfg: C.Config | dict | None = None) -> dict:
-    return C.as_config(cfg).get("mobsf", {}) or {}
+    raw = C.as_config(cfg).get("mobsf", {})
+    return raw if isinstance(raw, dict) else {}
 
 
 def key_file(cfg: C.Config | dict | None = None) -> Path:
@@ -914,7 +915,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         deadline: C.StageDeadline | None = None) -> int:
     c = C.as_config(cfg)
     cfg_dict = _cfg(c)
-    if not cfg_dict.get("enabled", False):
+    if not C.config_bool(c, "mobsf.enabled", False):
         C.info("MobSF disabled in config")
         return 0
     url, headers = _api()
@@ -1062,7 +1063,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
 def check_reachability(cfg: C.Config | dict | None = None) -> dict:
     """Check MobSF container state, API reachability, image pinning, and key presence."""
     mob = _cfg(cfg)
-    enabled = bool(mob.get("enabled", False))
+    enabled = C.config_bool(cfg, "mobsf.enabled", False)
     container = str(mob.get("container") or "mobsf-audit")
     api_url = str(mob.get("api_url") or "")
     key_env = str(mob.get("api_key_env") or "MOBSF_API_KEY")

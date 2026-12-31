@@ -707,7 +707,7 @@ def load_findings_with_diagnostics(
                 obs_items = [o for o in obs_raw if isinstance(o, dict)]
 
     out = [_backfill_metadata(f) for f in out]
-    if not bool(c.get("report.include_comment_only", False)):
+    if not C.config_bool(c, "report.include_comment_only", False):
         out = [
             f for f in out
             if not (

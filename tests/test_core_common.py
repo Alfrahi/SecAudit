@@ -3096,5 +3096,350 @@ class TestAnalyzerContainerProvenance(unittest.TestCase):
         self.assertTrue(seen_procs[0].stderr.closed)
 
 
+class TestConfigBool(unittest.TestCase):
+    MALFORMED_BOOLS = ("false", "0", "no", 1, [])
+
+    def test_config_bool_strict_behavior(self):
+        with mock.patch.object(C, "warn") as mwarn:
+            self.assertFalse(C.config_bool({}, "plugins.inherit_env", False))
+            self.assertTrue(C.config_bool({}, "report.correlation", True))
+            self.assertFalse(C.config_bool({"plugins": {"inherit_env": None}}, "plugins.inherit_env", False))
+            self.assertTrue(C.config_bool({"plugins": {"inherit_env": True}}, "plugins.inherit_env", False))
+            self.assertFalse(C.config_bool({"plugins": {"inherit_env": False}}, "plugins.inherit_env", True))
+            self.assertTrue(C.config_bool({"plugins.inherit_env": True}, "plugins.inherit_env", False))
+            self.assertFalse(C.config_bool({"plugins": "not-a-dict"}, "plugins.inherit_env", False))
+        mwarn.assert_not_called()
+
+        for bad in self.MALFORMED_BOOLS + ("true", "secret-token-value"):
+            with self.subTest(bad=bad):
+                with mock.patch.object(C, "warn") as mwarn:
+                    self.assertFalse(C.config_bool({"plugins": {"inherit_env": bad}}, "plugins.inherit_env", False))
+                mwarn.assert_called_once()
+                msg = mwarn.call_args.args[0]
+                self.assertIn("plugins.inherit_env", msg)
+                self.assertIn(type(bad).__name__, msg)
+                if isinstance(bad, str) and bad not in ("false", "0", "no", "true"):
+                    self.assertNotIn(bad, msg)
+
+        for bad in self.MALFORMED_BOOLS:
+            with self.subTest(default_true_bad=bad):
+                with mock.patch.object(C, "warn") as mwarn:
+                    self.assertTrue(C.config_bool({"report": {"correlation": bad}}, "report.correlation", True))
+                mwarn.assert_called_once()
+
+    def test_child_env_fails_closed_on_malformed_inherit_env(self):
+        for bad in self.MALFORMED_BOOLS:
+            with self.subTest(bad=bad):
+                with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "secret", "HOST_ONLY": "1"}), \
+                     mock.patch.object(C, "warn") as mwarn:
+                    env = C.child_env({"plugins": {"inherit_env": bad}})
+                self.assertEqual(env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+                self.assertNotIn("MOBSF_API_KEY", env)
+                self.assertNotIn("HOST_ONLY", env)
+                mwarn.assert_called_once()
+
+        with mock.patch.dict(os.environ, {"HOST_ONLY": "1"}):
+            env = C.child_env({"plugins": {"inherit_env": True}})
+        self.assertEqual(env.get("HOST_ONLY"), "1")
+
+    def test_osv_and_mobsf_fail_closed_on_malformed_enabled(self):
+        from lib import mobsf as M
+        from lib import osv as OSV
+        from lib import pipeline as PL
+
+        for bad in self.MALFORMED_BOOLS:
+            with self.subTest(bad=bad):
+                with mock.patch.object(C, "warn") as mwarn, \
+                     mock.patch.object(OSV, "_fetch_osv") as mfetch:
+                    res = OSV.query_batch(
+                        [{"name": "pkg", "version": "1.0.0", "ecosystem": "Maven"}],
+                        cfg={"enabled": bad},
+                    )
+                self.assertEqual(res, [])
+                mfetch.assert_not_called()
+                mwarn.assert_called_once()
+
+                with mock.patch.object(C, "warn") as mwarn, \
+                     mock.patch.object(M, "_api_status") as mstatus:
+                    rc = M.run([], cfg={"mobsf": {"enabled": bad}})
+                    reach = M.check_reachability(cfg={"mobsf": {"enabled": bad}})
+                    disabled = PL._mobsf_disabled(C.Config({"mobsf": {"enabled": bad}}))
+                self.assertEqual(rc, 0)
+                self.assertFalse(reach["enabled"])
+                self.assertTrue(disabled)
+                mstatus.assert_not_called()
+                self.assertEqual(mwarn.call_count, 3)
+
+        # Full-config wrappers and non-dict intermediate sections must not crash
+        # and must preserve the dotted key name in warnings.
+        for bad_cfg in (
+            {"sca": "not-a-dict"},
+            {"sca": {"osv": "not-a-dict"}},
+            {"mobsf": "not-a-dict"},
+        ):
+            with self.subTest(bad_cfg=bad_cfg):
+                if "sca" in bad_cfg:
+                    with mock.patch.object(OSV, "_fetch_osv") as mfetch:
+                        self.assertEqual(
+                            OSV.query_batch(
+                                [{"name": "pkg", "version": "1.0.0", "ecosystem": "Maven"}],
+                                cfg=bad_cfg,
+                            ),
+                            [],
+                        )
+                    mfetch.assert_not_called()
+                else:
+                    self.assertFalse(M.check_reachability(cfg=bad_cfg)["enabled"])
+        # Flat-dotted and mixed nested+flat sca.osv.* overrides must preserve
+        # offline_db_path instead of falling through to outbound HTTPS.
+        dep = [{"name": "pkg", "version": "1.0.0", "ecosystem": "Maven"}]
+        for offline_cfg in (
+            {"sca.osv.enabled": True, "sca.osv.offline_db_path": "/nonexistent/osv"},
+            {"sca.osv.offline_db_path": "/nonexistent/osv"},
+            {"sca": {"osv": {"enabled": True}}, "sca.osv.offline_db_path": "/nonexistent/osv"},
+            {
+                "sca": {"osv": {"enabled": False}},
+                "sca.osv.enabled": True,
+                "sca.osv.offline_db_path": "/nonexistent/osv",
+            },
+        ):
+            with self.subTest(offline_cfg=offline_cfg):
+                with mock.patch.object(OSV, "query_offline_db", return_value=[]) as moff, \
+                     mock.patch.object(OSV, "_fetch_osv") as mfetch:
+                    self.assertEqual(OSV.query_batch(dep, cfg=offline_cfg), [])
+                moff.assert_called_once()
+                mfetch.assert_not_called()
+        # resolve_osv_cfg precedence: non-None flat overrides win, while flat
+        # None leaves a nested offline_db_path intact (fail-safe).
+        resolved_flat, _, _ = OSV.resolve_osv_cfg({
+            "sca": {"osv": {"offline_db_path": "/nested/osv", "url": "https://mirror.example/osv"}},
+            "sca.osv.offline_db_path": "/flat/osv",
+            "sca.osv.url": None,
+        })
+        self.assertEqual(resolved_flat["offline_db_path"], "/flat/osv")
+        self.assertEqual(resolved_flat["url"], "https://mirror.example/osv")
+        for full_bad in (
+            {"sca": {"osv": {"enabled": "false"}}},
+            {"sca.osv.enabled": "bad"},
+        ):
+            with self.subTest(full_bad=full_bad):
+                with mock.patch.object(C, "warn") as mwarn, \
+                     mock.patch.object(OSV, "_fetch_osv") as mfetch:
+                    self.assertEqual(
+                        OSV.query_batch(
+                            [{"name": "pkg", "version": "1.0.0", "ecosystem": "Maven"}],
+                            cfg=full_bad,
+                        ),
+                        [],
+                    )
+                mfetch.assert_not_called()
+                mwarn.assert_called_once()
+                self.assertIn("sca.osv.enabled", mwarn.call_args.args[0])
+
+    def test_ios_optional_tools_and_sdk_scan_fail_closed(self):
+        from lib import semgrep_plugin as SGP
+        from lib import static_scan_code as SSC
+        from lib import static_scan_smali as SSS
+        from lib.ios import analyse as IA
+        from lib.ios import ipa as IPA
+        from lib.ios import macho as MACHO
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dummy_ipa = root / "app.ipa"
+            dummy_ipa.write_bytes(b"")
+            dummy_wd = root / "wd"
+            dummy_wd.mkdir()
+            parsed = {
+                "info_plist": {},
+                "app_prefix": "Payload/App.app/",
+                "provision_entitlements": {},
+                "macho_bytes": b"",
+                "macho_rel": "Payload/App.app/App",
+                "macho_skip_reason": "empty",
+                "framework": {"opaque": False},
+                "subbundles_coverage": {},
+                "app_extensions": [],
+                "frameworks": [],
+                "privacy_manifests": [],
+                "has_main_privacy_manifest": True,
+                "capacitor_plugins": [],
+                "bundle_assets": {},
+            }
+            for bad in self.MALFORMED_BOOLS:
+                with self.subTest(ios_bad=bad):
+                    with mock.patch.object(IA, "inventory_ipa", return_value=(dummy_wd, {"package": "com.example.ios"})), \
+                         mock.patch.object(IPA, "inspect_ipa", return_value=parsed), \
+                         mock.patch.object(MACHO, "run_ipsw_info") as mipsw, \
+                         mock.patch.object(C, "warn") as mwarn:
+                        out = IA.analyse_ipa(dummy_ipa, cfg={"ios": {"enable_optional_tools": bad}})
+                    mipsw.assert_not_called()
+                    self.assertNotIn("optional_tools", out)
+                    mwarn.assert_called_once()
+
+            smali = root / "com" / "sdk" / "Lib.smali"
+            smali.parent.mkdir(parents=True)
+            smali.write_text(
+                ".class public Lcom/sdk/Lib;\n"
+                '.method public f()V\n'
+                '    const-string v0, "DES"\n'
+                '    invoke-static {v0}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;\n'
+                '    return-void\n'
+                '.end method\n',
+                encoding="utf-8",
+            )
+            java = root / "com" / "sdk" / "Lib.java"
+            java.write_text(
+                'class Lib { void f() { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }\n',
+                encoding="utf-8",
+            )
+            # Positive control: genuine True scans the matching SDK snippets.
+            with mock.patch.object(SSS.RC, "classify_path", return_value=("sdk", "com.sdk")):
+                self.assertTrue(
+                    SSS.scan_smali(root, cfg={"scan": {"include_sdk_scan": True}}, files=[smali])
+                )
+            with mock.patch.object(SSC.RC, "classify_path", return_value=("sdk", "com.sdk")):
+                self.assertTrue(SSC.scan_code(root, cfg={"scan": {"include_sdk_scan": True}}))
+            for bad in self.MALFORMED_BOOLS:
+                with self.subTest(sdk_bad=bad):
+                    with mock.patch.object(C, "warn") as mwarn, \
+                         mock.patch.object(SSS.RC, "classify_path", return_value=("sdk", "com.sdk")):
+                        self.assertEqual(
+                            SSS.scan_smali(root, cfg={"scan": {"include_sdk_scan": bad}}, files=[smali]),
+                            [],
+                        )
+                    mwarn.assert_called_once()
+
+                    with mock.patch.object(C, "warn") as mwarn, \
+                         mock.patch.object(SSC.RC, "classify_path", return_value=("sdk", "com.sdk")):
+                        self.assertEqual(
+                            SSC.scan_code(root, cfg={"scan": {"include_sdk_scan": bad}}),
+                            [],
+                        )
+                    mwarn.assert_called_once()
+
+                    with mock.patch.object(C, "warn") as mwarn, \
+                         mock.patch.object(SGP.RC, "classify_path", return_value=("sdk", "com.sdk")):
+                        findings, meta = SGP.parse_semgrep_output(
+                            {"results": [{"check_id": "test.rule", "path": "com/sdk/Lib.java", "start": {"line": 1}}]},
+                            cfg={"scan": {"include_sdk_scan": bad}},
+                        )
+                    self.assertEqual(findings, [])
+                    self.assertEqual(meta["skipped_thirdparty"], 1)
+                    mwarn.assert_called_once()
+
+    def test_report_toggles_and_plugin_env_helpers_fail_closed(self):
+        from lib import androguard_plugin as AGP
+        from lib import correlate as CORR
+        from lib import mitmproxy_plugin as MP
+        from lib import objection_plugin as OP
+        from lib import r2frida_plugin as R2P
+        from lib import report_arbitrate as RA
+        from lib import report_baseline as RB
+        from lib import rizin_plugin as RZP
+        from lib import syft_plugin as SYP
+
+        for bad in self.MALFORMED_BOOLS + ("disabled",):
+            with self.subTest(bad=bad):
+                with mock.patch.dict(
+                    os.environ,
+                    {
+                        "MOBSF_API_KEY": "secret",
+                        "HOST_ONLY": "1",
+                        "HTTP_PROXY": "http://127.0.0.1:9999",
+                        "HTTPS_PROXY": "http://127.0.0.1:9999",
+                        "ALL_PROXY": "socks5://127.0.0.1:9999",
+                    },
+                ), mock.patch.object(C, "warn") as mwarn:
+                    op_env = OP._subprocess_env({"plugins": {"inherit_env": bad, "allow_network": bad}})
+                    mp_env = MP._subprocess_env({"plugins": {"inherit_env": bad}})
+                    ag_env = AGP._subprocess_env({"plugins": {"inherit_env": bad}})
+                    rz_env = RZP._subprocess_env({"plugins": {"inherit_env": bad}})
+                    r2_env = R2P._subprocess_env({"plugins": {"inherit_env": bad}})
+                    sy_env = SYP._subprocess_env({"plugins": {"inherit_env": bad}})
+                for env in (op_env, mp_env, ag_env, rz_env, r2_env, sy_env):
+                    self.assertEqual(env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+                    self.assertNotIn("HOST_ONLY", env)
+                    self.assertNotIn("MOBSF_API_KEY", env)
+                for pk in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+                    self.assertNotIn(pk, op_env)
+                self.assertEqual(mwarn.call_count, 7)
+
+                corr_pair = [
+                    {
+                        "rule_id": "R1",
+                        "title": "Finding",
+                        "severity": "medium",
+                        "confidence": "likely",
+                        "location": "com/example/A.java:10",
+                        "source": "static",
+                    },
+                    {
+                        "rule_id": "R1",
+                        "title": "Finding",
+                        "severity": "medium",
+                        "confidence": "likely",
+                        "location": "com/example/A.java:10",
+                        "source": "mobsf",
+                    },
+                ]
+                with mock.patch.object(C, "warn") as mwarn:
+                    merged = CORR.correlate_findings(
+                        corr_pair,
+                        cfg={"report": {"correlation": bad}},
+                        log_summary=False,
+                    )
+                self.assertEqual(len(merged), 1)
+                mwarn.assert_called_once()
+
+                with mock.patch.object(C, "warn") as mwarn:
+                    RA.apply_arbitration([], [], cfg={"report": {"correlation": bad}})
+                mwarn.assert_called_once()
+
+                with mock.patch.object(RB, "load_baseline", return_value=[{"rule_id": "R1"}]), \
+                     mock.patch.object(C, "warn") as mwarn:
+                    RB.apply_baseline([], cfg={"report": {"baseline_v2": bad}})
+                warn_msgs = [c.args[0] for c in mwarn.call_args_list]
+                self.assertTrue(any("report.baseline_v2" in m for m in warn_msgs), warn_msgs)
+                self.assertTrue(any("legacy_scope=true" in m for m in warn_msgs), warn_msgs)
+
+        # Non-dict report section must not crash apply_arbitration, and flat dotted
+        # report.correlation=False must suppress conflict annotations consistently.
+        self.assertEqual(RA.apply_arbitration([], [], cfg={"report": "not-a-dict"}), [])
+        obs = [
+            {"rule_id": "R1", "observation": "corroborated", "source": "frida"},
+            {"rule_id": "R1", "observation": "refuted", "source": "frida"},
+        ]
+        f_on = [{"rule_id": "R1", "confidence": "likely"}]
+        f_off = [{"rule_id": "R1", "confidence": "likely"}]
+        RA.apply_arbitration(f_on, obs, cfg={"report": {"correlation": []}})
+        RA.apply_arbitration(f_off, obs, cfg={"report.correlation": False})
+        self.assertTrue((f_on[0].get("correlation") or {}).get("needs_review"))
+        self.assertFalse((f_off[0].get("correlation") or {}).get("needs_review"))
+
+        # report.dynamic_arbitration preserves default-on on malformed values
+        # and honors flat dotted False.
+        single_obs = [{"rule_id": "R1", "observation": "corroborated", "source": "frida"}]
+        da_malformed = [{"rule_id": "R1", "confidence": "likely"}]
+        da_off = [{"rule_id": "R1", "confidence": "likely"}]
+        with mock.patch.object(C, "warn") as mwarn:
+            RA.apply_arbitration(da_malformed, single_obs, cfg={"report": {"dynamic_arbitration": []}})
+        mwarn.assert_called_once()
+        self.assertIn("report.dynamic_arbitration", mwarn.call_args.args[0])
+        self.assertTrue(da_malformed[0].get("arbitration"))
+        RA.apply_arbitration(da_off, single_obs, cfg={"report.dynamic_arbitration": False})
+        self.assertFalse(da_off[0].get("arbitration"))
+
+        # Plugin _subprocess_env helpers stay isolated when cfg is None even if
+        # global C.CONFIG sets plugins.inherit_env=True.
+        with mock.patch.dict(C.CONFIG, {"plugins": {"inherit_env": True}}, clear=True), \
+             mock.patch.dict(os.environ, {"HOST_ONLY": "1", "MOBSF_API_KEY": "secret"}):
+            for mod in (AGP, RZP, R2P, SYP):
+                env = mod._subprocess_env(None)
+                self.assertEqual(env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+                self.assertNotIn("HOST_ONLY", env)
+                self.assertNotIn("MOBSF_API_KEY", env)
+
+
 if __name__ == "__main__":
     unittest.main()

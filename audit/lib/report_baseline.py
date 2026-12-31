@@ -250,7 +250,7 @@ def apply_baseline(
     if not entries:
         return findings
 
-    v2_enabled = bool(C.as_config(cfg).get("report.baseline_v2", True))
+    v2_enabled = C.config_bool(cfg, "report.baseline_v2", True)
     ref_date = _resolve_ref_date(today)
     if not v2_enabled:
         for e in entries:

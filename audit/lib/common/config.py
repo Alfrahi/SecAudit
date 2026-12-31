@@ -84,6 +84,35 @@ def as_config(cfg: Config | dict | None = None) -> Config:
     return Config()
 
 
+def config_bool(cfg: Config | dict | None, key: str, default: bool = False) -> bool:
+    """Return a strict boolean config value, never coercing strings or ints.
+
+    Supports both flat keys and dotted paths (for example
+    ``"plugins.inherit_env"``). When the key is absent or resolves to ``None``,
+    ``default`` is returned silently. When the resolved value is a genuine
+    ``bool``, it is returned unchanged. Any other value (such as ``"false"``,
+    ``"0"``, ``"no"``, ``1``, or ``[]``) emits a warning naming only the key
+    and value type (never the value itself) and returns ``default``, so
+    ``default=False`` opt-in toggles always fail closed.
+
+    For opt-out toggles whose ``default`` is ``True`` (such as
+    ``report.correlation`` or ``report.baseline_v2``), returning ``default``
+    preserves default-on behavior instead of silently disabling safeguards on
+    malformed configuration.
+    """
+    val = as_config(cfg).get(key, None)
+    if val is None:
+        return bool(default)
+    if isinstance(val, bool):
+        return val
+    _warn(
+        f"config '{key}' expected bool, got {type(val).__name__}; "
+        f"using default {bool(default)!r}",
+        module="config",
+    )
+    return bool(default)
+
+
 def _warn(msg: str, *, module: str = "") -> None:
     """Emit a warning through the facade (kept patch-compatible with C.warn)."""
     from .. import common as C

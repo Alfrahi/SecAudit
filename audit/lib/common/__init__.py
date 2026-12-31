@@ -87,6 +87,7 @@ from .config import (
     KNOWN_CONFIG_SCHEMA,
     _deep_merge,
     as_config,
+    config_bool,
     default_config,
     load_config,
     load_env,
@@ -218,7 +219,7 @@ __all__ = [
     "subprocess", "sys", "tempfile", "threading", "time", "tomllib", "zipfile",
     "fcntl", "Path",
     # config
-    "as_config", "load_env", "KNOWN_CONFIG_SCHEMA", "INERT_CONFIG_KEYS",
+    "as_config", "config_bool", "load_env", "KNOWN_CONFIG_SCHEMA", "INERT_CONFIG_KEYS",
     "validate_config", "DEFAULT_FRIDA_HOOKS", "load_config", "default_config",
     # paths
     "P", "apks_dir", "work_dir", "reports_dir", "work_index_path",

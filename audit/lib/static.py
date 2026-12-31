@@ -479,7 +479,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     if not AAB.is_aab(canonical_apk):
         apk_size_gate(canonical_apk, c)
     if include_sdk_sources is None:
-        effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
+        effective_sdk_scan = C.config_bool(c, "scan.include_sdk_scan", False)
     else:
         effective_sdk_scan = bool(include_sdk_sources)
 
