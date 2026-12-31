@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import plistlib
 import re
 import stat
 import zipfile
@@ -11,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from .. import common as C
+from ..plist_safe import safe_plist_loads
 from .rules_ios import IOS_RULE_META
 
 IPA_MAX_ENTRIES = 10000
@@ -131,7 +131,7 @@ def _extract_mobileprovision_plist(blob: bytes) -> dict[str, Any]:
         return {}
     xml_slice = blob[start : end + len(b"</plist>")]
     try:
-        parsed = plistlib.loads(xml_slice)
+        parsed = safe_plist_loads(xml_slice)
         return parsed if isinstance(parsed, dict) else {}
     except Exception:
         return {}
@@ -150,7 +150,7 @@ def _validate_bundle_executable(exe_name: Any, *, label: str = "CFBundleExecutab
 def _safe_decode_plist(blob: bytes) -> dict[str, Any]:
     """Safely decode an XML or binary plist dictionary; return ``{}`` if malformed."""
     try:
-        parsed = plistlib.loads(blob)
+        parsed = safe_plist_loads(blob)
         return parsed if isinstance(parsed, dict) else {}
     except Exception:
         return {}
@@ -334,7 +334,7 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
         app_bundle_name = Path(app_prefix[:-1]).name
         plist_blob = _read_member_bounded(zf, by_name[plist_path], IPA_MAX_PLIST_BYTES)
         try:
-            parsed = plistlib.loads(plist_blob)
+            parsed = safe_plist_loads(plist_blob)
         except Exception as exc:
             # A truncated or corrupt manifest is malformed input, not a parser
             # crash: the inspection failure contract for structural problems

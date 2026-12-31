@@ -6,7 +6,6 @@ slicing guarantees and provides optional offline subprocess helpers for external
 """
 from __future__ import annotations
 
-import plistlib
 import re
 import struct
 from dataclasses import dataclass, field
@@ -15,6 +14,7 @@ from typing import Any
 
 from .. import common as C
 from .. import secrets as SEC
+from ..plist_safe import safe_plist_loads
 from .. import static_crossplatform as SX
 from .rules_ios import IOS_RULE_META
 
@@ -33,6 +33,17 @@ _MAX_DYLD_BLOB_BYTES = 16 * 1024 * 1024
 _MAX_TRIE_NODES = 25000
 _MAX_TRIE_DEPTH = 256
 _MAX_STRINGS = 50000
+# Total bytes of prefix strings materialised while walking an export
+# trie.  A trie is normally a tree, but crafted offsets can re-enter one
+# shared subtree under many prefixes: each visit copies the accumulated
+# prefix, so node/string counts alone do not bound the allocation work.
+_MAX_EXPORT_BYTES = 4 * 1024 * 1024
+# Total ancestor-membership steps while walking an export trie.  The
+# ancestor chain is a parent-linked structure shared between stack
+# entries (never copied per entry), and each membership check charges
+# its walk length here, so empty-edge tries whose prefixes cost nothing
+# to copy still have bounded traversal work and stack retention.
+_MAX_TRIE_PATH_STEPS = 2_000_000
 _MAX_IMPORTS_COUNT = 50000
 
 _MH_MAGIC = 0xFEEDFACE
@@ -211,7 +222,7 @@ def _parse_entitlements_codesig(slice_blob: bytes, dataoff: int, datasize: int) 
             continue
         xml_bytes = cs[blob_off + 8 : blob_off + b_len]
         try:
-            parsed = plistlib.loads(xml_bytes)
+            parsed = safe_plist_loads(xml_bytes)
             if isinstance(parsed, dict):
                 return parsed
         except Exception:
@@ -269,15 +280,25 @@ def _read_cstrings(blob: bytes, *, max_strings: int = _MAX_STRINGS, min_len: int
 
 
 def _parse_dyld_export_trie(trie: bytes) -> set[str]:
-    """Iteratively extract exported symbol names from a bounded dyld export trie."""
+    """Iteratively extract exported symbol names from a bounded dyld export trie.
+
+    Each stack entry carries its ancestor offsets as a parent-linked
+    chain ``(offset, parent)`` shared with its parent entry, plus the
+    chain length.  Entries therefore never copy an ancestor set, and a
+    child whose offset already appears on the chain (a cycle back to an
+    ancestor) is not followed.
+    """
     if not trie or len(trie) > _MAX_DYLD_BLOB_BYTES:
         return set()
     exports: set[str] = set()
-    stack: list[tuple[int, str, frozenset[int]]] = [(0, "", frozenset({0}))]
+    root_chain: Any = (0, None)
+    stack: list[tuple[int, str, Any, int]] = [(0, "", root_chain, 1)]
     nodes_visited = 0
+    emitted_bytes = 0
+    path_steps = 0
     total_len = len(trie)
     while stack and nodes_visited < _MAX_TRIE_NODES and len(exports) < _MAX_STRINGS:
-        node_off, prefix, path_offsets = stack.pop()
+        node_off, prefix, path_chain, path_depth = stack.pop()
         if node_off < 0 or node_off >= total_len:
             continue
         nodes_visited += 1
@@ -289,7 +310,8 @@ def _parse_dyld_export_trie(trie: bytes) -> set[str]:
             continue
         child_count = trie[child_cursor]
         child_cursor += 1
-        children_to_push: list[tuple[int, str, frozenset[int]]] = []
+        children_to_push: list[tuple[int, str, Any, int]] = []
+        over_budget = False
         for _ in range(min(child_count, 512)):
             if child_cursor >= total_len:
                 break
@@ -299,12 +321,39 @@ def _parse_dyld_export_trie(trie: bytes) -> set[str]:
             edge = trie[child_cursor:nul].decode("ascii", errors="ignore")
             child_cursor = nul + 1
             next_off, child_cursor = _read_uleb128(trie, child_cursor, total_len)
-            if (
-                0 < next_off < total_len
-                and next_off not in path_offsets
-                and len(path_offsets) < _MAX_TRIE_DEPTH
-            ):
-                children_to_push.append((next_off, prefix + edge, path_offsets | {next_off}))
+            if not (0 < next_off < total_len) or path_depth >= _MAX_TRIE_DEPTH:
+                continue
+            # Ancestor membership: walk the shared chain, charging each
+            # step so repeated deep walks stay bounded overall.
+            cursor_chain = path_chain
+            on_path = False
+            while cursor_chain is not None:
+                path_steps += 1
+                if path_steps > _MAX_TRIE_PATH_STEPS:
+                    over_budget = True
+                    break
+                if cursor_chain[0] == next_off:
+                    on_path = True
+                    break
+                cursor_chain = cursor_chain[1]
+            if over_budget:
+                break
+            if on_path:
+                continue
+            # Charge the child prefix before materialising it: every
+            # retained or exported string is a prefix built here, so
+            # the running total bounds both the export set's bytes and
+            # the copying work when shared offsets re-enter a subtree
+            # under many prefixes.
+            child_len = len(prefix) + len(edge)
+            if emitted_bytes + child_len > _MAX_EXPORT_BYTES:
+                over_budget = True
+                break
+            emitted_bytes += child_len
+            children_to_push.append(
+                (next_off, prefix + edge, (next_off, path_chain), path_depth + 1))
+        if over_budget:
+            break
         for item in reversed(children_to_push):
             stack.append(item)
     return exports

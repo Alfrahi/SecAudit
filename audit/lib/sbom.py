@@ -76,6 +76,7 @@ except ImportError as _js_exc:
 
 from . import common as C
 from . import osv as OSV
+from .plist_safe import safe_plist_loads
 
 # Format decisions recorded at implementation time (see module docstring).
 CDX_SPEC_VERSION = "1.5"
@@ -2011,7 +2012,6 @@ def fingerprint_ipa(
     as a complete scan.
     """
     import hashlib
-    import plistlib
     from pathlib import PurePosixPath
 
     c = C.as_config(cfg) if cfg is not None else C.load_config()
@@ -2123,7 +2123,7 @@ def fingerprint_ipa(
                 if not m_fw:
                     continue
                 try:
-                    plist = plistlib.loads(blob)
+                    plist = safe_plist_loads(blob)
                 except Exception:
                     continue
                 if not isinstance(plist, dict):
