@@ -34,6 +34,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 from urllib.error import URLError
+from urllib.request import Request
 
 ROOT = Path(__file__).resolve().parent.parent
 for _p in (str(ROOT), str(ROOT / "audit")):
@@ -82,11 +83,11 @@ class FetchToolsBase(unittest.TestCase):
             with redirect_stdout(buf):
                 code = FT.main(args)
         else:
-            def fake_urlopen(req, *a, **kw):
+            def fake_open_download(req, *a, **kw):
                 raise AssertionError(f"download attempted without a fake: {req}")
 
             with redirect_stdout(buf), \
-                    mock.patch.object(FT, "urlopen", side_effect=fake_urlopen), \
+                    mock.patch.object(FT, "_open_download", side_effect=fake_open_download), \
                     mock.patch.object(FT, "_download", side_effect=lambda url, dest, **_: (
                         dest.write_bytes(fake_download) or print(f"downloading {url} (faked)"))):
                 code = FT.main(args)
@@ -293,6 +294,86 @@ class TestFetchRefusals(FetchToolsBase):
             self.run_main(["--archive", str(evil)])
         self.assertIn("link archive member", str(ctx.exception))
 
+    def test_hardlink_member_is_refused(self):
+        def build(tf):
+            info = tarfile.TarInfo("tools/apktool/hard.jar")
+            info.type = tarfile.LNKTYPE
+            info.linkname = "tools/apktool/apktool.jar"
+            tf.addfile(info)
+        evil = self._evil_archive("hardlink.tar.gz", build)
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main(["--archive", str(evil)])
+        self.assertIn("link archive member", str(ctx.exception))
+        self.assertFalse((self.dest / "tools").exists())
+
+    def test_special_file_members_are_refused_before_extraction(self):
+        # Character/block devices and FIFOs are not regular files: they are
+        # refused by the member check on every interpreter, before anything
+        # is extracted, regardless of the extraction filter in use.
+        for label, member_type in (
+                ("char-device", tarfile.CHRTYPE),
+                ("block-device", tarfile.BLKTYPE),
+                ("fifo", tarfile.FIFOTYPE)):
+            with self.subTest(label=label):
+                def build(tf, member_type=member_type):
+                    info = tarfile.TarInfo(f"tools/{label}")
+                    info.type = member_type
+                    info.devmajor = 1
+                    info.devminor = 3
+                    tf.addfile(info)
+                evil = self._evil_archive(f"{label}.tar.gz", build)
+                with self.assertRaises(SystemExit) as ctx:
+                    self.run_main(["--archive", str(evil)])
+                self.assertIn("non-regular archive member", str(ctx.exception))
+                self.assertFalse((self.dest / "tools").exists())
+
+    def test_chmod_repair_skips_symlinks_in_the_existing_tree(self):
+        # The exec-bit repair pass must never follow a symlink planted in a
+        # pre-existing tools/ tree: the target outside the tree keeps its
+        # mode untouched, while the genuine extraction still succeeds.
+        archive = self.root / "real.tar.gz"
+        _build_archive(archive)
+        victim = self.root / "victim.sh"
+        victim.write_text("#!/bin/sh\necho keep-me\n", encoding="utf-8")
+        os.chmod(victim, 0o600)
+        bin_dir = self.dest / "tools" / "bin"
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "evil.sh").symlink_to(victim)
+        tools = FT._extract(archive, self.dest)
+        self.assertTrue((tools / "apktool" / "apktool.jar").is_file())
+        self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+
+    def test_chmod_repair_skips_files_reached_through_a_symlinked_dir(self):
+        # On interpreters whose recursive glob descends into symlinked
+        # directories, a file reached through a planted directory link is
+        # still outside the genuine tree and keeps its mode untouched.
+        archive = self.root / "real.tar.gz"
+        _build_archive(archive)
+        outside = self.root / "outside"
+        outside.mkdir()
+        victim = outside / "evil.sh"
+        victim.write_text("#!/bin/sh\necho keep-me\n", encoding="utf-8")
+        os.chmod(victim, 0o600)
+        (self.dest / "tools").mkdir(parents=True)
+        (self.dest / "tools" / "linkdir").symlink_to(outside, target_is_directory=True)
+        tools = FT._extract(archive, self.dest)
+        self.assertTrue((tools / "apktool" / "apktool.jar").is_file())
+        self.assertEqual(victim.stat().st_mode & 0o777, 0o600)
+
+    def test_truncated_archive_is_refused_cleanly(self):
+        archive = self.root / "real.tar.gz"
+        _build_archive(archive)
+        truncated = self.root / "truncated.tar.gz"
+        data = archive.read_bytes()
+        truncated.write_bytes(data[: len(data) // 2])
+        _write_manifest(
+            self.manifest_path,
+            hashlib.sha256(truncated.read_bytes()).hexdigest())
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main(["--archive", str(truncated)])
+        self.assertIn("refusing to extract archive", str(ctx.exception))
+        self.assertFalse((self.dest / "tools" / "apktool" / "apktool.jar").exists())
+
     def test_missing_local_archive_is_refused(self):
         _write_manifest(self.manifest_path, self.digest)
         with self.assertRaises(SystemExit) as ctx:
@@ -328,6 +409,107 @@ class TestUrlUserinfoRedaction(unittest.TestCase):
             FT._download("http://user:secret@insecure.invalid/t.tar.gz", Path("/tmp/x"))
         self.assertNotIn("secret", str(ctx.exception))
         self.assertIn("[REDACTED]", str(ctx.exception))
+
+
+class TestHttpsRedirectHandler(unittest.TestCase):
+    """Redirects stay on HTTPS, and credentials never cross an origin."""
+
+    def _redirect(self, url, newurl):
+        handler = FT._HttpsOnlyRedirectHandler()
+        # Construction only: redirect_request inspects the request object,
+        # it never opens it.
+        req = Request(url, headers={  # noqa: S310
+            "Authorization": "Bearer test-token",
+            "Proxy-Authorization": "Basic test-proxy",
+        })
+        req.unredirected_hdrs["Authorization"] = "Bearer test-token"
+        return handler.redirect_request(req, None, 302, "Found", {}, newurl)
+
+    @staticmethod
+    def _auth_values(req):
+        values = {}
+        for mapping in (req.headers, req.unredirected_hdrs):
+            for key, value in mapping.items():
+                if key.lower() in ("authorization", "proxy-authorization"):
+                    values[key.lower()] = value
+        return values
+
+    def test_https_to_http_redirect_is_refused(self):
+        with self.assertRaises(ValueError) as ctx:
+            self._redirect("https://mirror.example/t.tar.gz",
+                           "http://mirror.example/t.tar.gz")
+        self.assertIn("non-HTTPS", str(ctx.exception))
+
+    def test_other_schemes_are_refused(self):
+        for target in ("ftp://mirror.example/t.tar.gz",
+                       "file:///etc/passwd",
+                       "data:text/plain,hi"):
+            with self.subTest(target=target):
+                with self.assertRaises(ValueError):
+                    self._redirect("https://mirror.example/t.tar.gz", target)
+
+    def test_malformed_redirect_targets_are_refused(self):
+        for target in ("https://mirror.example:0/t.tar.gz",
+                       "https://mirror.example:65536/t.tar.gz",
+                       "https://mirror.example:99999/t.tar.gz",
+                       "https://mirror.example:nope/t.tar.gz",
+                       " https://mirror.example/t.tar.gz",
+                       "https://mirror.example\\t.tar.gz",
+                       "https://mirror.example/t.tar.gz\x1b[31m"):
+            with self.subTest(target=target):
+                with self.assertRaises(ValueError):
+                    self._redirect("https://mirror.example/t.tar.gz", target)
+
+    def test_cross_origin_redirect_strips_credential_headers(self):
+        redirected = self._redirect("https://mirror-a.example/t.tar.gz",
+                                     "https://mirror-b.example/t.tar.gz")
+        self.assertEqual(redirected.full_url,
+                         "https://mirror-b.example/t.tar.gz")
+        self.assertEqual(self._auth_values(redirected), {})
+
+    def test_cross_port_redirect_strips_credential_headers(self):
+        redirected = self._redirect("https://mirror.example:8443/t.tar.gz",
+                                     "https://mirror.example/t.tar.gz")
+        self.assertEqual(self._auth_values(redirected), {})
+
+    def test_protocol_relative_redirect_to_other_host_strips(self):
+        redirected = self._redirect("https://mirror-a.example/t.tar.gz",
+                                     "//mirror-b.example/t.tar.gz")
+        self.assertEqual(redirected.full_url,
+                         "https://mirror-b.example/t.tar.gz")
+        self.assertEqual(self._auth_values(redirected), {})
+
+    def test_same_origin_redirect_keeps_credential_headers(self):
+        # An explicit :443 and a differently-cased host are the same origin
+        # as the implicit default port, so the token stays attached.
+        for target in ("https://mirror.example:443/t.tar.gz",
+                       "https://MIRROR.example/t.tar.gz"):
+            with self.subTest(target=target):
+                redirected = self._redirect(
+                    "https://mirror.example/t.tar.gz", target)
+                self.assertEqual(
+                    self._auth_values(redirected)["authorization"],
+                    "Bearer test-token")
+
+    def test_relative_redirect_resolves_and_keeps_credentials(self):
+        redirected = self._redirect("https://mirror.example/a/t.tar.gz",
+                                     "../final/t.tar.gz")
+        self.assertEqual(redirected.full_url,
+                         "https://mirror.example/final/t.tar.gz")
+        self.assertEqual(self._auth_values(redirected)["authorization"],
+                         "Bearer test-token")
+
+    def test_strip_helper_sweeps_both_header_dicts_case_insensitively(self):
+        req = Request("https://mirror.example/t.tar.gz", headers={
+            "Authorization": "Bearer test-token",
+            "Proxy-Authorization": "Basic test-proxy",
+            "Accept": "application/octet-stream",
+        })
+        req.unredirected_hdrs["AUTHORIZATION"] = "Bearer test-token"
+        req.unredirected_hdrs["Proxy-authorization"] = "Basic test-proxy"
+        FT._strip_auth_headers(req)
+        self.assertEqual(self._auth_values(req), {})
+        self.assertEqual(req.get_header("Accept"), "application/octet-stream")
 
 
 class TestManifestDigestShape(FetchToolsBase):
@@ -390,7 +572,15 @@ class _StubHandler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         scenario = self.server.scenario
+        self.server.requests.append(
+            (self.path, self.headers.get("Authorization")))
         try:
+            if scenario.get("redirect") and self.path == "/toolchain.tar.gz":
+                self.send_response(302)
+                self.send_header("Location", scenario["redirect"])
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if scenario["status"] != 200:
                 self.send_error(scenario["status"])
                 return
@@ -454,6 +644,7 @@ class TestStubServerDownload(FetchToolsBase):
         self.server = _StubHTTPServer(("127.0.0.1", 0), _StubHandler)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.server.stop = threading.Event()
+        self.server.requests = []
         self.base_url = f"https://127.0.0.1:{self.server.server_address[1]}/toolchain.tar.gz"
         threading.Thread(target=self.server.serve_forever,
                          kwargs={"poll_interval": 0.05}, daemon=True).start()
@@ -541,19 +732,86 @@ class TestStubServerDownload(FetchToolsBase):
         self._assert_no_temp_files()
 
 
+    def _start_second_stub(self, scenario):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.cert, self.key)
+        server = _StubHTTPServer(("127.0.0.1", 0), _StubHandler)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server.stop = threading.Event()
+        server.requests = []
+        server.scenario = scenario
+        threading.Thread(target=server.serve_forever,
+                         kwargs={"poll_interval": 0.05}, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+        return server
+
+    def test_https_to_http_redirect_is_refused_without_fetching_it(self):
+        _write_manifest(self.manifest_path, "f" * 64)
+        port = self.server.server_address[1]
+        self._serve(redirect=f"http://127.0.0.1:{port}/plain.tar.gz")
+        with self.assertRaises(SystemExit) as ctx:
+            self.run_main(["--url", self.base_url])
+        message = str(ctx.exception)
+        self.assertIn("non-HTTPS", message)
+        self.assertIn("refusing", message)
+        # Exactly one request reached the stub: the HTTP target was never
+        # fetched, nothing was installed, and no temp file survived.
+        self.assertEqual([path for path, _ in self.server.requests],
+                         ["/toolchain.tar.gz"])
+        self.assertFalse((self.dest / "tools").exists())
+        self._assert_no_temp_files()
+
+    def test_same_origin_https_redirect_delivers_the_archive(self):
+        archive = self.root / "real.tar.gz"
+        _write_manifest(self.manifest_path, _build_archive(archive))
+        self._serve(status=200, content_length=archive.stat().st_size,
+                    chunk=archive.read_bytes(), redirect="/final.tar.gz")
+        with mock.patch.dict(os.environ,
+                             {"SECAUDIT_TOOLCHAIN_TOKEN": "redirect-token"}):
+            code, out = self.run_main(["--url", self.base_url])
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.dest / "tools" / "apktool" / "apktool.jar").is_file())
+        # Same origin (and same port), so the bearer token rides along to
+        # the redirect target.
+        self.assertEqual(self.server.requests, [
+            ("/toolchain.tar.gz", "Bearer redirect-token"),
+            ("/final.tar.gz", "Bearer redirect-token"),
+        ])
+
+    def test_cross_origin_https_redirect_strips_the_bearer_token(self):
+        archive = self.root / "real.tar.gz"
+        _write_manifest(self.manifest_path, _build_archive(archive))
+        second = self._start_second_stub({
+            "status": 200, "content_length": archive.stat().st_size,
+            "chunk": archive.read_bytes()})
+        second_url = (f"https://127.0.0.1:{second.server_address[1]}"
+                      "/toolchain.tar.gz")
+        # A different port is a different origin: the second stub must see
+        # no credential, even though the archive it serves still verifies.
+        self._serve(redirect=second_url)
+        with mock.patch.dict(os.environ,
+                             {"SECAUDIT_TOOLCHAIN_TOKEN": "redirect-token"}):
+            code, out = self.run_main(["--url", self.base_url])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.server.requests,
+                         [("/toolchain.tar.gz", "Bearer redirect-token")])
+        self.assertEqual(second.requests, [("/toolchain.tar.gz", None)])
+
+
 class TestDownloadTransportBounds(FetchToolsBase):
     """The timeout pass-through, the cap check, and error-class wording."""
 
-    def test_urlopen_receives_the_timeout_and_the_cap_stops_the_stream(self):
+    def test_open_download_receives_the_timeout_and_the_cap_stops_the_stream(self):
         recorded: dict = {}
         payload = b"z" * (2 << 20)
 
-        def fake_urlopen(req, timeout=None):
+        def fake_open_download(req, timeout=None):
             recorded["timeout"] = timeout
             return io.BytesIO(payload)  # BytesIO already closes on with-exit
 
         dest = self.root / "partial.tar.gz"
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen):
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download):
             with self.assertRaises(SystemExit) as ctx:
                 FT._download("https://mirror.example/t.tar.gz", dest,
                              timeout=7.5, max_bytes=1 << 20)
@@ -563,11 +821,11 @@ class TestDownloadTransportBounds(FetchToolsBase):
         self.assertIn("1.0 MiB", message)
         self.assertFalse(dest.exists())
 
-    def _exit_message(self, urlopen_exc, *, timeout=3.25, url="https://mirror.example:8443/t.tar.gz"):
-        def fake_urlopen(req, timeout=None):
-            raise urlopen_exc
+    def _exit_message(self, open_exc, *, timeout=3.25, url="https://mirror.example:8443/t.tar.gz"):
+        def fake_open_download(req, timeout=None):
+            raise open_exc
 
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen):
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download):
             with self.assertRaises(SystemExit) as ctx:
                 FT._download(url, self.root / "partial.tar.gz", timeout=timeout,
                              max_bytes=1 << 20)
@@ -608,11 +866,11 @@ class TestDownloadTransportBounds(FetchToolsBase):
             def close(self):
                 pass
 
-        def fake_urlopen(req, timeout=None):
+        def fake_open_download(req, timeout=None):
             return io.BytesIO(b"x" * 4096)
 
         dest = self.root / "sink.tar.gz"
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen), \
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download), \
                 mock.patch.object(FT.Path, "open", return_value=_BrokenSink()):
             with self.assertRaises(SystemExit) as ctx:
                 FT._download("https://mirror.example/t.tar.gz", dest,
@@ -625,11 +883,11 @@ class TestDownloadTransportBounds(FetchToolsBase):
         self.assertFalse(dest.exists())
 
     def test_sink_open_failure_is_reported_as_a_local_write_failure(self):
-        def fake_urlopen(req, timeout=None):
+        def fake_open_download(req, timeout=None):
             return io.BytesIO(b"x")
 
         dest = self.root / "unwritable.tar.gz"
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen), \
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download), \
                 mock.patch.object(FT.Path, "open",
                                   side_effect=OSError(13, "Permission denied")):
             with self.assertRaises(SystemExit) as ctx:
@@ -652,11 +910,11 @@ class TestDownloadTransportBounds(FetchToolsBase):
             def close(self):
                 raise OSError(28, "No space left on device")
 
-        def fake_urlopen(req, timeout=None):
+        def fake_open_download(req, timeout=None):
             return io.BytesIO(b"x" * 4096)
 
         dest = self.root / "sink.tar.gz"
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen), \
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download), \
                 mock.patch.object(FT.Path, "open", return_value=_FlushFailsSink()):
             with self.assertRaises(SystemExit) as ctx:
                 FT._download("https://mirror.example/t.tar.gz", dest,
@@ -677,12 +935,12 @@ class TestDownloadTransportBounds(FetchToolsBase):
             def close(self):
                 raise OSError(9, "Bad file descriptor")
 
-        def fake_urlopen(req, timeout=None):
+        def fake_open_download(req, timeout=None):
             return io.BytesIO(b"z" * (2 << 20))
 
         dest = self.root / "sink.tar.gz"
         err = io.StringIO()
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen), \
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download), \
                 mock.patch.object(FT.Path, "open", return_value=_CloseFailsSink()), \
                 redirect_stderr(err):
             with self.assertRaises(SystemExit) as ctx:
@@ -725,12 +983,12 @@ class TestDownloadTransportBounds(FetchToolsBase):
             def close(self):
                 raise RuntimeError("sink implementation bug")
 
-        def fake_urlopen(req, timeout=None):
+        def fake_open_download(req, timeout=None):
             return io.BytesIO(b"z" * (2 << 20))
 
         dest = self.root / "sink.tar.gz"
         err = io.StringIO()
-        with mock.patch.object(FT, "urlopen", side_effect=fake_urlopen), \
+        with mock.patch.object(FT, "_open_download", side_effect=fake_open_download), \
                 mock.patch.object(FT.Path, "open", return_value=_ValueErrorCloseSink()), \
                 redirect_stderr(err):
             with self.assertRaises(SystemExit) as ctx:
